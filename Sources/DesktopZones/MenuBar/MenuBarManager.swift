@@ -1,0 +1,241 @@
+import AppKit
+
+@MainActor
+final class MenuBarManager: NSObject, NSMenuDelegate {
+    private let statusItem: NSStatusItem
+    private let editItem: NSMenuItem
+    private let lockItem: NSMenuItem
+    private let loginItem: NSMenuItem
+    private let fileOrganizationToggleItem: NSMenuItem?
+    private let typeGroupingItem: NSMenuItem?
+    private let fileMembershipItem: NSMenuItem?
+    private let arrangeFilesItem: NSMenuItem?
+    private let resizeReflowItem: NSMenuItem?
+    private let undoFileArrangementItem: NSMenuItem?
+    var onMenuWillOpen: (() -> Void)?
+
+    init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        editItem = NSMenuItem(
+            title: "Edit Layout",
+            action: #selector(AppDelegate.editLayout),
+            keyEquivalent: "e"
+        )
+        lockItem = NSMenuItem(
+            title: "Lock Layout",
+            action: #selector(AppDelegate.lockLayout),
+            keyEquivalent: "l"
+        )
+        loginItem = NSMenuItem(
+            title: "Launch at Login",
+            action: #selector(AppDelegate.toggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
+        if fileOrganizationAvailable {
+            fileOrganizationToggleItem = NSMenuItem(
+                title: "Enable Finder Integration",
+                action: #selector(AppDelegate.toggleFileOrganization),
+                keyEquivalent: ""
+            )
+            typeGroupingItem = NSMenuItem(
+                title: "Group Similar File Types",
+                action: #selector(AppDelegate.toggleTypeGrouping),
+                keyEquivalent: ""
+            )
+            fileMembershipItem = NSMenuItem(
+                title: "Preview Zone Membership…",
+                action: #selector(AppDelegate.previewZoneMembership),
+                keyEquivalent: ""
+            )
+            arrangeFilesItem = NSMenuItem(
+                title: "Arrange Icons in Zones…",
+                action: #selector(AppDelegate.arrangeDesktopIcons),
+                keyEquivalent: ""
+            )
+            resizeReflowItem = NSMenuItem(
+                title: "Resize Zones & Reflow Icons…",
+                action: #selector(AppDelegate.toggleResizeReflow),
+                keyEquivalent: ""
+            )
+            undoFileArrangementItem = NSMenuItem(
+                title: "Undo Last Icon Arrangement",
+                action: #selector(AppDelegate.undoDesktopIconArrangement),
+                keyEquivalent: ""
+            )
+        } else {
+            fileOrganizationToggleItem = nil
+            typeGroupingItem = nil
+            fileMembershipItem = nil
+            arrangeFilesItem = nil
+            resizeReflowItem = nil
+            undoFileArrangementItem = nil
+        }
+
+        super.init()
+
+        if let button = statusItem.button {
+            button.image = NSImage(
+                systemSymbolName: "rectangle.3.group",
+                accessibilityDescription: "Desktop Zones"
+            )
+            if button.image == nil {
+                button.title = "DZ"
+            }
+        }
+
+        let menu = NSMenu()
+        let title = NSMenuItem(title: "Desktop Zones", action: nil, keyEquivalent: "")
+        title.isEnabled = false
+        menu.addItem(title)
+        menu.addItem(.separator())
+
+        editItem.target = target
+        editItem.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(editItem)
+
+        lockItem.target = target
+        lockItem.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(lockItem)
+        menu.addItem(.separator())
+
+        let addItem = NSMenuItem(
+            title: "Add Zone",
+            action: #selector(AppDelegate.addZone),
+            keyEquivalent: "n"
+        )
+        addItem.target = target
+        addItem.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(addItem)
+
+        let resetItem = NSMenuItem(
+            title: "Reset Layout",
+            action: #selector(AppDelegate.resetLayout),
+            keyEquivalent: ""
+        )
+        resetItem.target = target
+        menu.addItem(resetItem)
+        menu.addItem(.separator())
+
+        let appearanceItem = NSMenuItem(
+            title: "Appearance…",
+            action: #selector(AppDelegate.showAppearance),
+            keyEquivalent: ","
+        )
+        appearanceItem.target = target
+        appearanceItem.keyEquivalentModifierMask = [.command]
+        menu.addItem(appearanceItem)
+
+        let refreshWallpaperItem = NSMenuItem(
+            title: "Refresh Wallpaper",
+            action: #selector(AppDelegate.refreshWallpaper),
+            keyEquivalent: "r"
+        )
+        refreshWallpaperItem.target = target
+        refreshWallpaperItem.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(refreshWallpaperItem)
+
+        if let fileOrganizationToggleItem,
+           let typeGroupingItem,
+           let fileMembershipItem,
+           let arrangeFilesItem,
+           let resizeReflowItem,
+           let undoFileArrangementItem {
+            menu.addItem(.separator())
+            let rootItem = NSMenuItem(
+                title: "File Organization (Experimental)",
+                action: nil,
+                keyEquivalent: ""
+            )
+            let submenu = NSMenu(title: "File Organization (Experimental)")
+            for item in [
+                fileOrganizationToggleItem,
+                typeGroupingItem,
+                fileMembershipItem,
+                arrangeFilesItem,
+                resizeReflowItem,
+                undoFileArrangementItem,
+            ] {
+                item.target = target
+                submenu.addItem(item)
+            }
+            submenu.insertItem(.separator(), at: 1)
+            rootItem.submenu = submenu
+            menu.addItem(rootItem)
+        }
+        menu.addItem(.separator())
+
+        loginItem.target = target
+        menu.addItem(loginItem)
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(
+            title: "Quit Desktop Zones",
+            action: #selector(AppDelegate.quitApplication),
+            keyEquivalent: "q"
+        )
+        quitItem.target = target
+        menu.addItem(quitItem)
+
+        menu.delegate = self
+        statusItem.menu = menu
+        update(mode: .locked)
+        update(loginItemState: .disabled)
+        update(
+            fileOrganizationEnabled: false,
+            groupByType: false,
+            canUndoFileOrganization: false,
+            hasPendingResizeReflow: false
+        )
+    }
+
+    func update(mode: LayoutMode) {
+        editItem.isEnabled = mode != .editing
+        editItem.state = mode == .editing ? .on : .off
+        lockItem.isEnabled = mode != .locked
+        lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(loginItemState: LoginItemState) {
+        switch loginItemState {
+        case .disabled:
+            loginItem.title = "Launch at Login"
+            loginItem.state = .off
+            loginItem.isEnabled = true
+        case .enabled:
+            loginItem.title = "Launch at Login"
+            loginItem.state = .on
+            loginItem.isEnabled = true
+        case .requiresApproval:
+            loginItem.title = "Launch at Login (Needs Approval)…"
+            loginItem.state = .mixed
+            loginItem.isEnabled = true
+        case .unavailable:
+            loginItem.title = "Launch at Login (Unavailable)"
+            loginItem.state = .off
+            loginItem.isEnabled = false
+        }
+    }
+
+    func update(
+        fileOrganizationEnabled: Bool,
+        groupByType: Bool,
+        canUndoFileOrganization: Bool,
+        hasPendingResizeReflow: Bool
+    ) {
+        fileOrganizationToggleItem?.state = fileOrganizationEnabled ? .on : .off
+        typeGroupingItem?.isEnabled = fileOrganizationEnabled
+        typeGroupingItem?.state = groupByType ? .on : .off
+        fileMembershipItem?.isEnabled = fileOrganizationEnabled
+        arrangeFilesItem?.isEnabled = fileOrganizationEnabled
+        resizeReflowItem?.isEnabled = fileOrganizationEnabled
+        resizeReflowItem?.title = hasPendingResizeReflow
+            ? "Cancel Pending Resize Reflow…"
+            : "Resize Zones & Reflow Icons…"
+        resizeReflowItem?.state = hasPendingResizeReflow ? .on : .off
+        undoFileArrangementItem?.isEnabled = fileOrganizationEnabled && canUndoFileOrganization
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        onMenuWillOpen?()
+    }
+}

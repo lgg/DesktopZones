@@ -1,0 +1,13 @@
+.build/
+build/
+.swiftpm/
+DerivedData/
+
+.DS_Store
+*.app
+*.zip
+*.log
+
+.env
+.env.*
+!.env.example

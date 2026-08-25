@@ -1,0 +1,217 @@
+import AppKit
+
+@MainActor
+final class FileOrganizationController {
+    private let settings: FileOrganizationSettings
+    private let membershipService = FinderMembershipService()
+    private let executor = FileArrangementExecutor()
+    private var reportWindows: [NSWindow] = []
+    private var resizeReflowSession: ResizeReflowSession?
+
+    var onStateChanged: (() -> Void)?
+    var onBeginResizeReflow: (() -> Void)?
+
+    init(settings: FileOrganizationSettings) {
+        self.settings = settings
+    }
+
+    var isEnabled: Bool { settings.isEnabled }
+    var groupsByType: Bool { settings.groupByType }
+    var canUndo: Bool { settings.isEnabled && executor.canUndo }
+    var hasPendingResizeReflow: Bool { resizeReflowSession != nil }
+
+    func toggleEnabled() {
+        if settings.isEnabled {
+            settings.isEnabled = false
+            resizeReflowSession = nil
+            onStateChanged?()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Enable experimental Finder integration?"
+        alert.informativeText = "When you explicitly choose Preview or Arrange, Desktop Zones will ask Finder for Desktop item names and positions. Arrange changes Finder icon coordinates only; it never moves, renames, or deletes files. Stacks must be off and Sort By must be None."
+        alert.addButton(withTitle: "Enable")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        settings.isEnabled = true
+        onStateChanged?()
+    }
+
+    func showMembership(zones: [Zone]) {
+        perform {
+            let snapshot = try requireEnabledScan(zones: zones)
+            showReport(title: "Zone Membership — Read Only", text: snapshot.report)
+        }
+    }
+
+    func toggleTypeGrouping() {
+        guard settings.isEnabled else {
+            NSAlert(error: FileOrganizationError.disabled).runModal()
+            return
+        }
+        settings.groupByType.toggle()
+        onStateChanged?()
+    }
+
+    func arrange(zones: [Zone]) {
+        perform {
+            let snapshot = try requireEnabledScan(zones: zones)
+            let preview = FileArrangementPlanner.plan(
+                snapshot,
+                groupByType: settings.groupByType
+            )
+            guard preview.warnings.isEmpty else {
+                throw FileOrganizationError.unsafePreview(preview.warnings)
+            }
+            let alert = NSAlert()
+            alert.messageText = "Arrange \(preview.moves.count) Finder icons in Zones?"
+            alert.informativeText = "A complete Undo snapshot will be saved first. Finder icon coordinates will change, but files will not be moved or renamed.\n\n" + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: "Arrange Icons")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let result = try executor.apply(preview)
+            showReport(title: "Zone Arrangement Result", text: result.report)
+            onStateChanged?()
+        }
+    }
+
+    func toggleResizeReflow(zones: [Zone]) {
+        guard settings.isEnabled else {
+            NSAlert(error: FileOrganizationError.disabled).runModal()
+            return
+        }
+        if resizeReflowSession != nil {
+            let alert = NSAlert()
+            alert.messageText = "Cancel pending Resize Reflow?"
+            alert.informativeText = "The temporary member snapshot will be discarded. Finder icon coordinates and Zone geometry will not be changed."
+            alert.addButton(withTitle: "Cancel Reflow")
+            alert.addButton(withTitle: "Keep Session")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            resizeReflowSession = nil
+            onStateChanged?()
+            return
+        }
+
+        perform {
+            let snapshot = try requireEnabledScan(zones: zones)
+            let session = try ResizeReflowSession(snapshot: snapshot)
+            let populatedZones = session.memberships.filter { !$0.items.isEmpty }.count
+            let alert = NSAlert()
+            alert.messageText = "Resize Zones and reflow \(session.memberCount) icons?"
+            alert.informativeText = "Desktop Zones will temporarily preserve the current members of \(populatedZones) populated Zone(s), then enter Edit Layout. Resize or move the Zones and choose Lock Layout. A complete reflow preview will appear before any Finder coordinates change. New items that enter a Zone during editing will not be added."
+            alert.addButton(withTitle: "Capture Members & Edit")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            resizeReflowSession = session
+            onStateChanged?()
+            onBeginResizeReflow?()
+        }
+    }
+
+    func completeResizeReflow(zones: [Zone]) {
+        guard let session = resizeReflowSession else { return }
+        defer { onStateChanged?() }
+        do {
+            guard settings.isEnabled else { throw FileOrganizationError.disabled }
+            let observed = try membershipService.scan(zones: [])
+            let snapshot = try session.retarget(
+                zones: zones,
+                observedItems: observed.outsideItems,
+                finderItemCount: observed.finderItemCount,
+                failures: observed.failures
+            )
+            let preview = FileArrangementPlanner.plan(
+                snapshot,
+                groupByType: settings.groupByType
+            )
+            guard preview.warnings.isEmpty else {
+                throw FileOrganizationError.unsafePreview(preview.warnings)
+            }
+            let alert = NSAlert()
+            alert.messageText = "Reflow \(preview.moves.count) captured icons into the resized Zones?"
+            alert.informativeText = "The captured member count is unchanged. A complete Undo snapshot will be saved first. Files will not be moved or renamed.\n\n" + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: "Reflow Icons")
+            alert.addButton(withTitle: "Continue Editing")
+            guard alert.runModal() == .alertFirstButtonReturn else {
+                onBeginResizeReflow?()
+                return
+            }
+            let result = try executor.apply(preview)
+            resizeReflowSession = nil
+            showReport(title: "Resize Reflow Result", text: result.report)
+        } catch {
+            NSAlert(error: error).runModal()
+            onBeginResizeReflow?()
+        }
+    }
+
+    func undo() {
+        defer { onStateChanged?() }
+        perform {
+            guard settings.isEnabled else { throw FileOrganizationError.disabled }
+            let alert = NSAlert()
+            alert.messageText = "Undo the last Zone arrangement?"
+            alert.informativeText = "Finder icon coordinates will be restored from the last verified snapshot. Files will not be moved or renamed."
+            alert.addButton(withTitle: "Restore Positions")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let result = try executor.undo()
+            showReport(title: "Zone Arrangement Undo", text: result.report)
+        }
+    }
+
+    private func requireEnabledScan(zones: [Zone]) throws -> FileMembershipSnapshot {
+        guard settings.isEnabled else { throw FileOrganizationError.disabled }
+        return try membershipService.scan(zones: zones)
+    }
+
+    private func perform(_ operation: () throws -> Void) {
+        do {
+            try operation()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    private func showReport(title: String, text: String) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 700, height: 620),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = title
+        window.center()
+        window.isReleasedWhenClosed = false
+
+        let scrollView = NSScrollView(frame: window.contentView?.bounds ?? .zero)
+        scrollView.autoresizingMask = [.width, .height]
+        scrollView.hasVerticalScroller = true
+        let contentSize = scrollView.contentSize
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: contentSize))
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.string = text
+        textView.textContainerInset = NSSize(width: 18, height: 18)
+        textView.minSize = NSSize(width: 0, height: contentSize.height)
+        textView.maxSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.containerSize = NSSize(
+            width: contentSize.width,
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        textView.textContainer?.widthTracksTextView = true
+        scrollView.documentView = textView
+        window.contentView = scrollView
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        reportWindows.append(window)
+        reportWindows.removeAll { !$0.isVisible }
+    }
+}

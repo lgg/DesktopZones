@@ -1,0 +1,840 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+@main
+enum DesktopZonesSelfTest {
+    @MainActor
+    static func main() throws {
+        let viewport = CGSize(width: 1440, height: 900)
+        let defaultZone = ZoneLayout.defaultZones(in: viewport)[0]
+        require(defaultZone.x == 1060, "default zone right-edge position")
+        require(defaultZone.y == 210, "top-left coordinate model")
+
+        let moved = ZoneLayout.move(defaultZone, toX: -1000, y: 2000, in: viewport)
+        require(
+            moved.x == ZoneLayout.minimumVisible - defaultZone.width,
+            "minimum horizontal visibility"
+        )
+        require(
+            moved.y == viewport.height - ZoneLayout.minimumVisible,
+            "minimum vertical visibility"
+        )
+
+        let resized = ZoneLayout.resize(defaultZone, width: 10, height: 10, in: viewport)
+        require(resized.width == 160, "minimum width")
+        require(resized.height == 120, "minimum height")
+
+        let firstNewZone = ZoneLayout.newZone(existing: [], in: viewport, offsetIndex: 0).0
+        let secondNewZone = ZoneLayout.newZone(
+            existing: [firstNewZone],
+            in: viewport,
+            offsetIndex: 1
+        ).0
+        require(firstNewZone.id != secondNewZone.id, "unique zone identifiers")
+
+        let defaultGlass = GlassStyle.current(environment: [:])
+        require(
+            defaultGlass.materialChoice == .underWindowBackground,
+            "default native glass material"
+        )
+        require(defaultGlass.preset == .standard, "default glass preset")
+        require(
+            GlassPreset.clear.tintOpacity < GlassPreset.standard.tintOpacity
+                && GlassPreset.standard.tintOpacity < GlassPreset.strong.tintOpacity,
+            "ordered tint presets"
+        )
+        let previewGlass = GlassStyle.current(environment: [
+            "DESKTOP_ZONES_GLASS_MATERIAL": "sidebar",
+            "DESKTOP_ZONES_GLASS_PRESET": "clear",
+        ])
+        require(
+            previewGlass.materialChoice == .sidebar && previewGlass.preset == .clear,
+            "developer glass preview overrides"
+        )
+
+        let defaultAppearance = AppearanceSettings.default
+        require(defaultAppearance.renderer == .wallpaperGlass, "default renderer")
+        require(defaultAppearance.wallpaperTone == .dark, "default wallpaper tone")
+        require(defaultAppearance.transparency == 0.88, "default transparency")
+        require(defaultAppearance.glassPresence == 0.44, "expanded default glass presence")
+        require(defaultAppearance.backgroundBlur == 0.30, "default background blur")
+        let clampedAppearance = AppearanceSettings(
+            transparency: 2,
+            glassPresence: -1,
+            backgroundBlur: 3
+        )
+        require(
+            clampedAppearance.transparency == 1
+                && clampedAppearance.glassPresence == 0
+                && clampedAppearance.backgroundBlur == 1,
+            "appearance bounds"
+        )
+        let adjustableGlass = GlassStyle.current(
+            settings: AppearanceSettings(
+                transparency: 0.75,
+                glassPresence: 0.40,
+                backgroundBlur: 0.30
+            ),
+            environment: [:]
+        )
+        require(
+            abs(adjustableGlass.resolvedMaterialAlpha - 0.45) < 0.0001,
+            "glass strength mapping"
+        )
+        require(
+            abs(adjustableGlass.resolvedTintOpacity - 0.04) < 0.0001,
+            "transparency mapping"
+        )
+        require(
+            GlassRenderer.resolved(saved: .wallpaperGlass, environment: [:]) == .wallpaperGlass,
+            "saved renderer selection"
+        )
+        require(
+            GlassRenderer.resolved(
+                saved: .nativeMaterial,
+                environment: ["DESKTOP_ZONES_GLASS_RENDERER": "custom"]
+            ) == .wallpaperGlass,
+            "developer renderer override"
+        )
+        let wallpaperGlass = WallpaperGlassParameters(
+            settings: AppearanceSettings(
+                transparency: 0.80,
+                glassPresence: 0.72,
+                backgroundBlur: 0.50
+            )
+        )
+        require(wallpaperGlass.blurRadius > 4 && wallpaperGlass.blurRadius < 5, "wallpaper blur mapping")
+        require(abs(wallpaperGlass.tintOpacity - 0.028) < 0.0001, "linear surface transparency mapping")
+        require(wallpaperGlass.saturation == 1, "wallpaper saturation remains neutral")
+        require(wallpaperGlass.brightness == 0, "wallpaper brightness remains neutral")
+        require(abs(wallpaperGlass.edgePresence - 0.72) < 0.0001, "edge presence mapping")
+        require(
+            abs(wallpaperGlass.contourOpacity - 0.148) < 0.0001,
+            "dark wallpaper contour mapping"
+        )
+        require(
+            abs(wallpaperGlass.innerHighlightStartOpacity - 0.316) < 0.0001,
+            "dark wallpaper reflection mapping"
+        )
+        let absentGlass = WallpaperGlassParameters(
+            settings: AppearanceSettings(
+                transparency: 1,
+                glassPresence: 0,
+                backgroundBlur: 0.5
+            )
+        )
+        let fullGlass = WallpaperGlassParameters(
+            settings: AppearanceSettings(
+                transparency: 1,
+                glassPresence: 1,
+                backgroundBlur: 0.5
+            )
+        )
+        require(absentGlass.shadowOpacity == 0 && fullGlass.shadowOpacity == 0, "wallpaper glass has no drop shadow")
+        require(
+            absentGlass.edgePresence == 0 && fullGlass.edgePresence == 1,
+            "edge presence bounds"
+        )
+        require(
+            absentGlass.contourOpacity == 0.04
+                && abs(fullGlass.contourOpacity - 0.19) < 0.0001,
+            "dark contour range"
+        )
+        require(
+            abs(fullGlass.innerHighlightStartOpacity - 0.40) < 0.0001
+                && abs(fullGlass.innerHighlightMidOpacity - 0.155) < 0.0001,
+            "dark reflection range"
+        )
+        require(fullGlass.contourWhiteComponent == 1, "dark wallpaper uses white contour")
+        let lightGlass = WallpaperGlassParameters(
+            settings: AppearanceSettings(
+                wallpaperTone: .light,
+                transparency: 1,
+                glassPresence: 1,
+                backgroundBlur: 0.5
+            )
+        )
+        require(
+            lightGlass.contourWhiteComponent == 0.18
+                && abs(lightGlass.contourOpacity - 0.115) < 0.0001,
+            "light wallpaper neutral contour"
+        )
+        require(
+            abs(lightGlass.innerHighlightStartOpacity - 0.21) < 0.0001
+                && abs(lightGlass.innerHighlightMidOpacity - 0.07) < 0.0001,
+            "light wallpaper reflection range"
+        )
+        let migratedDarkGlass = WallpaperGlassParameters(
+            settings: AppearanceSettings(
+                transparency: 1,
+                glassPresence: 0.8,
+                backgroundBlur: 0.5
+            )
+        )
+        require(
+            abs(migratedDarkGlass.contourOpacity - 0.16) < 0.0001
+                && abs(migratedDarkGlass.innerHighlightStartOpacity - 0.34) < 0.0001
+                && abs(migratedDarkGlass.innerHighlightMidOpacity - 0.13) < 0.0001,
+            "new dark 80 percent preserves old 100 percent appearance"
+        )
+        let migratedLightGlass = WallpaperGlassParameters(
+            settings: AppearanceSettings(
+                wallpaperTone: .light,
+                transparency: 1,
+                glassPresence: 0.8,
+                backgroundBlur: 0.5
+            )
+        )
+        require(
+            abs(migratedLightGlass.contourOpacity - 0.10) < 0.0001
+                && abs(migratedLightGlass.innerHighlightStartOpacity - 0.18) < 0.0001
+                && abs(migratedLightGlass.innerHighlightMidOpacity - 0.06) < 0.0001,
+            "new light 80 percent preserves old 100 percent appearance"
+        )
+        require(absentGlass.blurRadius == fullGlass.blurRadius, "presence does not change blur")
+        require(absentGlass.saturation == fullGlass.saturation, "presence does not change color")
+        testWallpaperLayout()
+        testWallpaperRendering()
+        testSingleInstanceGuard()
+        testLaunchAgentConfiguration()
+
+        try testPersistence()
+        try testCorruptLayoutFallback()
+        testAppearancePersistence()
+        testFileOrganizationCore()
+        try testAdaptiveGridAndResizeReflow()
+        testFileTypeGrouping()
+        testFileOrganizationSettings()
+        print("Desktop Zones self-test passed (107 checks)")
+    }
+
+    @MainActor
+    private static func testPersistence() throws {
+        try withTemporaryLayout { url in
+            let viewport = CGSize(width: 1200, height: 800)
+            let first = LayoutStore(storageURL: url, viewport: viewport)
+            first.addZone()
+            first.flushSave()
+
+            let second = LayoutStore(storageURL: url, viewport: viewport)
+            require(second.zones.count == 2, "zone count persistence")
+            require(second.zones == first.zones, "layout value persistence")
+        }
+    }
+
+    @MainActor
+    private static func testCorruptLayoutFallback() throws {
+        try withTemporaryLayout { url in
+            try Data("not-json".utf8).write(to: url)
+            let store = LayoutStore(
+                storageURL: url,
+                viewport: CGSize(width: 1200, height: 800)
+            )
+            require(store.zones.count == 1 && store.zones[0].id == "zone-1", "corrupt data fallback")
+            let backups = try FileManager.default.contentsOfDirectory(
+                at: url.deletingLastPathComponent(),
+                includingPropertiesForKeys: nil
+            ).filter { $0.lastPathComponent.hasPrefix("layout.corrupt-") }
+            require(backups.count == 1, "corrupt layout backup created")
+            let backupData = try Data(contentsOf: backups[0])
+            require(
+                backupData == Data("not-json".utf8),
+                "corrupt backup preserves original data"
+            )
+        }
+    }
+
+    private static func testSingleInstanceGuard() {
+        let identifier = "DesktopZonesSelfTest.\(UUID().uuidString)"
+        let first = SingleInstanceGuard.acquire(identifier: identifier)
+        let second = SingleInstanceGuard.acquire(identifier: identifier)
+        require(first != nil && second == nil, "single instance lock")
+        withExtendedLifetime(first) {}
+    }
+
+    @MainActor
+    private static func testLaunchAgentConfiguration() {
+        let appURL = URL(fileURLWithPath: "/Applications/Desktop Zones.app")
+        let propertyList = LoginItemManager.launchAgentPropertyList(appURL: appURL)
+        require(
+            propertyList["Label"] as? String == LoginItemManager.legacyLabel,
+            "launch agent label"
+        )
+        let arguments = propertyList["ProgramArguments"] as? [String]
+        require(
+            arguments == ["/usr/bin/open", "-gja", appURL.path],
+            "launch agent opens app bundle safely"
+        )
+        require(propertyList["RunAtLoad"] as? Bool == true, "launch agent runs at login")
+    }
+
+    @MainActor
+    private static func testAppearancePersistence() {
+        let suiteName = "DesktopZonesSelfTest.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            require(false, "appearance test defaults")
+            return
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let first = AppearanceStore(defaults: defaults)
+        first.update(
+            renderer: .wallpaperGlass,
+            wallpaperTone: .light,
+            transparency: 0.71,
+            glassPresence: 0.44,
+            backgroundBlur: 0.27
+        )
+        let second = AppearanceStore(defaults: defaults)
+        require(
+            second.settings == AppearanceSettings(
+                renderer: .wallpaperGlass,
+                wallpaperTone: .light,
+                transparency: 0.71,
+                glassPresence: 0.44,
+                backgroundBlur: 0.27
+            ),
+            "appearance persistence"
+        )
+        second.reset()
+        require(second.settings == .default, "appearance reset")
+
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(1.0, forKey: "appearance.v2.glassPresence")
+        let expanded = AppearanceStore(defaults: defaults)
+        require(expanded.settings.glassPresence == 0.8, "legacy presence expands to new 80 percent")
+        require(
+            defaults.double(forKey: "appearance.v2.glassPresence") == 1,
+            "legacy presence remains available for 0.6.9 rollback"
+        )
+
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(0.63, forKey: "appearance.v1.glassStrength")
+        let migrated = AppearanceStore(defaults: defaults)
+        require(migrated.settings.glassPresence == 0.44, "expanded presence migration default")
+        require(migrated.settings.backgroundBlur == 0.63, "legacy strength to blur migration")
+        require(migrated.settings.wallpaperTone == .dark, "wallpaper tone migration default")
+    }
+
+    private static func testWallpaperLayout() {
+        let image = CGSize(width: 400, height: 300)
+        let viewport = CGSize(width: 1600, height: 900)
+        let fill = WallpaperLayout.destinationRect(
+            imageSize: image,
+            viewportSize: viewport,
+            scaling: .scaleProportionallyUpOrDown,
+            allowsClipping: true
+        )
+        require(fill == CGRect(x: 0, y: -150, width: 1600, height: 1200), "wallpaper fill")
+
+        let fit = WallpaperLayout.destinationRect(
+            imageSize: image,
+            viewportSize: viewport,
+            scaling: .scaleProportionallyUpOrDown,
+            allowsClipping: false
+        )
+        require(fit == CGRect(x: 200, y: 0, width: 1200, height: 900), "wallpaper fit")
+
+        let stretch = WallpaperLayout.destinationRect(
+            imageSize: image,
+            viewportSize: viewport,
+            scaling: .scaleAxesIndependently,
+            allowsClipping: true
+        )
+        require(stretch == CGRect(origin: .zero, size: viewport), "wallpaper stretch")
+    }
+
+    @MainActor
+    private static func testWallpaperRendering() {
+        let width = 64
+        let height = 64
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = (y * width + x) * 4
+                let value: UInt8 = ((x / 8 + y / 8) % 2 == 0) ? 0 : 255
+                pixels[offset] = value
+                pixels[offset + 1] = value
+                pixels[offset + 2] = value
+            }
+        }
+        let data = Data(pixels) as CFData
+        let provider = CGDataProvider(data: data)!
+        let image = CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        )!
+        let snapshot = WallpaperSnapshot(
+            image: image,
+            viewportSize: CGSize(width: width, height: height),
+            backingScale: 1,
+            sourceURL: URL(fileURLWithPath: "/tmp/test-wallpaper.png")
+        )
+        let zone = Zone(
+            id: "render-test",
+            x: 0,
+            y: 0,
+            width: CGFloat(width),
+            height: CGFloat(height),
+            borderRadius: 0,
+            opacity: 0.16
+        )
+        let renderer = WallpaperProvider()
+        let clear = renderer.renderZones(
+            snapshot: snapshot,
+            zones: [zone],
+            settings: AppearanceSettings(
+                transparency: 1,
+                glassPresence: 0,
+                backgroundBlur: 0
+            )
+        )[zone.id]
+        let strong = renderer.renderZones(
+            snapshot: snapshot,
+            zones: [zone],
+            settings: AppearanceSettings(
+                transparency: 1,
+                glassPresence: 1,
+                backgroundBlur: 1
+            )
+        )[zone.id]
+        require(clear != nil && strong != nil, "wallpaper zone rendering")
+        let clearData = clear?.dataProvider?.data as Data?
+        let strongData = strong?.dataProvider?.data as Data?
+        require(clearData != strongData, "wallpaper blur changes pixels")
+    }
+
+    @MainActor
+    private static func testFileOrganizationCore() {
+        var scanCompileError: NSDictionary?
+        let scanCompiles = NSAppleScript(source: FinderMembershipService.scanScript)?
+            .compileAndReturnError(&scanCompileError) == true
+        require(scanCompiles, "Finder membership scan compiles")
+        require(!FinderMembershipService.scanScript.contains("set desktop position"), "membership scan is read only")
+        require(FinderMembershipService.scanScript.contains("name extension"), "membership scan reads public type metadata")
+        require(FinderMembershipService.scanScript.contains("class of desktopItem is folder"), "membership scan identifies folders")
+
+        let zoneModel = Zone(
+            id: "file-zone",
+            x: 100,
+            y: 200,
+            width: 348,
+            height: 276,
+            borderRadius: 32,
+            opacity: 0.16
+        )
+        let items = (0..<6).map {
+            FinderDesktopEntry(name: "item-\($0)", position: [120 + $0 * 5, 220 + $0 * 7])
+        }
+        let snapshot = FinderMembershipService.assign(
+            items: items,
+            finderItemCount: items.count,
+            failures: [],
+            zones: [FileZoneGeometry(zone: zoneModel)]
+        )
+        require(snapshot.memberships[0].items.count == 6, "Finder positions map to Zone membership")
+        let preview = FileArrangementPlanner.plan(snapshot)
+        require(preview.moves.count == 6, "arrangement preview covers Zone members")
+        require(preview.zonePlans[0].columns == 3 && preview.zonePlans[0].rows == 2, "arrangement grid dimensions")
+        require(preview.warnings.isEmpty, "valid arrangement has no warnings")
+        require(preview.zonePlans[0].horizontalGap == 27, "three visual footprints report the equal horizontal gap")
+        require(
+            preview.moves.allSatisfy {
+                FileZoneGeometry(zone: zoneModel).rect.contains(
+                    CGPoint(x: $0.targetPosition[0], y: $0.targetPosition[1])
+                )
+            },
+            "arrangement targets stay inside Zone"
+        )
+        let targets = preview.moves.map(\.targetPosition)
+        let footprintHalfWidth = Int(FileArrangementPlanner.visualFootprintWidth / 2)
+        let footprintHeight = Int(FileArrangementPlanner.visualFootprintHeight)
+        let anchorFromTop = Int(FileArrangementPlanner.finderAnchorFromVisualTop)
+        let leftMargin = targets[0][0] - footprintHalfWidth - Int(zoneModel.x)
+        let rightMargin = Int(zoneModel.x + zoneModel.width) - targets[2][0] - footprintHalfWidth
+        let topMargin = targets[0][1] - anchorFromTop - Int(zoneModel.y)
+        let bottomMargin = Int(zoneModel.y + zoneModel.height)
+            - (targets[3][1] - anchorFromTop + footprintHeight)
+        let firstColumnGap = targets[1][0] - targets[0][0] - footprintHalfWidth * 2
+        let secondColumnGap = targets[2][0] - targets[1][0] - footprintHalfWidth * 2
+        let rowGap = targets[3][1] - targets[0][1] - footprintHeight
+        require(preview.zonePlans[0].verticalGap == 39, "two visual footprints report the equal vertical gap")
+        require(abs(leftMargin - firstColumnGap) <= 1, "left edge and first column gap are equal")
+        require(
+            abs(firstColumnGap - secondColumnGap) <= 1
+                && abs(secondColumnGap - rightMargin) <= 1,
+            "all four horizontal gaps are equal"
+        )
+        require(abs(topMargin - rowGap) <= 1, "top edge and row gap are equal")
+        require(
+            abs(rowGap - bottomMargin) <= 1,
+            "all three vertical gaps are equal"
+        )
+        let fiveItemSnapshot = FinderMembershipService.assign(
+            items: Array(items.prefix(5)),
+            finderItemCount: 5,
+            failures: [],
+            zones: [FileZoneGeometry(zone: zoneModel)]
+        )
+        let fiveItemTargets = FileArrangementPlanner.plan(fiveItemSnapshot).moves.map(\.targetPosition)
+        let incompleteLeft = fiveItemTargets[3][0] - footprintHalfWidth - Int(zoneModel.x)
+        let incompleteMiddle = fiveItemTargets[4][0] - fiveItemTargets[3][0] - footprintHalfWidth * 2
+        let incompleteRight = Int(zoneModel.x + zoneModel.width)
+            - fiveItemTargets[4][0] - footprintHalfWidth
+        require(
+            abs(incompleteLeft - incompleteMiddle) <= 1
+                && abs(incompleteMiddle - incompleteRight) <= 1,
+            "incomplete final row keeps equal edge and item gaps"
+        )
+
+        let undoItems = preview.moves.map {
+            FileArrangementUndoItem(
+                name: $0.name,
+                originalPosition: $0.originalPosition,
+                targetPosition: $0.targetPosition
+            )
+        }
+        let applyScript = FileArrangementExecutor.appleScript(items: undoItems)
+        require(applyScript.contains("on error errorMessage number errorNumber"), "arrangement script has rollback")
+        require(applyScript.contains("observedPosition is not equal to"), "arrangement script verifies targets")
+        require(applyScript.contains("number 7202"), "arrangement script preflights all source positions")
+        require(
+            applyScript.range(of: "number 7202")!.lowerBound
+                < applyScript.range(of: "set desktop position")!.lowerBound,
+            "arrangement preflight runs before the first position write"
+        )
+        var applyCompileError: NSDictionary?
+        let applyCompiles = NSAppleScript(source: applyScript)?
+            .compileAndReturnError(&applyCompileError) == true
+        require(applyCompiles, "arrangement Apply and rollback script compiles")
+        require(FileArrangementExecutor.quote("a\\b\"c") == "\"a\\\\b\\\"c\"", "Finder item name escaping")
+
+        let undoDocument = FileArrangementUndoDocument(
+            version: 1,
+            createdAt: "test",
+            items: undoItems
+        )
+        let observed = undoItems.map {
+            FinderDesktopEntry(name: $0.name, position: $0.targetPosition)
+        }
+        require(
+            FileArrangementExecutor.undoStaleness(
+                document: undoDocument,
+                observed: observed
+            ).isEmpty,
+            "unchanged Finder items keep Undo valid"
+        )
+        require(
+            FileArrangementExecutor.undoStaleness(
+                document: undoDocument,
+                observed: Array(observed.dropLast())
+            ).last?.contains("missing or unreadable") == true,
+            "missing Finder item makes Undo stale"
+        )
+    }
+
+    @MainActor
+    private static func testFileTypeGrouping() {
+        let items = [
+            FinderDesktopEntry(name: "Folder A", position: [100, 100], isFolder: true),
+            FinderDesktopEntry(name: "one.md", position: [200, 100], nameExtension: "md"),
+            FinderDesktopEntry(name: "one.txt", position: [300, 100], nameExtension: "txt"),
+            FinderDesktopEntry(name: "two.MD", position: [100, 200], nameExtension: "MD"),
+            FinderDesktopEntry(name: "Folder B", position: [200, 200], isFolder: true),
+            FinderDesktopEntry(name: "two.txt", position: [300, 200], nameExtension: "txt"),
+            FinderDesktopEntry(name: "paper.pdf", position: [400, 200], nameExtension: "pdf"),
+        ]
+        let grouped = FileTypeGrouping.groupPreservingFirstOccurrence(items)
+        require(
+            grouped.map(\.name) == [
+                "Folder A", "Folder B", "one.md", "two.MD",
+                "one.txt", "two.txt", "paper.pdf",
+            ],
+            "type grouping keeps first-seen group order"
+        )
+
+        let zone = Zone(
+            id: "grouping-zone",
+            x: 20,
+            y: 30,
+            width: 700,
+            height: 400,
+            borderRadius: 32,
+            opacity: 0.16
+        )
+        let snapshot = FinderMembershipService.assign(
+            items: items,
+            finderItemCount: items.count,
+            failures: [],
+            zones: [FileZoneGeometry(zone: zone)]
+        )
+        let groupedPlan = FileArrangementPlanner.plan(snapshot, groupByType: true)
+        let plainPlan = FileArrangementPlanner.plan(snapshot)
+        require(groupedPlan.moves.map(\.name) == grouped.map(\.name), "planner applies type grouping")
+        require(plainPlan.moves.map(\.name) == items.map(\.name), "planner defaults to spatial order")
+        require(
+            groupedPlan.moves.map(\.targetPosition) == plainPlan.moves.map(\.targetPosition),
+            "type grouping changes order without changing grid geometry"
+        )
+        require(
+            groupedPlan.moves.allSatisfy { $0.typeGroupLabel?.isEmpty == false },
+            "grouped preview labels every type"
+        )
+        require(items[1].typeGroupKey == items[3].typeGroupKey, "extensions are case insensitive")
+        require(grouped[0].isFolder && grouped[1].isFolder, "folders form one contiguous group")
+    }
+
+    @MainActor
+    private static func testAdaptiveGridAndResizeReflow() throws {
+        require(
+            FileArrangementPlanner.gridDimensions(
+                itemCount: 1,
+                maximumColumns: 3,
+                maximumRows: 3,
+                aspectRatio: 1
+            ) == (1, 1),
+            "one item uses one centered cell"
+        )
+        require(
+            FileArrangementPlanner.gridDimensions(
+                itemCount: 5,
+                maximumColumns: 3,
+                maximumRows: 2,
+                aspectRatio: 1.26
+            ) == (3, 2),
+            "five items use a three-plus-two layout"
+        )
+        require(
+            FileArrangementPlanner.gridDimensions(
+                itemCount: 7,
+                maximumColumns: 5,
+                maximumRows: 2,
+                aspectRatio: 1.8
+            ) == (4, 2),
+            "seven items use four-plus-three in a wide Zone"
+        )
+        require(
+            FileArrangementPlanner.gridDimensions(
+                itemCount: 7,
+                maximumColumns: 3,
+                maximumRows: 4,
+                aspectRatio: 0.87
+            ) == (3, 3),
+            "seven items use three-plus-three-plus-one in a tall Zone"
+        )
+        require(
+            FileArrangementPlanner.gridDimensions(
+                itemCount: 8,
+                maximumColumns: 5,
+                maximumRows: 2,
+                aspectRatio: 1.8
+            ) == (4, 2),
+            "eight items use a complete four-by-two grid in a wide Zone"
+        )
+
+        let constrainedZone = Zone(
+            id: "resize-zone",
+            x: 100,
+            y: 150,
+            width: 348,
+            height: 276,
+            borderRadius: 32,
+            opacity: 0.16
+        )
+        let sevenItems = (0..<7).map {
+            FinderDesktopEntry(name: String(format: "item-%02d", $0), position: [120, 170])
+        }
+        let constrained = FinderMembershipService.assign(
+            items: sevenItems,
+            finderItemCount: 7,
+            failures: [],
+            zones: [FileZoneGeometry(zone: constrainedZone)]
+        )
+        let constrainedPlan = FileArrangementPlanner.plan(constrained)
+        require(
+            !constrainedPlan.warnings.isEmpty && constrainedPlan.moves.isEmpty,
+            "capacity blocks seven items in the current-size Zone"
+        )
+
+        let matrixZone = Zone(
+            id: "matrix-zone",
+            x: 40,
+            y: 60,
+            width: 700,
+            height: 700,
+            borderRadius: 32,
+            opacity: 0.16
+        )
+        let matrixPlans = (1...20).map { count -> FileArrangementPreview in
+            let items = (0..<count).map {
+                FinderDesktopEntry(
+                    name: String(format: "matrix-%02d", $0),
+                    position: [80, 100]
+                )
+            }
+            return FileArrangementPlanner.plan(FinderMembershipService.assign(
+                items: items,
+                finderItemCount: count,
+                failures: [],
+                zones: [FileZoneGeometry(zone: matrixZone)]
+            ))
+        }
+        require(
+            zip(1...20, matrixPlans).allSatisfy {
+                $0.1.warnings.isEmpty && $0.1.moves.count == $0.0
+            },
+            "adaptive matrix plans every item count from one through twenty"
+        )
+        require(
+            matrixPlans.flatMap(\.moves).allSatisfy { move in
+                let x = CGFloat(move.targetPosition[0])
+                let y = CGFloat(move.targetPosition[1])
+                return x - FileArrangementPlanner.visualFootprintWidth / 2 >= matrixZone.x
+                    && x + FileArrangementPlanner.visualFootprintWidth / 2
+                        <= matrixZone.x + matrixZone.width
+                    && y - FileArrangementPlanner.finderAnchorFromVisualTop >= matrixZone.y
+                    && y - FileArrangementPlanner.finderAnchorFromVisualTop
+                        + FileArrangementPlanner.visualFootprintHeight
+                        <= matrixZone.y + matrixZone.height
+            },
+            "adaptive matrix keeps every visual footprint inside its Zone"
+        )
+        require(
+            matrixPlans.allSatisfy {
+                $0.zonePlans[0].horizontalGap >= Int(FileArrangementPlanner.minimumVisualGap)
+                    && $0.zonePlans[0].verticalGap >= Int(FileArrangementPlanner.minimumVisualGap)
+            },
+            "adaptive matrix preserves the minimum visual gap"
+        )
+
+        let sixItems = (0..<6).map {
+            FinderDesktopEntry(name: String(format: "member-%02d", $0), position: [120, 170])
+        }
+        let capturedSnapshot = FinderMembershipService.assign(
+            items: sixItems,
+            finderItemCount: sixItems.count,
+            failures: [],
+            zones: [FileZoneGeometry(zone: constrainedZone)]
+        )
+        let session = try ResizeReflowSession(snapshot: capturedSnapshot)
+        require(
+            session.memberCount == 6 && session.capturedZoneCount == 1,
+            "Resize Reflow captures the explicit member set"
+        )
+
+        var resizedZone = constrainedZone
+        resizedZone.width = 330
+        resizedZone.height = 260
+        let observedMembers = sixItems.enumerated().map {
+            FinderDesktopEntry(name: $0.element.name, position: [180 + $0.offset, 220])
+        }
+        let outsider = FinderDesktopEntry(name: "new-during-resize", position: [200, 230])
+        let reflowSnapshot = try session.retarget(
+            zones: [resizedZone],
+            observedItems: observedMembers + [outsider],
+            finderItemCount: 7,
+            failures: []
+        )
+        require(
+            reflowSnapshot.memberships[0].items.count == 6,
+            "Resize Reflow preserves the same member count after shrinking"
+        )
+        require(
+            reflowSnapshot.memberships[0].items[0].position == observedMembers[0].position,
+            "Resize Reflow uses each member's current pre-write position"
+        )
+        require(
+            reflowSnapshot.outsideItems.map(\.name) == [outsider.name],
+            "Resize Reflow does not absorb a new item during editing"
+        )
+        let reflowPlan = FileArrangementPlanner.plan(reflowSnapshot)
+        require(
+            reflowPlan.warnings.isEmpty && reflowPlan.moves.count == 6,
+            "Resize Reflow replans all captured members in a valid smaller Zone"
+        )
+        require(
+            reflowPlan.moves.allSatisfy {
+                FileZoneGeometry(zone: resizedZone).rect.contains(
+                    CGPoint(x: $0.targetPosition[0], y: $0.targetPosition[1])
+                )
+            },
+            "Resize Reflow targets stay inside the resized Zone"
+        )
+
+        var missingWasRejected = false
+        do {
+            _ = try session.retarget(
+                zones: [resizedZone],
+                observedItems: Array(observedMembers.dropLast()),
+                finderItemCount: 5,
+                failures: []
+            )
+        } catch FileOrganizationError.invalidResizeReflow {
+            missingWasRejected = true
+        }
+        require(missingWasRejected, "Resize Reflow rejects a missing captured member")
+
+        var deletedZoneWasRejected = false
+        do {
+            _ = try session.retarget(
+                zones: [],
+                observedItems: observedMembers,
+                finderItemCount: 6,
+                failures: []
+            )
+        } catch FileOrganizationError.invalidResizeReflow {
+            deletedZoneWasRejected = true
+        }
+        require(deletedZoneWasRejected, "Resize Reflow rejects a deleted captured Zone")
+    }
+
+    @MainActor
+    private static func testFileOrganizationSettings() {
+        let suiteName = "DesktopZonesFileOrganizationSelfTest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let unavailable = FileOrganizationSettings(
+            defaults: defaults,
+            availabilityOverride: false
+        )
+        unavailable.isEnabled = true
+        require(!unavailable.isEnabled, "stable bundle cannot enable experimental integration")
+
+        let preview = FileOrganizationSettings(
+            defaults: defaults,
+            availabilityOverride: true
+        )
+        require(!preview.isEnabled, "Preview Finder integration defaults off")
+        require(!preview.groupByType, "Preview type grouping defaults off")
+        preview.isEnabled = true
+        require(preview.isEnabled, "Preview Finder integration opt-in persists")
+        preview.groupByType = true
+        require(preview.groupByType, "Preview type grouping preference persists")
+    }
+
+    private static func withTemporaryLayout(_ body: (URL) throws -> Void) throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try body(directory.appendingPathComponent("layout.json"))
+    }
+
+    private static func require(_ condition: @autoclosure () -> Bool, _ name: String) {
+        guard condition() else {
+            fputs("Self-test failed: \(name)\n", stderr)
+            exit(1)
+        }
+    }
+}

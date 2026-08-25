@@ -1,0 +1,429 @@
+import AppKit
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var store: LayoutStore?
+    private var overlayCoordinator: OverlayCoordinator?
+    private var menuBarManager: MenuBarManager?
+    private var appearanceStore: AppearanceStore?
+    private var appearancePanelController: AppearancePanelController?
+    private var fileOrganizationSettings: FileOrganizationSettings?
+    private var fileOrganizationController: FileOrganizationController?
+    private var singleInstanceGuard: SingleInstanceGuard?
+    private let loginItemManager = LoginItemManager()
+    private lazy var loginItemAvailable = Bundle.main.object(
+        forInfoDictionaryKey: "DesktopZonesDisableLaunchAtLogin"
+    ) as? Bool != true
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var applicationObservers: [NSObjectProtocol] = []
+    private var delayedRefresh: DispatchWorkItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let instanceGuard = SingleInstanceGuard.acquire(
+            identifier: "com.steven.DesktopZones"
+        ) else {
+            NSApp.terminate(nil)
+            return
+        }
+        singleInstanceGuard = instanceGuard
+        NSApp.setActivationPolicy(.accessory)
+
+        let viewport = NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
+        let store = LayoutStore(viewport: viewport)
+        let fileOrganizationSettings = FileOrganizationSettings()
+        self.store = store
+        self.fileOrganizationSettings = fileOrganizationSettings
+        if runPreviewAcceptanceCommand(
+            zones: store.zones,
+            viewport: viewport,
+            settings: fileOrganizationSettings
+        ) {
+            return
+        }
+
+        let appearanceStore = AppearanceStore()
+        let overlayCoordinator = OverlayCoordinator(
+            store: store,
+            appearance: appearanceStore.settings
+        )
+        let appearancePanelController = AppearancePanelController(store: appearanceStore)
+        let fileOrganizationController = fileOrganizationSettings.isAvailable
+            ? FileOrganizationController(settings: fileOrganizationSettings)
+            : nil
+        let menuBarManager = MenuBarManager(
+            target: self,
+            fileOrganizationAvailable: fileOrganizationSettings.isAvailable
+        )
+
+        overlayCoordinator.onModeChanged = { [weak menuBarManager] mode in
+            menuBarManager?.update(mode: mode)
+        }
+        menuBarManager.onMenuWillOpen = { [weak self] in
+            self?.refreshMenuState()
+        }
+        appearanceStore.onChange = { [weak overlayCoordinator] settings in
+            overlayCoordinator?.updateAppearance(settings)
+        }
+        fileOrganizationController?.onStateChanged = { [weak self] in
+            self?.refreshMenuState()
+        }
+        fileOrganizationController?.onBeginResizeReflow = { [weak overlayCoordinator] in
+            overlayCoordinator?.setMode(.editing)
+        }
+
+        self.overlayCoordinator = overlayCoordinator
+        self.menuBarManager = menuBarManager
+        self.appearanceStore = appearanceStore
+        self.appearancePanelController = appearancePanelController
+        self.fileOrganizationController = fileOrganizationController
+
+        observeLifecycle()
+        refreshMenuState()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        overlayCoordinator?.saveNow()
+        removeObservers()
+    }
+
+    @objc func editLayout() {
+        overlayCoordinator?.setMode(.editing)
+    }
+
+    @objc func lockLayout() {
+        overlayCoordinator?.setMode(.locked)
+        guard let zones = store?.zones else { return }
+        fileOrganizationController?.completeResizeReflow(zones: zones)
+    }
+
+    @objc func addZone() {
+        overlayCoordinator?.addZone()
+    }
+
+    @objc func resetLayout() {
+        overlayCoordinator?.resetLayout()
+    }
+
+    @objc func showAppearance() {
+        appearancePanelController?.show()
+    }
+
+    @objc func refreshWallpaper() {
+        overlayCoordinator?.refreshWallpaper()
+    }
+
+    @objc func toggleFileOrganization() {
+        fileOrganizationController?.toggleEnabled()
+    }
+
+    @objc func previewZoneMembership() {
+        guard let zones = store?.zones else { return }
+        fileOrganizationController?.showMembership(zones: zones)
+    }
+
+    @objc func toggleTypeGrouping() {
+        fileOrganizationController?.toggleTypeGrouping()
+    }
+
+    @objc func arrangeDesktopIcons() {
+        guard let zones = store?.zones else { return }
+        fileOrganizationController?.arrange(zones: zones)
+    }
+
+    @objc func undoDesktopIconArrangement() {
+        fileOrganizationController?.undo()
+    }
+
+    @objc func toggleResizeReflow() {
+        guard let zones = store?.zones else { return }
+        fileOrganizationController?.toggleResizeReflow(zones: zones)
+    }
+
+    @objc func toggleLaunchAtLogin() {
+        guard loginItemAvailable else { return }
+        do {
+            try loginItemManager.performMenuAction()
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
+        refreshMenuState()
+    }
+
+    @objc func quitApplication() {
+        NSApp.terminate(nil)
+    }
+
+    private func observeLifecycle() {
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        let hiddenNotifications: [Notification.Name] = [
+            NSWorkspace.sessionDidResignActiveNotification,
+            NSWorkspace.willSleepNotification,
+            NSWorkspace.screensDidSleepNotification,
+        ]
+        for name in hiddenNotifications {
+            workspaceObservers.append(
+                workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.overlayCoordinator?.setSessionVisible(false)
+                    }
+                }
+            )
+        }
+
+        let visibleNotifications: [Notification.Name] = [
+            NSWorkspace.sessionDidBecomeActiveNotification,
+            NSWorkspace.didWakeNotification,
+            NSWorkspace.screensDidWakeNotification,
+        ]
+        for name in visibleNotifications {
+            workspaceObservers.append(
+                workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.overlayCoordinator?.setSessionVisible(true)
+                    }
+                }
+            )
+        }
+
+        applicationObservers.append(
+            NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.overlayCoordinator?.refreshScreen()
+                }
+            }
+        )
+
+        workspaceObservers.append(
+            workspaceCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.scheduleOverlayRefresh(after: 0.25)
+                }
+            }
+        )
+
+        for name in [
+            NSWorkspace.didLaunchApplicationNotification,
+            NSWorkspace.didTerminateApplicationNotification,
+        ] {
+            workspaceObservers.append(
+                workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    let isFinder = (note.userInfo?[NSWorkspace.applicationUserInfoKey]
+                        as? NSRunningApplication)?.bundleIdentifier == "com.apple.finder"
+                    guard isFinder else { return }
+                    MainActor.assumeIsolated {
+                        self?.scheduleOverlayRefresh(after: 1.0)
+                    }
+                }
+            )
+        }
+    }
+
+    private func refreshMenuState() {
+        menuBarManager?.update(
+            loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable
+        )
+        menuBarManager?.update(
+            fileOrganizationEnabled: fileOrganizationController?.isEnabled ?? false,
+            groupByType: fileOrganizationController?.groupsByType ?? false,
+            canUndoFileOrganization: fileOrganizationController?.canUndo ?? false,
+            hasPendingResizeReflow: fileOrganizationController?.hasPendingResizeReflow ?? false
+        )
+    }
+
+    private func scheduleOverlayRefresh(after delay: TimeInterval) {
+        delayedRefresh?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.overlayCoordinator?.reassertOverlay()
+            }
+        }
+        delayedRefresh = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    private func removeObservers() {
+        delayedRefresh?.cancel()
+        delayedRefresh = nil
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        workspaceObservers.forEach(workspaceCenter.removeObserver)
+        applicationObservers.forEach(NotificationCenter.default.removeObserver)
+        workspaceObservers.removeAll()
+        applicationObservers.removeAll()
+    }
+
+    private func runPreviewAcceptanceCommand(
+        zones: [Zone],
+        viewport: CGSize,
+        settings: FileOrganizationSettings
+    ) -> Bool {
+        guard settings.isAvailable else { return false }
+        let arguments = ProcessInfo.processInfo.arguments
+        let commands = [
+            "--preview-scan-and-quit",
+            "--preview-plan-and-quit",
+            "--preview-arrange-and-quit",
+            "--preview-undo-and-quit",
+            "--preview-resize-matrix-and-quit",
+        ]
+        guard let command = commands.first(where: arguments.contains) else { return false }
+
+        let report: String
+        do {
+            guard settings.isEnabled else {
+                throw FileOrganizationError.disabled
+            }
+            let executor = FileArrangementExecutor()
+            switch command {
+            case "--preview-scan-and-quit":
+                report = try FinderMembershipService().scan(zones: zones).report
+            case "--preview-plan-and-quit":
+                let snapshot = try FinderMembershipService().scan(zones: zones)
+                report = FileArrangementPlanner.plan(
+                    snapshot,
+                    groupByType: settings.groupByType
+                ).report
+            case "--preview-arrange-and-quit":
+                let snapshot = try FinderMembershipService().scan(zones: zones)
+                let preview = FileArrangementPlanner.plan(
+                    snapshot,
+                    groupByType: settings.groupByType
+                )
+                report = preview.report + "\n\n" + (try executor.apply(preview)).report
+            case "--preview-undo-and-quit":
+                report = try executor.undo().report
+            case "--preview-resize-matrix-and-quit":
+                report = try resizeReflowMatrixReport(
+                    zones: zones,
+                    viewport: viewport,
+                    groupByType: settings.groupByType
+                )
+            default:
+                return false
+            }
+            try writePreviewAcceptanceReport(command: command, text: report)
+        } catch {
+            let message = "FAILED\n\n\(error.localizedDescription)"
+            try? writePreviewAcceptanceReport(command: command, text: message)
+        }
+
+        DispatchQueue.main.async {
+            NSApp.terminate(nil)
+        }
+        return true
+    }
+
+    private func resizeReflowMatrixReport(
+        zones: [Zone],
+        viewport: CGSize,
+        groupByType: Bool
+    ) throws -> String {
+        let service = FinderMembershipService()
+        let captured = try service.scan(zones: zones)
+        let session = try ResizeReflowSession(snapshot: captured)
+        let observed = try service.scan(zones: [])
+        let observedItems = observed.outsideItems
+
+        let variants: [(String, [Zone])] = [
+            ("Original", zones),
+            ("Same-area wider", resizedZones(zones, widthScale: 1.20, heightScale: 1 / 1.20, viewport: viewport)),
+            ("Same-area taller", resizedZones(zones, widthScale: 1 / 1.20, heightScale: 1.20, viewport: viewport)),
+            ("Larger", resizedZones(zones, widthScale: 1.15, heightScale: 1.15, viewport: viewport)),
+            ("Valid smaller", resizedZones(zones, widthScale: 0.90, heightScale: 0.90, viewport: viewport)),
+            ("Capacity-insufficient", resizedZones(zones, fixedSize: CGSize(width: 160, height: 120), viewport: viewport)),
+        ]
+
+        var sections = [
+            "RESIZE REFLOW — READ-ONLY SIZE MATRIX",
+            "Captured members: \(session.memberCount)",
+            "Captured Zones: \(session.capturedZoneCount)",
+            "Finder writes: 0",
+            "Layout writes: 0",
+        ]
+        for (name, variantZones) in variants {
+            let retargeted = try session.retarget(
+                zones: variantZones,
+                observedItems: observedItems,
+                finderItemCount: observed.finderItemCount,
+                failures: observed.failures
+            )
+            let preview = FileArrangementPlanner.plan(
+                retargeted,
+                groupByType: groupByType
+            )
+            let dimensions = variantZones.map {
+                "\($0.id) \(Int($0.width.rounded()))×\(Int($0.height.rounded()))"
+            }.joined(separator: ", ")
+            let grids = preview.zonePlans.map {
+                "\($0.zone.id) \($0.columns)×\($0.rows) (\($0.moves.count) items)"
+            }.joined(separator: ", ")
+            let state: String
+            if preview.warnings.isEmpty && preview.moves.count == session.memberCount {
+                state = "PASS — same \(session.memberCount) members, all targets planned"
+            } else if !preview.warnings.isEmpty && preview.moves.isEmpty {
+                state = "BLOCKED SAFELY — zero planned writes"
+            } else {
+                state = "FAIL — unexpected partial plan"
+            }
+            var detail = [
+                name,
+                "  Geometry: \(dimensions)",
+                "  Grid: \(grids)",
+                "  Result: \(state)",
+            ]
+            if !preview.warnings.isEmpty {
+                detail.append(contentsOf: preview.warnings.map { "  Warning: \($0)" })
+            }
+            sections.append(detail.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    private func resizedZones(
+        _ zones: [Zone],
+        widthScale: CGFloat = 1,
+        heightScale: CGFloat = 1,
+        fixedSize: CGSize? = nil,
+        viewport: CGSize
+    ) -> [Zone] {
+        zones.map { original in
+            var zone = original
+            let center = CGPoint(x: original.x + original.width / 2, y: original.y + original.height / 2)
+            let requestedWidth = fixedSize?.width ?? original.width * widthScale
+            let requestedHeight = fixedSize?.height ?? original.height * heightScale
+            zone.width = min(max(requestedWidth, 160), viewport.width)
+            zone.height = min(max(requestedHeight, 120), viewport.height)
+            zone.x = min(max(center.x - zone.width / 2, 0), max(viewport.width - zone.width, 0))
+            zone.y = min(max(center.y - zone.height / 2, 0), max(viewport.height - zone.height, 0))
+            return zone
+        }
+    }
+
+    private func writePreviewAcceptanceReport(command: String, text: String) throws {
+        let directory = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first!
+            .appendingPathComponent("DesktopZonesPreviewAcceptance", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        let name = command
+            .replacingOccurrences(of: "--preview-", with: "")
+            .replacingOccurrences(of: "-and-quit", with: "")
+        try text.write(
+            to: directory.appendingPathComponent("\(name)-report.txt"),
+            atomically: true,
+            encoding: .utf8
+        )
+    }
+}

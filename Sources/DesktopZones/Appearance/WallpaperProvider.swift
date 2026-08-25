@@ -1,0 +1,201 @@
+import AppKit
+import CoreImage
+
+struct WallpaperSnapshot {
+    let image: CGImage
+    let viewportSize: CGSize
+    let backingScale: CGFloat
+    let sourceURL: URL
+}
+
+enum WallpaperLayout {
+    static func destinationRect(
+        imageSize: CGSize,
+        viewportSize: CGSize,
+        scaling: NSImageScaling,
+        allowsClipping: Bool
+    ) -> CGRect {
+        guard imageSize.width > 0,
+              imageSize.height > 0,
+              viewportSize.width > 0,
+              viewportSize.height > 0 else {
+            return CGRect(origin: .zero, size: viewportSize)
+        }
+
+        let size: CGSize
+        switch scaling {
+        case .scaleAxesIndependently:
+            size = viewportSize
+        case .scaleNone:
+            size = imageSize
+        case .scaleProportionallyDown, .scaleProportionallyUpOrDown:
+            let widthScale = viewportSize.width / imageSize.width
+            let heightScale = viewportSize.height / imageSize.height
+            let proportionalScale = allowsClipping
+                ? max(widthScale, heightScale)
+                : min(widthScale, heightScale)
+            let scale = scaling == .scaleProportionallyDown
+                ? min(1, proportionalScale)
+                : proportionalScale
+            size = CGSize(
+                width: imageSize.width * scale,
+                height: imageSize.height * scale
+            )
+        @unknown default:
+            size = viewportSize
+        }
+
+        return CGRect(
+            x: (viewportSize.width - size.width) / 2,
+            y: (viewportSize.height - size.height) / 2,
+            width: size.width,
+            height: size.height
+        )
+    }
+}
+
+@MainActor
+final class WallpaperProvider {
+    private let ciContext = CIContext(options: [.cacheIntermediates: true])
+
+    func load(for screen: NSScreen) -> WallpaperSnapshot? {
+        guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
+              FileManager.default.isReadableFile(atPath: url.path) else {
+            NSLog("Desktop Zones could not access the current wallpaper file")
+            return nil
+        }
+        guard let sourceImage = NSImage(contentsOf: url) else {
+            NSLog("Desktop Zones could not decode wallpaper: \(url.lastPathComponent)")
+            return nil
+        }
+
+        var proposedRect = NSRect(origin: .zero, size: sourceImage.size)
+        guard let sourceCGImage = sourceImage.cgImage(
+            forProposedRect: &proposedRect,
+            context: nil,
+            hints: nil
+        ) else {
+            NSLog("Desktop Zones could not create a wallpaper CGImage")
+            return nil
+        }
+
+        let viewportSize = screen.frame.size
+        let backingScale = screen.backingScaleFactor
+        let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
+        let scalingRaw = (options[.imageScaling] as? NSNumber)?.uintValue
+            ?? NSImageScaling.scaleProportionallyUpOrDown.rawValue
+        let scaling = NSImageScaling(rawValue: scalingRaw) ?? .scaleProportionallyUpOrDown
+        let allowsClipping = (options[.allowClipping] as? NSNumber)?.boolValue ?? true
+        let fillColor = options[.fillColor] as? NSColor ?? .black
+        let imageSize = CGSize(width: sourceCGImage.width, height: sourceCGImage.height)
+        let destinationRect = WallpaperLayout.destinationRect(
+            imageSize: imageSize,
+            viewportSize: viewportSize,
+            scaling: scaling,
+            allowsClipping: allowsClipping
+        )
+
+        guard let rendered = render(
+            sourceImage: sourceCGImage,
+            viewportSize: viewportSize,
+            backingScale: backingScale,
+            destinationRect: destinationRect,
+            fillColor: fillColor
+        ) else {
+            NSLog("Desktop Zones could not render a screen-aligned wallpaper snapshot")
+            return nil
+        }
+
+        return WallpaperSnapshot(
+            image: rendered,
+            viewportSize: viewportSize,
+            backingScale: backingScale,
+            sourceURL: url
+        )
+    }
+
+    func renderZones(
+        snapshot: WallpaperSnapshot,
+        zones: [Zone],
+        settings: AppearanceSettings
+    ) -> [String: CGImage] {
+        let parameters = WallpaperGlassParameters(settings: settings)
+        let colorSpace = snapshot.image.colorSpace
+            ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let baseImage = CIImage(
+            cgImage: snapshot.image,
+            options: [.colorSpace: colorSpace]
+        )
+        let styledImage = baseImage
+            .clampedToExtent()
+            .applyingFilter("CIGaussianBlur", parameters: [
+                kCIInputRadiusKey: parameters.blurRadius,
+            ])
+            .applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: parameters.saturation,
+                kCIInputBrightnessKey: parameters.brightness,
+                kCIInputContrastKey: 1,
+            ])
+            .cropped(to: baseImage.extent)
+
+        let scaleX = CGFloat(snapshot.image.width) / snapshot.viewportSize.width
+        let scaleY = CGFloat(snapshot.image.height) / snapshot.viewportSize.height
+        var result: [String: CGImage] = [:]
+        for zone in zones {
+            let cropRect = CGRect(
+                x: zone.x * scaleX,
+                y: (snapshot.viewportSize.height - zone.y - zone.height) * scaleY,
+                width: zone.width * scaleX,
+                height: zone.height * scaleY
+            ).integral
+            if let image = ciContext.createCGImage(
+                styledImage,
+                from: cropRect,
+                format: .RGBA8,
+                colorSpace: colorSpace
+            ) {
+                result[zone.id] = image
+            } else {
+                NSLog("Desktop Zones could not render wallpaper crop for zone \(zone.id)")
+            }
+        }
+        if !zones.isEmpty, result.isEmpty {
+            NSLog("Desktop Zones wallpaper renderer produced no zone images")
+        }
+        return result
+    }
+
+    private func render(
+        sourceImage: CGImage,
+        viewportSize: CGSize,
+        backingScale: CGFloat,
+        destinationRect: CGRect,
+        fillColor: NSColor
+    ) -> CGImage? {
+        let pixelWidth = max(1, Int((viewportSize.width * backingScale).rounded()))
+        let pixelHeight = max(1, Int((viewportSize.height * backingScale).rounded()))
+        let sourceColorSpace = sourceImage.colorSpace
+        let colorSpace = sourceColorSpace?.model == .rgb
+            ? sourceColorSpace!
+            : CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let cgContext = CGContext(
+            data: nil,
+            width: pixelWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: pixelWidth * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        cgContext.scaleBy(x: backingScale, y: backingScale)
+        cgContext.setFillColor(fillColor.cgColor)
+        cgContext.fill(CGRect(origin: .zero, size: viewportSize))
+        cgContext.interpolationQuality = .high
+        cgContext.draw(sourceImage, in: destinationRect)
+        return cgContext.makeImage()
+    }
+
+}

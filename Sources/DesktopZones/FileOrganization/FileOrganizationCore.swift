@@ -1,0 +1,535 @@
+import AppKit
+import Foundation
+import UniformTypeIdentifiers
+
+struct FileZoneGeometry: Equatable, Sendable {
+    let id: String
+    let rect: CGRect
+
+    init(zone: Zone) {
+        id = zone.id
+        rect = CGRect(x: zone.x, y: zone.y, width: zone.width, height: zone.height)
+    }
+}
+
+struct FinderDesktopEntry: Equatable, Sendable {
+    let name: String
+    let position: [Int]
+    let nameExtension: String
+    let isFolder: Bool
+
+    init(
+        name: String,
+        position: [Int],
+        nameExtension: String = "",
+        isFolder: Bool = false
+    ) {
+        self.name = name
+        self.position = position
+        self.nameExtension = nameExtension
+        self.isFolder = isFolder
+    }
+
+    var typeGroupKey: String {
+        if isFolder { return "folder" }
+        let normalized = nameExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return "file-without-extension" }
+        return UTType(filenameExtension: normalized)?.identifier ?? "extension:\(normalized)"
+    }
+
+    var typeGroupLabel: String {
+        if isFolder { return "Folder" }
+        let normalized = nameExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return "File without extension" }
+        let canonical = UTType(filenameExtension: normalized)?.preferredFilenameExtension
+            ?? normalized
+        return ".\(canonical.uppercased())"
+    }
+}
+
+enum FileTypeGrouping {
+    static func groupPreservingFirstOccurrence(
+        _ items: [FinderDesktopEntry]
+    ) -> [FinderDesktopEntry] {
+        var order: [String] = []
+        var buckets: [String: [FinderDesktopEntry]] = [:]
+        for item in items {
+            let key = item.typeGroupKey
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: []].append(item)
+        }
+        return order.flatMap { buckets[$0] ?? [] }
+    }
+}
+
+struct ZoneFileMembership: Equatable, Sendable {
+    let zone: FileZoneGeometry
+    let items: [FinderDesktopEntry]
+}
+
+struct FileMembershipSnapshot: Equatable, Sendable {
+    let finderItemCount: Int
+    let memberships: [ZoneFileMembership]
+    let outsideItems: [FinderDesktopEntry]
+    let failures: [String]
+
+    var report: String {
+        var sections = [
+            "READ-ONLY FINDER SNAPSHOT",
+            "Finder Desktop items: \(finderItemCount)",
+            "Positions read: \(memberships.reduce(0) { $0 + $1.items.count } + outsideItems.count)",
+            "Failures: \(failures.count)",
+        ]
+        for membership in memberships {
+            let rows = membership.items.isEmpty ? "  (empty)" : membership.items.map {
+                "  • [\($0.typeGroupLabel)] \($0.name) @ (\($0.position[0]), \($0.position[1]))"
+            }.joined(separator: "\n")
+            sections.append("\(membership.zone.id) — \(membership.items.count) item(s)\n" + rows)
+        }
+        let outsideRows = outsideItems.isEmpty ? "  (none)" : outsideItems.map {
+            "  • [\($0.typeGroupLabel)] \($0.name) @ (\($0.position[0]), \($0.position[1]))"
+        }.joined(separator: "\n")
+        sections.append("Outside all Zones — \(outsideItems.count) item(s)\n" + outsideRows)
+        if !failures.isEmpty {
+            sections.append("Failures\n" + failures.map { "  • \($0)" }.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
+    }
+}
+
+enum FileOrganizationError: LocalizedError {
+    case disabled
+    case finder(message: String, number: Int?)
+    case malformedFinderResult
+    case unsafePreview([String])
+    case noMoves
+    case noUndoSnapshot
+    case invalidUndoSnapshot
+    case staleUndoSnapshot(issues: [String], archivedPath: String?)
+    case noResizeReflowMembers
+    case invalidResizeReflow([String])
+
+    var errorDescription: String? {
+        switch self {
+        case .disabled:
+            return "Experimental Finder integration is disabled."
+        case let .finder(message, number):
+            if let number { return "Finder operation failed (\(number)): \(message)" }
+            return "Finder operation failed: \(message)"
+        case .malformedFinderResult:
+            return "Finder returned an unexpected result."
+        case let .unsafePreview(warnings):
+            return "The arrangement preview is not safe to apply: \(warnings.joined(separator: "; "))"
+        case .noMoves:
+            return "There are no Zone members to arrange."
+        case .noUndoSnapshot:
+            return "There is no previous arrangement to undo."
+        case .invalidUndoSnapshot:
+            return "The saved Undo snapshot is invalid."
+        case let .staleUndoSnapshot(issues, archivedPath):
+            let archive = archivedPath.map { " The stale snapshot was preserved at \($0)." }
+                ?? " The stale snapshot could not be archived, but no icon positions were changed."
+            return "The saved Undo snapshot is stale, so no icon positions were changed: \(issues.joined(separator: "; ")).\(archive)"
+        case .noResizeReflowMembers:
+            return "There are no Zone members to preserve for Resize Reflow."
+        case let .invalidResizeReflow(issues):
+            return "Resize Reflow cannot continue, so no icon positions were changed: \(issues.joined(separator: "; "))."
+        }
+    }
+}
+
+struct ResizeReflowSession: Equatable, Sendable {
+    let capturedZones: [FileZoneGeometry]
+    let memberships: [ZoneFileMembership]
+
+    init(snapshot: FileMembershipSnapshot) throws {
+        let memberCount = snapshot.memberships.reduce(0) { $0 + $1.items.count }
+        guard memberCount > 0 else { throw FileOrganizationError.noResizeReflowMembers }
+        capturedZones = snapshot.memberships.map(\.zone)
+        memberships = snapshot.memberships
+    }
+
+    var memberCount: Int {
+        memberships.reduce(0) { $0 + $1.items.count }
+    }
+
+    var capturedZoneCount: Int { capturedZones.count }
+
+    @MainActor
+    func retarget(
+        zones: [Zone],
+        observedItems: [FinderDesktopEntry],
+        finderItemCount: Int,
+        failures: [String]
+    ) throws -> FileMembershipSnapshot {
+        let geometries = zones.map(FileZoneGeometry.init)
+        let geometryByID = Dictionary(uniqueKeysWithValues: geometries.map { ($0.id, $0) })
+        let observedByName = Dictionary(uniqueKeysWithValues: observedItems.map { ($0.name, $0) })
+        var issues: [String] = []
+        var retained: [ZoneFileMembership] = []
+        var retainedNames = Set<String>()
+
+        for membership in memberships {
+            guard let geometry = geometryByID[membership.zone.id] else {
+                issues.append("Zone \(membership.zone.id) was deleted")
+                continue
+            }
+            var items: [FinderDesktopEntry] = []
+            for captured in membership.items {
+                guard let observed = observedByName[captured.name] else {
+                    issues.append("\(captured.name) is missing or unreadable")
+                    continue
+                }
+                items.append(observed)
+                retainedNames.insert(observed.name)
+            }
+            retained.append(ZoneFileMembership(zone: geometry, items: items))
+        }
+        guard issues.isEmpty else {
+            throw FileOrganizationError.invalidResizeReflow(issues)
+        }
+        let outside = observedItems.filter { !retainedNames.contains($0.name) }
+        return FileMembershipSnapshot(
+            finderItemCount: finderItemCount,
+            memberships: retained,
+            outsideItems: FinderMembershipService.rowMajorSorted(outside),
+            failures: failures
+        )
+    }
+}
+
+@MainActor
+final class FinderMembershipService {
+    static let scanScript = """
+    tell application "Finder"
+        set itemNames to name of every item of desktop
+        set resultRows to {}
+        set failureRows to {}
+        repeat with itemNameReference in itemNames
+            set itemName to itemNameReference as text
+            try
+                set desktopItem to item itemName of desktop
+                set itemPosition to desktop position of desktopItem
+                set extensionText to ""
+                try
+                    set rawExtension to name extension of desktopItem
+                    if rawExtension is not missing value then set extensionText to rawExtension as text
+                end try
+                set folderItem to class of desktopItem is folder
+                set end of resultRows to {itemName, itemPosition, extensionText, folderItem}
+            on error errorMessage number errorNumber
+                set end of failureRows to {itemName, errorNumber, errorMessage}
+            end try
+        end repeat
+        return {count of itemNames, resultRows, failureRows}
+    end tell
+    """
+
+    func scan(zones: [Zone]) throws -> FileMembershipSnapshot {
+        let script = NSAppleScript(source: Self.scanScript)
+        var errorInfo: NSDictionary?
+        guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
+            let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
+            let number = errorInfo?[NSAppleScript.errorNumber] as? Int
+            throw FileOrganizationError.finder(message: message, number: number)
+        }
+        let decoded = try Self.decode(descriptor)
+        return Self.assign(
+            items: decoded.items,
+            finderItemCount: decoded.totalCount,
+            failures: decoded.failures,
+            zones: zones.map(FileZoneGeometry.init)
+        )
+    }
+
+    static func decode(
+        _ descriptor: NSAppleEventDescriptor
+    ) throws -> (totalCount: Int, items: [FinderDesktopEntry], failures: [String]) {
+        guard descriptor.descriptorType == typeAEList,
+              descriptor.numberOfItems == 3,
+              let countDescriptor = descriptor.atIndex(1),
+              let rowsDescriptor = descriptor.atIndex(2),
+              let failuresDescriptor = descriptor.atIndex(3) else {
+            throw FileOrganizationError.malformedFinderResult
+        }
+        var items: [FinderDesktopEntry] = []
+        if rowsDescriptor.numberOfItems > 0 {
+            for index in 1...rowsDescriptor.numberOfItems {
+                guard let row = rowsDescriptor.atIndex(index), row.numberOfItems == 4,
+                      let name = row.atIndex(1)?.stringValue,
+                      let point = row.atIndex(2), point.numberOfItems == 2,
+                      let x = point.atIndex(1), let y = point.atIndex(2),
+                      let extensionDescriptor = row.atIndex(3),
+                      let folderDescriptor = row.atIndex(4) else {
+                    throw FileOrganizationError.malformedFinderResult
+                }
+                items.append(FinderDesktopEntry(
+                    name: name,
+                    position: [Int(x.int32Value), Int(y.int32Value)],
+                    nameExtension: extensionDescriptor.stringValue ?? "",
+                    isFolder: folderDescriptor.booleanValue
+                ))
+            }
+        }
+        var failures: [String] = []
+        if failuresDescriptor.numberOfItems > 0 {
+            for index in 1...failuresDescriptor.numberOfItems {
+                guard let row = failuresDescriptor.atIndex(index), row.numberOfItems == 3,
+                      let name = row.atIndex(1)?.stringValue,
+                      let number = row.atIndex(2),
+                      let message = row.atIndex(3)?.stringValue else {
+                    throw FileOrganizationError.malformedFinderResult
+                }
+                failures.append("\(name) [\(number.int32Value)]: \(message)")
+            }
+        }
+        return (Int(countDescriptor.int32Value), items, failures)
+    }
+
+    static func assign(
+        items: [FinderDesktopEntry],
+        finderItemCount: Int,
+        failures: [String],
+        zones: [FileZoneGeometry]
+    ) -> FileMembershipSnapshot {
+        var grouped = Array(repeating: [FinderDesktopEntry](), count: zones.count)
+        var outside: [FinderDesktopEntry] = []
+        for item in items {
+            let point = CGPoint(x: item.position[0], y: item.position[1])
+            if let index = zones.firstIndex(where: { $0.rect.contains(point) }) {
+                grouped[index].append(item)
+            } else {
+                outside.append(item)
+            }
+        }
+        return FileMembershipSnapshot(
+            finderItemCount: finderItemCount,
+            memberships: zip(zones, grouped).map {
+                ZoneFileMembership(zone: $0.0, items: rowMajorSorted($0.1))
+            },
+            outsideItems: rowMajorSorted(outside),
+            failures: failures
+        )
+    }
+
+    static func rowMajorSorted(
+        _ items: [FinderDesktopEntry],
+        rowTolerance: Int = 40
+    ) -> [FinderDesktopEntry] {
+        let vertical = items.sorted {
+            $0.position[1] == $1.position[1]
+                ? $0.position[0] < $1.position[0]
+                : $0.position[1] < $1.position[1]
+        }
+        var rows: [[FinderDesktopEntry]] = []
+        for item in vertical {
+            if let last = rows.indices.last {
+                let averageY = rows[last].reduce(0) { $0 + $1.position[1] } / rows[last].count
+                if abs(item.position[1] - averageY) <= rowTolerance {
+                    rows[last].append(item)
+                    continue
+                }
+            }
+            rows.append([item])
+        }
+        return rows.flatMap { row in
+            row.sorted {
+                $0.position[0] == $1.position[0]
+                    ? $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                    : $0.position[0] < $1.position[0]
+            }
+        }
+    }
+}
+
+struct PlannedFinderMove: Equatable, Sendable {
+    let name: String
+    let originalPosition: [Int]
+    let targetPosition: [Int]
+    let typeGroupLabel: String?
+
+    init(
+        name: String,
+        originalPosition: [Int],
+        targetPosition: [Int],
+        typeGroupLabel: String? = nil
+    ) {
+        self.name = name
+        self.originalPosition = originalPosition
+        self.targetPosition = targetPosition
+        self.typeGroupLabel = typeGroupLabel
+    }
+}
+
+struct ZoneFileArrangement: Equatable, Sendable {
+    let zone: FileZoneGeometry
+    let columns: Int
+    let rows: Int
+    let horizontalGap: Int
+    let verticalGap: Int
+    let moves: [PlannedFinderMove]
+}
+
+struct FileArrangementPreview: Equatable, Sendable {
+    let zonePlans: [ZoneFileArrangement]
+    let warnings: [String]
+    let typeGroupingEnabled: Bool
+
+    var moves: [PlannedFinderMove] { zonePlans.flatMap(\.moves) }
+
+    var report: String {
+        var sections = [
+            "ARRANGEMENT PREVIEW",
+            "Planned items: \(moves.count)",
+            "Order: \(typeGroupingEnabled ? "Grouped by type (first-seen group order)" : "Current spatial order")",
+        ]
+        for plan in zonePlans {
+            let rows = plan.moves.map {
+                let group = $0.typeGroupLabel.map { "[\($0)] " } ?? ""
+                return "  • \(group)\($0.name): (\($0.originalPosition[0]), \($0.originalPosition[1])) → (\($0.targetPosition[0]), \($0.targetPosition[1]))"
+            }.joined(separator: "\n")
+            sections.append(
+                "\(plan.zone.id) — \(plan.columns) × \(plan.rows), equal visual gaps H \(plan.horizontalGap) pt / V \(plan.verticalGap) pt\n"
+                    + (rows.isEmpty ? "  (empty)" : rows)
+            )
+        }
+        if !warnings.isEmpty {
+            sections.append("WARNINGS\n" + warnings.map { "  • \($0)" }.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
+    }
+}
+
+enum FileArrangementPlanner {
+    static let visualFootprintWidth: CGFloat = 80
+    static let visualFootprintHeight: CGFloat = 80
+    static let finderAnchorFromVisualTop: CGFloat = 25
+    static let minimumVisualGap: CGFloat = 12
+
+    static func plan(
+        _ snapshot: FileMembershipSnapshot,
+        groupByType: Bool = false
+    ) -> FileArrangementPreview {
+        var plans: [ZoneFileArrangement] = []
+        var warnings: [String] = []
+        if !snapshot.failures.isEmpty {
+            warnings.append("Finder position failures must be resolved before Apply.")
+        }
+        for membership in snapshot.memberships {
+            let rect = membership.zone.rect
+            let orderedItems = groupByType
+                ? FileTypeGrouping.groupPreservingFirstOccurrence(membership.items)
+                : membership.items
+            let count = orderedItems.count
+            let maximumColumns = max(
+                0,
+                Int(floor(
+                    (rect.width - minimumVisualGap)
+                        / (visualFootprintWidth + minimumVisualGap)
+                ))
+            )
+            let maximumRows = max(
+                0,
+                Int(floor(
+                    (rect.height - minimumVisualGap)
+                        / (visualFootprintHeight + minimumVisualGap)
+                ))
+            )
+            guard count == 0 || (
+                maximumColumns > 0
+                    && maximumRows > 0
+                    && count <= maximumColumns * maximumRows
+            ) else {
+                warnings.append(
+                    "\(membership.zone.id) has \(count) items; safe capacity is \(maximumColumns * maximumRows)."
+                )
+                let reportColumns = max(maximumColumns, 1)
+                let reportRows = max(maximumRows, 1)
+                plans.append(ZoneFileArrangement(
+                    zone: membership.zone,
+                    columns: reportColumns,
+                    rows: reportRows,
+                    horizontalGap: 0,
+                    verticalGap: 0,
+                    moves: []
+                ))
+                continue
+            }
+            let dimensions = gridDimensions(
+                itemCount: count,
+                maximumColumns: maximumColumns,
+                maximumRows: maximumRows,
+                aspectRatio: rect.width / max(rect.height, 1)
+            )
+            let columns = dimensions.columns
+            let rows = dimensions.rows
+            let horizontalGap = (
+                rect.width - CGFloat(columns) * visualFootprintWidth
+            ) / CGFloat(columns + 1)
+            let verticalGap = rows == 0 ? 0 : (
+                rect.height - CGFloat(rows) * visualFootprintHeight
+            ) / CGFloat(rows + 1)
+            let moves = orderedItems.enumerated().map { index, item in
+                let row = index / columns
+                let column = index % columns
+                let itemsInRow = min(columns, count - row * columns)
+                let rowGap = (
+                    rect.width - CGFloat(itemsInRow) * visualFootprintWidth
+                ) / CGFloat(itemsInRow + 1)
+                let targetX = rect.minX
+                    + rowGap
+                    + visualFootprintWidth / 2
+                    + CGFloat(column) * (visualFootprintWidth + rowGap)
+                let targetY = rect.minY
+                    + verticalGap
+                    + finderAnchorFromVisualTop
+                    + CGFloat(row) * (visualFootprintHeight + verticalGap)
+                return PlannedFinderMove(
+                    name: item.name,
+                    originalPosition: item.position,
+                    targetPosition: [
+                        Int(targetX.rounded()),
+                        Int(targetY.rounded()),
+                    ],
+                    typeGroupLabel: groupByType ? item.typeGroupLabel : nil
+                )
+            }
+            plans.append(ZoneFileArrangement(
+                zone: membership.zone,
+                columns: columns,
+                rows: rows,
+                horizontalGap: Int(horizontalGap.rounded()),
+                verticalGap: Int(verticalGap.rounded()),
+                moves: moves
+            ))
+        }
+        return FileArrangementPreview(
+            zonePlans: plans,
+            warnings: warnings,
+            typeGroupingEnabled: groupByType
+        )
+    }
+
+    static func gridDimensions(
+        itemCount: Int,
+        maximumColumns: Int,
+        maximumRows: Int,
+        aspectRatio: CGFloat
+    ) -> (columns: Int, rows: Int) {
+        guard itemCount > 0 else { return (1, 0) }
+        let safeAspect = max(aspectRatio, 0.01)
+        let candidates = (1...min(itemCount, maximumColumns)).compactMap { columns -> (Int, Int)? in
+            let rows = Int(ceil(Double(itemCount) / Double(columns)))
+            return rows <= maximumRows ? (columns, rows) : nil
+        }
+        return candidates.min { lhs, rhs in
+            let lhsShape = CGFloat(lhs.0) / CGFloat(lhs.1)
+            let rhsShape = CGFloat(rhs.0) / CGFloat(rhs.1)
+            let lhsEmpty = CGFloat(lhs.0 * lhs.1 - itemCount) / CGFloat(itemCount)
+            let rhsEmpty = CGFloat(rhs.0 * rhs.1 - itemCount) / CGFloat(itemCount)
+            let lhsScore = abs(log(lhsShape / safeAspect)) + lhsEmpty * 0.35
+            let rhsScore = abs(log(rhsShape / safeAspect)) + rhsEmpty * 0.35
+            return lhsScore == rhsScore ? lhs.0 < rhs.0 : lhsScore < rhsScore
+        } ?? (maximumColumns, maximumRows)
+    }
+}

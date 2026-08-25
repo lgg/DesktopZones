@@ -1,0 +1,192 @@
+import AppKit
+
+private final class MouseTransparentVisualEffectView: NSVisualEffectView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class MouseTransparentView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+final class ZoneView: NSView {
+    var onMove: ((String, CGFloat, CGFloat) -> Void)?
+    var onResize: ((String, CGFloat, CGFloat) -> Void)?
+    var onDelete: ((String) -> Void)?
+    var onOperationEnded: (() -> Void)?
+
+    private let effectView = MouseTransparentVisualEffectView()
+    private let wallpaperGlassView = WallpaperGlassView()
+    private let tintView = MouseTransparentView()
+    private let deleteButton = NSButton()
+    private let resizeHandle = ResizeHandleView()
+    private var zone: Zone
+    private var editing = false
+    private var dragStartPoint: NSPoint?
+    private var dragStartZone: Zone?
+    private var resizeStartPoint: NSPoint?
+    private var resizeStartZone: Zone?
+
+    init(zone: Zone) {
+        self.zone = zone
+        super.init(frame: .zero)
+        configureSubviews()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        editing
+    }
+
+    func update(
+        zone: Zone,
+        editing: Bool,
+        appearance: AppearanceSettings,
+        wallpaperImage: CGImage?
+    ) {
+        self.zone = zone
+        self.editing = editing
+        let glassStyle = GlassStyle.current(settings: appearance)
+        let renderer = GlassRenderer.resolved(saved: appearance.renderer)
+        let usesWallpaperGlass = renderer == .wallpaperGlass && wallpaperImage != nil
+        let wallpaperParameters = WallpaperGlassParameters(settings: appearance)
+        frame = NSRect(x: zone.x, y: zone.y, width: zone.width, height: zone.height)
+        wallpaperGlassView.frame = bounds
+
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.cornerRadius = zone.borderRadius
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = false
+        layer?.borderWidth = usesWallpaperGlass ? 0 : 1
+        let baseBorderOpacity = glassStyle.resolvedBorderOpacity
+        let borderOpacity = editing ? max(baseBorderOpacity, 0.38) : baseBorderOpacity
+        layer?.borderColor = NSColor.white.withAlphaComponent(borderOpacity).cgColor
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = usesWallpaperGlass ? wallpaperParameters.shadowOpacity : 0
+        layer?.shadowRadius = usesWallpaperGlass ? wallpaperParameters.shadowRadius : 0
+        layer?.shadowOffset = usesWallpaperGlass ? wallpaperParameters.shadowOffset : .zero
+        layer?.shadowPath = CGPath(
+            roundedRect: bounds,
+            cornerWidth: zone.borderRadius,
+            cornerHeight: zone.borderRadius,
+            transform: nil
+        )
+
+        for visualView in [effectView, tintView] {
+            visualView.wantsLayer = true
+            visualView.layer?.cornerRadius = zone.borderRadius
+            visualView.layer?.cornerCurve = .continuous
+            visualView.layer?.masksToBounds = true
+        }
+
+        tintView.layer?.backgroundColor = glassStyle.tintColor
+            .withAlphaComponent(glassStyle.resolvedTintOpacity)
+            .cgColor
+        effectView.isHidden = usesWallpaperGlass
+        tintView.isHidden = usesWallpaperGlass
+        wallpaperGlassView.isHidden = !usesWallpaperGlass
+        wallpaperGlassView.update(image: wallpaperImage, zone: zone, settings: appearance)
+        effectView.material = glassStyle.material
+        effectView.alphaValue = glassStyle.resolvedMaterialAlpha
+        deleteButton.isHidden = !editing
+        resizeHandle.isHidden = !editing
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        effectView.frame = bounds
+        wallpaperGlassView.frame = bounds
+        tintView.frame = bounds
+        deleteButton.frame = NSRect(x: bounds.width - 42, y: 12, width: 30, height: 30)
+        resizeHandle.frame = NSRect(
+            x: bounds.width - 34,
+            y: bounds.height - 34,
+            width: 34,
+            height: 34
+        )
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard editing, let canvas = superview else { return }
+        dragStartPoint = canvas.convert(event.locationInWindow, from: nil)
+        dragStartZone = zone
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard editing,
+              let canvas = superview,
+              let startPoint = dragStartPoint,
+              let startZone = dragStartZone else { return }
+        let point = canvas.convert(event.locationInWindow, from: nil)
+        onMove?(
+            zone.id,
+            startZone.x + point.x - startPoint.x,
+            startZone.y + point.y - startPoint.y
+        )
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragStartPoint != nil else { return }
+        dragStartPoint = nil
+        dragStartZone = nil
+        onOperationEnded?()
+    }
+
+    private func configureSubviews() {
+        wantsLayer = true
+
+        effectView.blendingMode = .behindWindow
+        effectView.state = .active
+        effectView.isEmphasized = false
+        addSubview(effectView)
+
+        addSubview(wallpaperGlassView)
+
+        tintView.wantsLayer = true
+        addSubview(tintView)
+
+        deleteButton.title = "×"
+        deleteButton.font = .systemFont(ofSize: 20, weight: .medium)
+        deleteButton.contentTintColor = .white
+        deleteButton.isBordered = false
+        deleteButton.wantsLayer = true
+        deleteButton.layer?.cornerRadius = 15
+        deleteButton.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.52).cgColor
+        deleteButton.target = self
+        deleteButton.action = #selector(deleteZone)
+        addSubview(deleteButton)
+
+        resizeHandle.onBegin = { [weak self] point in
+            guard let self else { return }
+            self.resizeStartPoint = point
+            self.resizeStartZone = self.zone
+        }
+        resizeHandle.onChange = { [weak self] point in
+            guard let self,
+                  let startPoint = self.resizeStartPoint,
+                  let startZone = self.resizeStartZone else { return }
+            self.onResize?(
+                self.zone.id,
+                startZone.width + point.x - startPoint.x,
+                startZone.height + point.y - startPoint.y
+            )
+        }
+        resizeHandle.onEnd = { [weak self] in
+            self?.resizeStartPoint = nil
+            self?.resizeStartZone = nil
+            self?.onOperationEnded?()
+        }
+        addSubview(resizeHandle)
+    }
+
+    @objc private func deleteZone() {
+        onDelete?(zone.id)
+    }
+}
