@@ -2,14 +2,26 @@
 
 Desktop Zones is a lightweight native macOS menu bar app that draws visual glass zones behind Finder desktop icons. Version 0.7 also provides an explicit, default-off Finder integration that can preview Zone membership and arrange icon coordinates inside each Zone. It never moves, renames, deletes, tags, opens, or monitors files.
 
-## Requirements
+## Download and install (no Terminal required)
+
+For ordinary use, download the latest **macOS Apple Silicon DMG** from the [GitHub Releases page](https://github.com/wrj525315338-source/DesktopZones/releases/latest). You do not need Terminal, Xcode, Swift, or any other development environment.
+
+1. Open the downloaded `.dmg` file.
+2. Drag **Desktop Zones.app** onto the **Applications** shortcut.
+3. In Applications, Control-click **Desktop Zones** and choose **Open** the first time. Confirm **Open** if macOS asks. This one-time step is required because the current public trial is ad-hoc signed and not Apple-notarized.
+4. Desktop Zones appears in the menu bar. Finder integration is off by default; enable it only if you want file arrangement, then approve the macOS Finder Automation prompt.
+
+The ZIP asset on the Releases page contains the same prebuilt app and is provided as an alternative. It also requires no development environment.
+
+## System requirements
 
 - macOS 13 or later
-- Apple Silicon for the downloadable 0.7 trial build
-- Apple Command Line Tools with Swift 6, or Xcode
+- Apple Silicon for the downloadable 0.7 build
 - One main display for this MVP
 
-## Build and install
+## Build from source (developers only)
+
+The following section is only for contributors. It requires Apple Command Line Tools with Swift 6, or Xcode.
 
 From the `DesktopZones` folder:
 
@@ -20,8 +32,6 @@ open "$HOME/Applications/Desktop Zones.app"
 ```
 
 The install script puts the app in `~/Applications`. If an older installed build exists, it becomes the single `Desktop Zones.previous.app` rollback copy. An older rollback is moved to the Trash instead of accumulating searchable duplicates.
-
-For the downloadable ad-hoc signed trial build, unzip it, move **Desktop Zones.app** to `~/Applications`, then Control-click the app and choose **Open** on first launch if macOS reports that the developer cannot be verified.
 
 ## Use
 

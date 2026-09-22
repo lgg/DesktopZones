@@ -1,12 +1,13 @@
 # Desktop Zones 用户手册
 
-## 1. 运行与关闭
+## 1. 下载、安装与首次运行
 
-Desktop Zones 安装在：
+普通用户从 [GitHub Releases](https://github.com/wrj525315338-source/DesktopZones/releases/latest) 下载 macOS Apple Silicon DMG 即可，不需要使用终端，也不需要安装 Xcode、Swift 或其他开发环境。
 
-```text
-~/Applications/Desktop Zones.app
-```
+1. 双击打开下载的 `.dmg`；
+2. 将 **Desktop Zones.app** 拖到 **Applications**；
+3. 首次运行时，在“应用程序”中按住 Control 点击 **Desktop Zones**，选择 **打开**，并再次确认。这是当前未经过 Apple 公证的测试版所需的一次性步骤；
+4. Finder 文件整理功能默认关闭。主动开启后，macOS 会询问是否允许控制 Finder，同意后才能使用图标整理功能。
 
 打开 App 后，菜单栏会出现 Desktop Zones 图标。App 每次启动都默认进入 Locked Mode。
 
