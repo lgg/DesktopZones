@@ -11,6 +11,8 @@ final class QuickHideController {
     private var monitor: Any?
     private let defaults: UserDefaults
     private let enabledKey = "DesktopZonesDoubleClickQuickHide"
+    var fallback: QuickHideFallback = .refuse
+    var onGestureUnavailable: (() -> Void)?
     var canHide: (() -> Bool)?
     var onVisibilityChanged: ((Bool) -> Void)?
     var isHidden: Bool { !coverWindows.isEmpty }
@@ -48,23 +50,25 @@ final class QuickHideController {
         guard canHide?() == true else { return false }
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return false }
-        var snapshots: [(NSScreen, WallpaperSnapshot)] = []
-        var pixels: Double = 0
+        let pixels = screens.reduce(0.0) { total, screen in
+            total + Double(screen.frame.width * screen.frame.height * screen.backingScaleFactor * screen.backingScaleFactor)
+        }
+        guard let scale = QuickHidePolicy.snapshotScale(totalPixels: pixels), scale >= 0.05 else { return false }
+        var snapshots: [(NSScreen, WallpaperSnapshot?)] = []
         for screen in screens {
-            // Accept only a single-frame readable image; no dynamic/video snapshot.
-            guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
-                  WallpaperProvider.isStaticImage(url) else { return false }
-            pixels += Double(screen.frame.width * screen.frame.height * screen.backingScaleFactor * screen.backingScaleFactor)
-            // Bound transient cover memory to about 128 MiB of RGBA pixels.
-            guard pixels.isFinite, pixels <= 32_000_000,
-                  let snapshot = wallpaperProvider.load(for: screen) else { return false }
+            let snapshot: WallpaperSnapshot?
+            if let url = NSWorkspace.shared.desktopImageURL(for: screen), WallpaperProvider.isStaticImage(url) {
+                snapshot = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale))
+            } else { snapshot = nil }
+            guard snapshot != nil || fallback == .solid else { return false }
             snapshots.append((screen, snapshot))
         }
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         for (screen, snapshot) in snapshots {
             let window = DesktopOverlayWindow(frame: screen.frame, level: level, interactive: true, keyable: false)
             let cover = QuickHideCoverView(frame: NSRect(origin: .zero, size: screen.frame.size))
-            cover.image = NSImage(cgImage: snapshot.image, size: screen.frame.size)
+            if let snapshot { cover.image = NSImage(cgImage: snapshot.image, size: screen.frame.size) }
+            else { cover.wantsLayer = true; cover.layer?.backgroundColor = NSColor.darkGray.cgColor }
             cover.imageScaling = .scaleAxesIndependently
             cover.onDoubleClick = { [weak self] in self?.restore() }
             window.backgroundColor = .black
@@ -91,7 +95,7 @@ final class QuickHideController {
 
     private func startMonitor() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
             MainActor.assumeIsolated {
                 self?.handle(event)
             }
@@ -105,7 +109,7 @@ final class QuickHideController {
 
     private func handle(_ event: NSEvent) {
         guard !isHidden, canHide?() == true else { return }
-        guard AXIsProcessTrusted() else { stopMonitor(); return }
+        guard AXIsProcessTrusted() else { stopMonitor(); onGestureUnavailable?(); return }
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         guard QuickHidePolicy.acceptsClick(count: event.clickCount,
             modified: !event.modifierFlags.intersection(modifiers).isEmpty),
@@ -134,7 +138,8 @@ final class QuickHideController {
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
             ancestor = (parent as! AXUIElement)
         }
-        guard QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktop) else { return }
+        let subrole = attribute(hit, kAXSubroleAttribute as CFString) as? String
+        guard QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktop, subrole: subrole) else { return }
         _ = toggle()
     }
 
@@ -148,7 +153,7 @@ final class QuickHideController {
 private final class QuickHideCoverView: NSImageView {
     var onDoubleClick: (() -> Void)?
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) {
+    override func mouseUp(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         if QuickHidePolicy.acceptsClick(count: event.clickCount,
             modified: !event.modifierFlags.intersection(modifiers).isEmpty) {

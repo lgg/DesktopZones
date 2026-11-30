@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var singleInstanceGuard: SingleInstanceGuard?
     private var quickHide: QuickHideController?
     private let quickHotKey = QuickHideHotKey()
+    private let general = GeneralSettings()
     private let desktopWatcher = DesktopDirectoryWatcher()
     private var autoSortError: String?
     private let profiles = LayoutProfileStore()
@@ -85,6 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let quickHide = QuickHideController()
+        quickHide.fallback = general.fallback
+        quickHide.onGestureUnavailable = { [weak self] in self?.refreshMenuState() }
         quickHide.canHide = { [weak overlayCoordinator] in
             overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
@@ -99,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, NSApp.modalWindow == nil else { return }
             self.toggleQuickHide()
         }
+        if general.shortcutEnabled, !quickHotKey.start(shortcut: general.shortcut) { general.shortcutEnabled = false }
         self.overlayCoordinator = overlayCoordinator
         self.menuBarManager = menuBarManager
         self.appearanceStore = appearanceStore
@@ -173,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !quickHide.toggle() {
             let alert = NSAlert()
             alert.messageText = "Quick Hide unavailable"
-            alert.informativeText = "Lock the layout and use a readable static image wallpaper on every display. Dynamic wallpapers are not supported by this experimental mode."
+            alert.informativeText = "Lock the layout and use readable static wallpaper on every display, or enable the optional solid-color fallback in General Settings. Dynamic wallpaper cannot be reproduced by this cover method."
             alert.runModal()
         }
     }
@@ -181,9 +185,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleQuickHideHotKey() {
         if quickHotKey.enabled {
             quickHotKey.stop()
-        } else if !quickHotKey.start() {
+            general.shortcutEnabled = false
+        } else if quickHotKey.start(shortcut: general.shortcut) {
+            general.shortcutEnabled = true
+        } else {
+            general.shortcutEnabled = false
             let alert = NSAlert()
-            alert.messageText = "Could not register Control–Option–H"
+            alert.messageText = "Could not register " + general.shortcut.displayName
             alert.informativeText = "The shortcut may already be used by another app. Menu and double-click controls remain available."
             alert.runModal()
         }
@@ -335,6 +343,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try store.importLayout(from: url)
             overlayCoordinator?.refreshScreen()
         } catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc func showGeneralSettings() {
+        quickHide?.restore()
+        let alert = NSAlert()
+        alert.messageText = "General Settings"
+        alert.informativeText = "Quick Hide does not change Finder settings. The solid fallback temporarily covers unsupported wallpaper and icons; it is not a privacy feature."
+        let gesture = NSButton(checkboxWithTitle: "Double-click empty desktop to hide", target: nil, action: nil)
+        gesture.state = quickHide?.gestureEnabled == true ? .on : .off
+        let hotkey = NSButton(checkboxWithTitle: "Enable global Quick Hide shortcut", target: nil, action: nil)
+        hotkey.state = quickHotKey.enabled ? .on : .off
+        let shortcut = NSPopUpButton(frame: .zero, pullsDown: false)
+        shortcut.addItems(withTitles: QuickHideShortcut.allCases.map(\.displayName))
+        shortcut.selectItem(at: QuickHideShortcut.allCases.firstIndex(of: general.shortcut) ?? 0)
+        let fallback = NSButton(checkboxWithTitle: "Use solid cover for unsupported wallpaper", target: nil, action: nil)
+        fallback.state = general.fallback == .solid ? .on : .off
+        let stack = NSStackView(views: [gesture, hotkey, shortcut, fallback])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        general.fallback = fallback.state == .on ? .solid : .refuse
+        quickHide?.fallback = general.fallback
+        if (gesture.state == .on) != (quickHide?.gestureEnabled == true) { toggleQuickHideGesture() }
+        let selected = QuickHideShortcut.allCases[shortcut.indexOfSelectedItem]
+        if selected != general.shortcut || (hotkey.state == .on) != quickHotKey.enabled {
+            quickHotKey.stop()
+            general.shortcut = selected
+            if hotkey.state == .on { toggleQuickHideHotKey() }
+            else { general.shortcutEnabled = false }
+        }
+        refreshMenuState()
     }
 
     @objc func showAppearance() {
@@ -556,7 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DisplayIdentity.id(for: screen).map { (id: $0, name: screen.localizedName) }
         })
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
-        menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled)
+        menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled, shortcut: general.shortcut.displayName)
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable

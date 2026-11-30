@@ -7,6 +7,20 @@ enum DesktopZonesSelfTest {
     @MainActor
     static func main() throws {
         require(QuickHidePolicy.acceptsClick(count: 2, modified: false), "plain double click")
+        require(QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: true, subrole: "AXDesktop"), "explicit desktop subrole")
+        require(!QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: false, subrole: "AXStandardWindow"), "ordinary window")
+        require(QuickHidePolicy.snapshotScale(totalPixels: 128_000_000) == 0.5, "multi-display cover downsampling")
+        require(QuickHidePolicy.snapshotScale(totalPixels: 0) == nil, "invalid pixel budget input")
+        let preferenceSuite = "DesktopZonesGeneralTests." + UUID().uuidString
+        let preferenceDefaults = UserDefaults(suiteName: preferenceSuite)!
+        defer { preferenceDefaults.removePersistentDomain(forName: preferenceSuite) }
+        let general = GeneralSettings(defaults: preferenceDefaults)
+        require(general.fallback == .refuse && !general.shortcutEnabled, "safe preference defaults")
+        general.fallback = .solid
+        general.shortcut = .controlShiftH
+        general.shortcutEnabled = true
+        let reopened = GeneralSettings(defaults: preferenceDefaults)
+        require(reopened.fallback == .solid && reopened.shortcut == .controlShiftH && reopened.shortcutEnabled, "preferences persist")
         require(!QuickHidePolicy.acceptsClick(count: 3, modified: false), "triple click rejected")
         require(!QuickHidePolicy.acceptsClick(count: 2, modified: true), "modified click rejected")
         require(QuickHidePolicy.acceptsDesktopHit(role: "AXDesktop", hasDesktopAncestor: false), "desktop role")

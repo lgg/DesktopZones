@@ -80,7 +80,7 @@ final class WallpaperProvider {
         return snapshot.image.cropping(to: crop)
     }
 
-    func load(for screen: NSScreen) -> WallpaperSnapshot? {
+    func load(for screen: NSScreen, scaleLimit: CGFloat = 1) -> WallpaperSnapshot? {
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
               FileManager.default.isReadableFile(atPath: url.path) else {
             NSLog("Desktop Zones could not access the current wallpaper file")
@@ -102,7 +102,7 @@ final class WallpaperProvider {
         }
 
         let viewportSize = screen.frame.size
-        let backingScale = screen.backingScaleFactor
+        let backingScale = screen.backingScaleFactor * min(max(scaleLimit, 0.05), 1)
         let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
         let scalingRaw = (options[.imageScaling] as? NSNumber)?.uintValue
             ?? NSImageScaling.scaleProportionallyUpOrDown.rawValue

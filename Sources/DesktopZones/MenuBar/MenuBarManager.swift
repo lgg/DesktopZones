@@ -172,6 +172,9 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         appearanceItem.target = target
         appearanceItem.keyEquivalentModifierMask = [.command]
         menu.addItem(appearanceItem)
+        let general = NSMenuItem(title: "General Settings…", action: #selector(AppDelegate.showGeneralSettings), keyEquivalent: "")
+        general.target = target
+        menu.addItem(general)
 
         let refreshWallpaperItem = NSMenuItem(
             title: "Refresh Wallpaper",
@@ -315,7 +318,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         quickItem.state = quickHidden ? .on : .off
     }
 
-    func update(quickHotKeyEnabled: Bool) { hotKeyItem.state = quickHotKeyEnabled ? .on : .off }
+    func update(quickHotKeyEnabled: Bool, shortcut: String) {
+        hotKeyItem.state = quickHotKeyEnabled ? .on : .off
+        hotKeyItem.title = "Enable Quick Hide Shortcut (" + shortcut + ")"
+    }
 
     func update(quickGestureEnabled: Bool) {
         gestureItem.state = quickGestureEnabled ? .on : .off

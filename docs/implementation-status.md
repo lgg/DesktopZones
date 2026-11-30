@@ -87,3 +87,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 ## Fifteenth source pass — not built or tested
 - Separate atomic pending transaction journal before arrange/undo writes; verified Undo is published only after successful arrangement. Failed or interrupted transactions block further writes until explicit recovery. Recovery restores only positively identified icons at known endpoints, blocks occupied targets and incompatible display topology, archives resolved records. Existing valid Undo is retained until success.
 - Added recovery menu and source tests for valid, already recovered, and user-moved icons. Recovery remains deliberately manual; Finder rollback is not an atomic filesystem transaction.
+
+## Sixteenth source pass — not built or tested
+- General Settings controls persistent shortcut choice/enabled state, gesture enablement and optional solid-cover fallback for dynamic/unreadable wallpapers. Default remains strict static wallpaper. Fallback temporarily changes appearance rather than reproducing the animated wallpaper; no Finder preference changes.
+- Gesture triggers on mouse-up, supports explicit AXDesktop window subrole, reports revoked accessibility permission; configurable global shortcut presets. Cover snapshots downsample across displays to fit aggregate budget rather than simply refusing large screen configurations.
+- Added source-only settings, gesture and pixel budget checks. Native Carbon/AX/cover behavior still needs SDK and hardware validation.

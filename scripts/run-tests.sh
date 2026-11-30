@@ -18,6 +18,7 @@ swiftc \
     "$project_dir/Sources/DesktopZones/Models/Zone.swift" \
     "$project_dir/Sources/DesktopZones/Layout/ZoneLayout.swift" \
     "$project_dir/Sources/DesktopZones/Windows/QuickHidePolicy.swift" \
+    "$project_dir/Sources/DesktopZones/App/GeneralSettings.swift" \
     "$project_dir/Sources/DesktopZones/Storage/LayoutStore.swift" \
     "$project_dir/Sources/DesktopZones/Storage/LayoutProfileStore.swift" \
     "$project_dir/Sources/DesktopZones/FileOrganization/FinderCoordinateMapper.swift" \
