@@ -516,7 +516,7 @@ final class PersistentMembershipStore {
     static func retarget(document: PersistentZoneDocument, observed: FileMembershipSnapshot,
                          zones: [Zone], identify: (String) throws -> DesktopFileIdentity) throws -> FileMembershipSnapshot {
         guard valid(document) else { throw PersistentMembershipError.invalidDocument }
-        guard observed.isComplete else { throw PersistentMembershipError.invalidDocument }
+        guard observed.isComplete, LayoutValidation.valid(zones) else { throw PersistentMembershipError.invalidDocument }
         let geometries = zones.map(FileZoneGeometry.init)
         guard Set(geometries.map(\.id)).count == geometries.count else {
             throw PersistentMembershipError.invalidDocument
@@ -552,7 +552,7 @@ final class PersistentMembershipStore {
                 issues.append("Populated zones overlap: \(geometry.id)")
             }
             // Do not lay out stored members over unrelated/unidentified icons.
-            let clearance = geometry.rect.insetBy(dx: -40, dy: -40)
+            let clearance = (observed.iconMetrics ?? .baseline).clearance(around: geometry.rect)
             for item in outside where clearance.contains(CGPoint(x: item.position[0], y: item.position[1])) {
                 issues.append("Unassigned icon near zone \(geometry.id): \(item.name)")
             }

@@ -38,6 +38,12 @@ enum FinderCoordinateMapper {
         return result
     }
 
+    static func containsFootprint(position: [Int], metrics: FinderIconMetrics, topology: LayoutTopology) -> Bool {
+        guard topology.isValid, let footprint = metrics.estimatedFootprint(at: position),
+              let primary = topology.screens.first(where: { $0.id == topology.primaryID }) else { return false }
+        return topology.screens.contains { screenRect($0, primary: primary).contains(footprint) }
+    }
+
     static func accepts(position: [Int], topology: LayoutTopology) -> Bool {
         guard position.count == 2, topology.isValid, let primary = topology.screens.first(where: { $0.id == topology.primaryID }) else { return false }
         let point = CGPoint(x: position[0], y: position[1])

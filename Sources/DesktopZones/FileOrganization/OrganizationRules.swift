@@ -56,7 +56,7 @@ enum OrganizationRules {
         let memberNames = Set(members.map(\.name))
         let remaining = items.filter { !memberNames.contains($0.name) }
         guard !remaining.contains(where: {
-            targetGeometry.rect.insetBy(dx: -40, dy: -40).contains(CGPoint(x: $0.position[0], y: $0.position[1]))
+            (snapshot.iconMetrics ?? .baseline).clearance(around: targetGeometry.rect).contains(CGPoint(x: $0.position[0], y: $0.position[1]))
         }) else {
             throw PersistentMembershipError.conflict(["Unassigned icons are too close to the receiving zone."])
         }
@@ -117,7 +117,7 @@ enum OrganizationRules {
             }) {
                 issues.append("Rule target contains an excluded or unidentified item: \(target.id)")
             }
-            for item in remaining where target.rect.insetBy(dx: -40, dy: -40)
+            for item in remaining where (snapshot.iconMetrics ?? .baseline).clearance(around: target.rect)
                 .contains(CGPoint(x: item.position[0], y: item.position[1])) {
                 issues.append("Unassigned icon near rule target: \(item.name)")
             }

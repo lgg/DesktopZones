@@ -97,6 +97,18 @@ struct FinderIconMetrics: Codable, Equatable, Sendable {
     var width: CGFloat { max(80, CGFloat(iconSize) + 8, CGFloat(textSize) * 6) }
     var height: CGFloat { max(80, CGFloat(iconSize) + CGFloat(textSize) * (showsInfo ? 4 : 2) + 8) }
     var anchor: CGFloat { max(25, CGFloat(iconSize) / 2 + 1) }
+
+    func estimatedFootprint(at position: [Int]) -> CGRect? {
+        guard isValid, position.count == 2, position.allSatisfy({ Int32(exactly: $0) != nil }) else { return nil }
+        return CGRect(x: CGFloat(position[0]) - width / 2, y: CGFloat(position[1]) - anchor,
+            width: width, height: height)
+    }
+
+    func clearance(around zone: CGRect) -> CGRect {
+        // Preserve the prior minimum 40pt clearance, but expand it when
+        // the configured icon or estimated labels need more space.
+        zone.insetBy(dx: -max(40, width / 2), dy: -max(40, max(anchor, height - anchor)))
+    }
 }
 
 struct FileMembershipSnapshot: Equatable, Sendable {
@@ -120,7 +132,7 @@ struct FileMembershipSnapshot: Equatable, Sendable {
 
     var isComplete: Bool {
         let items = allItems
-        return failures.isEmpty && finderItemCount == items.count &&
+        return failures.isEmpty && (0...4096).contains(finderItemCount) && finderItemCount == items.count &&
             Self.unambiguousNames(items.map(\.name)) &&
             items.allSatisfy { !$0.name.isEmpty && $0.hasValidPosition } &&
             Set(memberships.map { $0.zone.id }).count == memberships.count &&
@@ -624,6 +636,47 @@ struct FileArrangementPreview: Equatable, Sendable {
     }
 }
 
+/// Spatial index for fixed-size, axis-aligned icon estimates. Only the
+/// containing cell and its eight neighbours can intersect the footprint.
+struct FinderFootprintIndex {
+    private struct Cell: Hashable {
+        let x: Int
+        let y: Int
+    }
+    private let metrics: FinderIconMetrics
+    private var cells: [Cell: [[Int]]] = [:]
+    private var invalid = false
+
+    init(metrics: FinderIconMetrics, positions: [[Int]] = []) {
+        self.metrics = metrics
+        for position in positions { insert(position) }
+    }
+
+    private func cell(for position: [Int]) -> Cell? {
+        guard metrics.isValid, position.count == 2,
+              position.allSatisfy({ Int32(exactly: $0) != nil }) else { return nil }
+        return Cell(x: Int(floor(Double(position[0]) / Double(metrics.width))),
+                    y: Int(floor(Double(position[1]) / Double(metrics.height))))
+    }
+
+    mutating func insert(_ position: [Int]) {
+        guard let cell = cell(for: position) else { invalid = true; return }
+        cells[cell, default: []].append(position)
+    }
+
+    func overlaps(_ position: [Int]) -> Bool {
+        guard !invalid, let center = cell(for: position) else { return true }
+        for y in (center.y - 1)...(center.y + 1) {
+            for x in (center.x - 1)...(center.x + 1) {
+                if cells[Cell(x: x, y: y)]?.contains(where: {
+                    FileArrangementPlanner.positionsOverlap($0, position, metrics: metrics)
+                }) == true { return true }
+            }
+        }
+        return false
+    }
+}
+
 enum FileArrangementPlanner {
     static let visualFootprintWidth: CGFloat = 80
     static let visualFootprintHeight: CGFloat = 80
@@ -769,11 +822,18 @@ enum FileArrangementPlanner {
             ))
         }
         let moves = plans.flatMap(\.moves)
-        for (index, move) in moves.enumerated() {
-            if snapshot.outsideItems.contains(where: { positionsOverlap($0.position, move.targetPosition, metrics: metrics) }) {
+        let outsideIndex = FinderFootprintIndex(metrics: metrics, positions: snapshot.outsideItems.map(\.position))
+        var targetIndex = FinderFootprintIndex(metrics: metrics)
+        var conflictingTargets = Set<String>()
+        for move in moves.reversed() {
+            if targetIndex.overlaps(move.targetPosition) { conflictingTargets.insert(move.name) }
+            targetIndex.insert(move.targetPosition)
+        }
+        for move in moves {
+            if outsideIndex.overlaps(move.targetPosition) {
                 warnings.append("Target is near an unrelated icon: \(move.name)")
             }
-            if moves.dropFirst(index + 1).contains(where: { positionsOverlap($0.targetPosition, move.targetPosition, metrics: metrics) }) {
+            if conflictingTargets.contains(move.name) {
                 warnings.append("Planned icon footprints overlap: \(move.name)")
             }
         }

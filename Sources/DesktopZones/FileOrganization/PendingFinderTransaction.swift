@@ -56,6 +56,8 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         }
         let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0) })
         let affected = Set(document.items.map(\.name))
+        let untouched = FinderFootprintIndex(metrics: effectiveMetrics,
+            positions: observed.filter { !affected.contains($0.name) }.map(\.position))
         var moves: [FileArrangementUndoItem] = []
         for item in document.items {
             guard let entry = byName[item.name], entry.isDirectDesktopItem,
@@ -64,9 +66,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
             }
             let actual = entry.position
             if actual != item.originalPosition {
-                guard !observed.contains(where: {
-                    !affected.contains($0.name) && FileArrangementPlanner.positionsOverlap($0.position, item.originalPosition, metrics: effectiveMetrics)
-                }) else {
+                guard !untouched.overlaps(item.originalPosition) else {
                     throw PersistentMembershipError.conflict(["Recovery target is occupied: \(item.name)"])
                 }
                 moves.append(FileArrangementUndoItem(name: item.name, originalPosition: actual,

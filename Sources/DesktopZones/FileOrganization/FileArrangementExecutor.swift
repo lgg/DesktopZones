@@ -493,24 +493,37 @@ final class FileArrangementExecutor {
     static func positionConflicts(items: [FileArrangementUndoItem], observed: [FinderDesktopEntry],
                                   topology: LayoutTopology?, checkTargetOverlap: Bool,
                                   metrics: FinderIconMetrics = .baseline) -> [String] {
-        guard !items.isEmpty, Set(items.map(\.name)).count == items.count,
-              Set(observed.map(\.name)).count == observed.count,
+        guard !items.isEmpty, metrics.isValid, FileMembershipSnapshot.unambiguousNames(items.map(\.name)),
+              FileMembershipSnapshot.unambiguousNames(observed.map(\.name)),
               items.allSatisfy({ $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
                   ($0.originalPosition + $0.targetPosition).allSatisfy { Int32(exactly: $0) != nil } }),
               observed.allSatisfy(\.hasValidPosition) else { return ["Invalid or duplicate coordinates."] }
         let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
         let affected = Set(items.map(\.name))
-        let untouched = observed.filter { !affected.contains($0.name) }
+        let untouched = FinderFootprintIndex(metrics: metrics,
+            positions: observed.filter { !affected.contains($0.name) }.map(\.position))
+        var targets = FinderFootprintIndex(metrics: metrics)
+        var targetConflicts = Set<String>()
+        if checkTargetOverlap {
+            for item in items.reversed() {
+                if targets.overlaps(item.targetPosition) { targetConflicts.insert(item.name) }
+                targets.insert(item.targetPosition)
+            }
+        }
         var issues: [String] = []
-         for (index, item) in items.enumerated() {
+        for item in items {
             if byName[item.name] != item.originalPosition { issues.append("Icon changed: " + item.name) }
             if let topology, !FinderCoordinateMapper.accepts(position: item.targetPosition, topology: topology) {
                 issues.append("Target is outside connected displays: " + item.name)
             }
-            if untouched.contains(where: { FileArrangementPlanner.positionsOverlap($0.position, item.targetPosition, metrics: metrics) }) {
+            if checkTargetOverlap, let topology,
+               !FinderCoordinateMapper.containsFootprint(position: item.targetPosition, metrics: metrics, topology: topology) {
+                issues.append("Planned icon footprint crosses display boundary: " + item.name)
+            }
+            if untouched.overlaps(item.targetPosition) {
                 issues.append("Target is near an unrelated icon: " + item.name)
             }
-            if checkTargetOverlap, items.dropFirst(index + 1).contains(where: { FileArrangementPlanner.positionsOverlap($0.targetPosition, item.targetPosition, metrics: metrics) }) {
+            if targetConflicts.contains(item.name) {
                 issues.append("Planned icon footprints overlap: " + item.name)
             }
         }

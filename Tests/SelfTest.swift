@@ -120,6 +120,10 @@ enum DesktopZonesSelfTest {
             require(mapped[0].x == loaded.zones(on: "external")[0].x - 800, "negative display x")
             require(mapped[0].y == loaded.zones(on: "external")[0].y - 600, "top display y conversion")
             require(FinderCoordinateMapper.accepts(position: [-10, -10], topology: otherTopology), "negative Finder coordinates")
+            require(!FinderCoordinateMapper.containsFootprint(position: [1, 1], metrics: .baseline, topology: topology),
+                "anchor inside screen is not enough when footprint crosses edge")
+            require(FinderCoordinateMapper.containsFootprint(position: [200, 200], metrics: .baseline, topology: topology),
+                "complete footprint fits screen")
             require(!FinderCoordinateMapper.accepts(position: [3000, 0], topology: otherTopology), "outside display rejected")
             let mirrored = LayoutTopology(primaryID: "main", screens: [
                 .init(id: "main", x: 0, y: 0, width: 1440, height: 900, scale: 2),
@@ -800,6 +804,19 @@ enum DesktopZonesSelfTest {
             "large icon and info labels expand estimated footprint")
         require(FileArrangementPlanner.positionsOverlap([0, 0], [100, 0], metrics: largeMetrics), "large icons use wider collision distance")
         require(!FileArrangementPlanner.positionsOverlap([0, 0], [100, 0]), "baseline does not need large spacing")
+        let indexedPositions = [[-160, -80], [-1, -1], [80, 80], [500, 300]]
+        for metrics in [FinderIconMetrics.baseline, largeMetrics] {
+            let index = FinderFootprintIndex(metrics: metrics, positions: indexedPositions)
+            for x in stride(from: -250, through: 650, by: 13) {
+                for y in stride(from: -170, through: 450, by: 17) {
+                    let query = [x, y]
+                    let expected = indexedPositions.contains { FileArrangementPlanner.positionsOverlap($0, query, metrics: metrics) }
+                    require(index.overlaps(query) == expected, "spatial index agrees with brute-force overlap")
+                }
+            }
+        }
+        let invalidIndex = FinderFootprintIndex(metrics: .baseline, positions: [[Int.max, 0]])
+        require(invalidIndex.overlaps([0, 0]), "malformed indexed coordinates fail closed")
         let largeScript = FileArrangementExecutor.appleScript(items: [planned], metrics: largeMetrics)
         require(largeScript.contains("icon size of currentOptions is not equal to 128") &&
             largeScript.contains("shows item info of currentOptions is not equal to true"), "write script checks confirmed view options")
