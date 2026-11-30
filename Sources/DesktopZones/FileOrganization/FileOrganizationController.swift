@@ -122,6 +122,36 @@ final class FileOrganizationController {
         }
     }
 
+    func applyOrganizationRules(zones: [Zone]) {
+        perform {
+            func plan() throws -> FileArrangementPreview {
+                let snapshot = try requireEnabledScan(zones: zones)
+                return try OrganizationRules.preview(snapshot: snapshot, zones: zones,
+                    eligible: { (try? persistentGroups.identity(for: $0.name)) != nil },
+                    groupByType: settings.groupByType)
+            }
+            let preview = try plan()
+            guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
+            guard !preview.moves.isEmpty else {
+                showReport(title: "Organization Rules", text: "No eligible outside icons matched a configured zone.")
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "Apply organization rules?"
+            alert.informativeText = "Only matching outside icons and existing members of their target zones will be arranged. No files are moved.\n\n" + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: "Arrange Icons")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let refreshed = try plan()
+            guard refreshed == preview else {
+                throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
+            }
+            let result = try executor.apply(refreshed)
+            showReport(title: "Organization Rules", text: result.report)
+            onStateChanged?()
+        }
+    }
+
     func toggleResizeReflow(zones: [Zone]) {
         guard settings.isEnabled else {
             NSAlert(error: FileOrganizationError.disabled).runModal()

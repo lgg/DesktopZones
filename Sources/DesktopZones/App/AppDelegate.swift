@@ -246,6 +246,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.arrangePersistentGroups(zones: zones)
     }
 
+    @objc func applyOrganizationRules() {
+        guard let zones = organizationZones() else { return }
+        fileOrganizationController?.applyOrganizationRules(zones: zones)
+    }
+
     @objc func toggleResizeReflow() {
         guard let zones = organizationZones() else { return }
         fileOrganizationController?.toggleResizeReflow(zones: zones)

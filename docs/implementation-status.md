@@ -45,3 +45,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Per-zone transparency override, extension rules and exact-name exclusions stored in the backward-compatible layout document.
 - Zone settings UI from the edit-mode context menu; per-zone transparency applied to native and wallpaper glass rendering.
 - Added persistence assertions; rule execution is implemented separately.
+
+## Seventh source pass — not built or tested
+- Rule planner for extension/folder/extensionless matching with global exact-name exclusions, deterministic first match, existing membership preservation and overlap/clearance/capacity checks. Unknown or excluded files are not moved.
+- Explicit Apply Organization Rules menu action with preview, revalidation, and existing coordinate-only executor/undo. Background automation remains pending.
+- Added source-only tests for matching, exclusions and ineligible files.

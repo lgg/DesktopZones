@@ -52,6 +52,20 @@ enum DesktopZonesSelfTest {
         }
         let viewport = CGSize(width: 1440, height: 900)
         let defaultZone = ZoneLayout.defaultZones(in: viewport)[0]
+        var ruleZone = defaultZone
+        ruleZone.extensionRules = [" .PDF ", "<folder>"]
+        ruleZone.excludedNames = ["private.pdf"]
+        let pdf = FinderDesktopEntry(name: "report.pdf", position: [100, 100], nameExtension: "PDF")
+        let excludedPDF = FinderDesktopEntry(name: "private.pdf", position: [200, 100], nameExtension: "pdf")
+        let rulesSnapshot = FileMembershipSnapshot(finderItemCount: 2,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: ruleZone), items: [])],
+            outsideItems: [pdf, excludedPDF], failures: [])
+        let rulesPreview = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
+            eligible: { _ in true }, groupByType: false)
+        require(rulesPreview.moves.map(\.name) == ["report.pdf"], "extension rule and exclusion")
+        let noEligible = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
+            eligible: { _ in false }, groupByType: false)
+        require(noEligible.moves.isEmpty, "unidentified item not organized")
         let identity = DesktopFileIdentity(volume: "test-volume", inode: 42, created: Date(timeIntervalSince1970: 100))
         let item = FinderDesktopEntry(name: "original.txt", position: [1100, 250])
         let captured = FileMembershipSnapshot(finderItemCount: 1,

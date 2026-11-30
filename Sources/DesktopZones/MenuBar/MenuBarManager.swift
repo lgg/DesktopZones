@@ -19,6 +19,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let undoFileArrangementItem: NSMenuItem?
     private var captureGroupsItem: NSMenuItem?
     private var restoreGroupsItem: NSMenuItem?
+    private var applyRulesItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
@@ -195,6 +196,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
                 item.isEnabled = false
                 submenu.addItem(item)
             }
+            let rules = NSMenuItem(title: "Apply Organization Rules…", action: #selector(AppDelegate.applyOrganizationRules), keyEquivalent: "")
+            rules.target = target
+            rules.isEnabled = false
+            submenu.addItem(rules)
+            applyRulesItem = rules
             captureGroupsItem = capture
             restoreGroupsItem = restore
             submenu.insertItem(.separator(), at: 1)
@@ -237,6 +243,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func update(savedGroups: Bool, enabled: Bool) {
+        applyRulesItem?.isEnabled = enabled
         captureGroupsItem?.isEnabled = enabled
         restoreGroupsItem?.isEnabled = enabled && savedGroups
     }
