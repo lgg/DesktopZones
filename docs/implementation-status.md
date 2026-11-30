@@ -137,3 +137,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Twenty-eighth source pass — test API parity and recovery safety
 - Updated wallpaper self-test calls for shared crop budget, added budget exhaustion assertion, removed direct stderr access for Swift 6 concurrency. Reject control characters in Finder-write names. Removed automatic name-only AppleScript rollback: interrupted operations retain the journal and require explicit identity-checked recovery; errors no longer universally claim zero coordinate changes. All tests remain unexecuted.
+
+## Twenty-ninth source pass — transaction and saved-group audit
+- Verified no-op arrangement retains existing Undo and does not issue coordinate writes. Validate identity uniqueness, names, geometry and coordinate bounds in Undo/pending documents; check topology baseline across Undo and identities after scanning. Each actual AppleScript position write rechecks its source position, with pending journal retained on interruption. Explicit group capture validates and backs up prior membership instead of overwriting future/corrupt formats. Added source regressions; no build/test execution.

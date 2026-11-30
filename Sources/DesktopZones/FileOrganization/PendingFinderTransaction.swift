@@ -8,14 +8,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         version == 1 && ["ARRANGE", "UNDO"].contains(action) &&
-        document.version == FileArrangementUndoDocument.currentVersion &&
-        !document.items.isEmpty &&
-        Set(document.items.map(\.name)).count == document.items.count &&
-        document.items.allSatisfy {
-            !$0.name.isEmpty && $0.identity != nil &&
-            $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
-            ($0.originalPosition + $0.targetPosition).allSatisfy { Int32(exactly: $0) != nil }
-        }
+        document.isValidForWrites && (previousUndo?.isValidForWrites ?? true)
     }
 
     /// Restore the pre-operation state only if each affected icon is still at

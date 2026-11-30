@@ -52,7 +52,7 @@ final class PersistentMembershipStore {
 
     var hasSavedGroups: Bool { fileManager.fileExists(atPath: url.path) }
 
-    static func isSafeName(_ name: String) -> Bool {
+    nonisolated static func isSafeName(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") &&
         name.rangeOfCharacter(from: .controlCharacters) == nil
     }
@@ -95,6 +95,13 @@ final class PersistentMembershipStore {
 
     func capture(_ snapshot: FileMembershipSnapshot) throws -> Int {
         let document = try Self.makeDocument(snapshot: snapshot, identify: identity(for:))
+        if hasSavedGroups {
+            // Validate existing format before replacing it, and keep a recoverable copy.
+            let previous = try load()
+            if previous == document { return document.members.count }
+            let backup = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.previous-\(UUID().uuidString).json")
+            try fileManager.copyItem(at: url, to: backup)
+        }
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

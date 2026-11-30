@@ -151,6 +151,12 @@ enum DesktopZonesSelfTest {
                 items: [FileArrangementUndoItem(name: "original.txt", originalPosition: [100, 100],
                     targetPosition: [200, 200], identity: identity)]))
         require(transaction.isValid, "valid recovery journal")
+        require(transaction.document.hasChanges, "changed transaction recognized")
+        let same = FileArrangementUndoItem(name: "original.txt", originalPosition: [100, 100], targetPosition: [100, 100], identity: identity)
+        let unchanged = FileArrangementUndoDocument(version: 1, createdAt: "test", items: [same])
+        require(unchanged.isValidForWrites && !unchanged.hasChanges, "unchanged transaction recognized")
+        let duplicateIdentity = FileArrangementUndoItem(name: "another.txt", originalPosition: [300, 300], targetPosition: [400, 400], identity: identity)
+        require(!FileArrangementUndoDocument(version: 1, createdAt: "test", items: [same, duplicateIdentity]).isValidForWrites, "ambiguous journal identities rejected")
         let recover = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [200, 200])])
         require(recover.first?.targetPosition == [100, 100], "recovery restores original endpoint")
         let alreadyRestored = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [100, 100])])
@@ -740,6 +746,7 @@ enum DesktopZonesSelfTest {
         require(applyScript.contains("observedPosition is not equal to"), "arrangement script verifies targets")
         require(applyScript.contains("number 7202"), "arrangement script preflights all source positions")
         require(applyScript.contains("number 7203"), "arrangement refuses active Finder sorting")
+        require(applyScript.contains("number 7204"), "each write checks current source position")
         require(
             applyScript.range(of: "number 7202")!.lowerBound
                 < applyScript.range(of: "set desktop position")!.lowerBound,

@@ -15,6 +15,18 @@ struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
     let createdAt: String
     let items: [FileArrangementUndoItem]
     var topology: LayoutTopology? = nil
+
+    var isValidForWrites: Bool {
+        let identities = items.compactMap(\.identity)
+        return version == Self.currentVersion && !items.isEmpty &&
+            Set(items.map(\.name)).count == items.count && identities.count == items.count &&
+            Set(identities).count == identities.count && (topology?.isValid ?? true) &&
+            items.allSatisfy { PersistentMembershipStore.isSafeName($0.name) &&
+                $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
+                ($0.originalPosition + $0.targetPosition).allSatisfy { Int32(exactly: $0) != nil } }
+    }
+
+    var hasChanges: Bool { items.contains { $0.originalPosition != $0.targetPosition } }
 }
 
 struct FileArrangementExecutionResult: Equatable, Sendable {
@@ -153,11 +165,19 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.invalidUndoSnapshot
         }
         try preflight(items: items, topology: topology, action: "ARRANGE")
+        // A no-op is still verified, but must not replace the previous useful Undo.
+        if !items.contains(where: { $0.originalPosition != $0.targetPosition }) {
+            return FileArrangementExecutionResult(action: "UNCHANGED", items: items.map {
+                FinderDesktopEntry(name: $0.name, position: $0.originalPosition)
+            })
+        }
         // Keep the preceding verified undo instead of silently replacing the
         // only recovery snapshot on the next attempted arrangement.
         var previousUndo: FileArrangementUndoDocument?
         if fileManager.fileExists(atPath: undoURL.path) {
-            previousUndo = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: Data(contentsOf: undoURL))
+            if let previous = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: Data(contentsOf: undoURL)), previous.isValidForWrites {
+                previousUndo = previous
+            }
             let previous = undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-undo.previous-\(UUID().uuidString).json")
             try fileManager.copyItem(at: undoURL, to: previous)
         }
@@ -181,17 +201,12 @@ final class FileArrangementExecutor {
             FileArrangementUndoDocument.self,
             from: Data(contentsOf: undoURL)
         )
-        guard document.version == FileArrangementUndoDocument.currentVersion,
-              !document.items.isEmpty,
-              document.items.allSatisfy({
-                  !$0.name.isEmpty
-                      && $0.originalPosition.count == 2
-                      && $0.targetPosition.count == 2
-        }) else {
+        guard document.isValidForWrites else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
-        if let provider = topologyProvider {
-            guard let topology = provider(),
+        let baseline = topologyProvider?()
+        if topologyProvider != nil {
+            guard let topology = baseline,
                   document.topology == topology || (document.topology == nil && topology.screens.count == 1) else {
                 throw PersistentMembershipError.conflict(["Undo belongs to another display configuration."])
             }
@@ -202,9 +217,10 @@ final class FileArrangementExecutor {
             document: document,
             observed: snapshot.outsideItems
         )
-        guard snapshot.failures.isEmpty else {
-            throw FileOrganizationError.unsafePreview(snapshot.failures)
+        guard snapshot.isComplete else {
+            throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
+        try checkedTopology(baseline)
         guard issues.isEmpty else {
             let archive = try? quarantineUndoSnapshot()
             throw FileOrganizationError.staleUndoSnapshot(
@@ -217,7 +233,7 @@ final class FileArrangementExecutor {
                 targetPosition: $0.originalPosition, identity: $0.identity)
         }
         let pending = FileArrangementUndoDocument(version: document.version,
-            createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: topologyProvider?())
+            createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: baseline)
         try preflight(items: reversed, topology: pending.topology, action: "UNDO")
         try writePending(PendingFinderTransaction(version: 1, action: "UNDO", document: pending))
         do {
@@ -292,6 +308,7 @@ final class FileArrangementExecutor {
             checkTargetOverlap: action == "ARRANGE")
         guard warnings.isEmpty else { throw FileOrganizationError.unsafePreview(warnings) }
         try checkedTopology(topology)
+        try verifyIdentities(items)
     }
 
     static func positionConflicts(items: [FileArrangementUndoItem], observed: [FinderDesktopEntry],
@@ -356,8 +373,11 @@ final class FileArrangementExecutor {
                 if observedOriginalPosition is not equal to {\($0.originalPosition[0]), \($0.originalPosition[1])} then error "Finder positions changed after the preview. No positions were changed." number 7202
             """
         }.joined(separator: "\n        ")
-        let writes = items.map {
-            "set desktop position of item \(quote($0.name)) of desktop to {\($0.targetPosition[0]), \($0.targetPosition[1])}"
+        let writes = items.filter { $0.originalPosition != $0.targetPosition }.map {
+            """
+            if desktop position of item \(quote($0.name)) of desktop is not equal to {\($0.originalPosition[0]), \($0.originalPosition[1])} then error "Finder position changed during arrangement." number 7204
+            set desktop position of item \(quote($0.name)) of desktop to {\($0.targetPosition[0]), \($0.targetPosition[1])}
+            """
         }.joined(separator: "\n        ")
         let checks = items.map {
             """
