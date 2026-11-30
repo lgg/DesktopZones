@@ -142,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return DisplayIdentity.topology
         }
         fileOrganizationController?.canRecover = { [weak self] in self?.recoveryAvailable == true }
+        desktopWatcher.canSchedule = { [weak self] in self?.canScheduleAutoOrganization == true }
         desktopWatcher.onChange = { [weak self] in self?.handleDesktopDirectoryChange() }
         desktopWatcher.onInvalidated = { [weak self] in
             self?.autoSortError = L10n.text("Desktop folder changed or became inaccessible.")
@@ -659,14 +660,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenuState()
     }
 
+    private var canScheduleAutoOrganization: Bool {
+        desktopWatcher.running && visibility.visible && !dropQueued && !dragObserver.isTracking &&
+            overlayCoordinator?.panelsHidden == false && NSEvent.pressedMouseButtons == 0 &&
+            fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
+            fileOrganizationController?.hasPendingRecovery == false &&
+            overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true &&
+            quickHide?.isHidden != true && NSApp.modalWindow == nil &&
+            NSScreen.screens.count == 1 && currentOrganizationZones() != nil
+    }
+
     private func handleDesktopDirectoryChange() {
-        guard desktopWatcher.running, visibility.visible, !dropQueued, !dragObserver.isTracking,
-              overlayCoordinator?.panelsHidden == false, NSEvent.pressedMouseButtons == 0,
-              let controller = fileOrganizationController, controller.isEnabled, !controller.isBusy,
-              !controller.hasPendingRecovery,
-              overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
-              quickHide?.isHidden != true, NSApp.modalWindow == nil,
-              NSScreen.screens.count == 1, let zones = currentOrganizationZones() else { return }
+        guard canScheduleAutoOrganization, let controller = fileOrganizationController,
+              let zones = currentOrganizationZones() else { return }
         do { try controller.autoOrganize(zones: zones) }
         catch {
             desktopWatcher.stop()

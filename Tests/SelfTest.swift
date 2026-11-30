@@ -1,12 +1,14 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import Darwin
 
 @main
 enum DesktopZonesSelfTest {
     @MainActor
     static func main() throws {
         try testNativeHideRecoveryPolicy()
+        try testDirectoryEntrySignatures()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
         require(!visibility.set(.systemSleep, active: true), "additional blocker doesn't show")
@@ -918,6 +920,35 @@ enum DesktopZonesSelfTest {
         require(SingleInstanceGuard.acquire(identifier: symlinkIdentifier) == nil, "lock refuses symlink")
         let unchanged = try Data(contentsOf: sentinel)
         require(unchanged == bytes, "lock symlink destination remains unchanged")
+    }
+
+    private static func testDirectoryEntrySignatures() throws {
+        try withTemporaryLayout { url in
+            let root = url.deletingLastPathComponent()
+            let fd = Darwin.open(root.path, O_EVTONLY | O_CLOEXEC)
+            require(fd >= 0, "test directory opened")
+            guard fd >= 0 else { return }
+            defer { _ = Darwin.close(fd) }
+            let identity = try DesktopDirectoryEntries.directoryIdentity(fd)
+            let original = try DesktopDirectoryEntries.read(url: root, expectedRoot: identity)
+            let hidden = root.appendingPathComponent(".DS_Store")
+            try Data("metadata".utf8).write(to: hidden)
+            let metadataOnly = try DesktopDirectoryEntries.read(url: root, expectedRoot: identity)
+            require(metadataOnly == original, "hidden Finder metadata does not change entry signature")
+            let visible = root.appendingPathComponent("visible.txt")
+            try Data("first".utf8).write(to: visible)
+            let added = try DesktopDirectoryEntries.read(url: root, expectedRoot: identity)
+            require(added != original, "visible entry creation detected")
+            try Data("second".utf8).write(to: visible)
+            let contentOnly = try DesktopDirectoryEntries.read(url: root, expectedRoot: identity)
+            require(contentOnly == added, "file content edits are not directory-entry changes")
+            let other = root.appendingPathComponent("replacement.txt")
+            try Data("replacement".utf8).write(to: other)
+            try FileManager.default.removeItem(at: visible)
+            try FileManager.default.moveItem(at: other, to: visible)
+            let replaced = try DesktopDirectoryEntries.read(url: root, expectedRoot: identity)
+            require(replaced != added, "same-name replacement detected by identity")
+        }
     }
 
     private static func testNativeHideRecoveryPolicy() throws {

@@ -59,3 +59,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Compare in-app native preference diagnostics with the standalone probe before/after a manual System Settings toggle. Confirm explicit absence versus false, current-host precedence and effective-value propagation. Verify the pure recovery policy on macOS, but do not enable a preference writer until actual visibility and ownership/restoration are established.
 
 - Test same-name variants on case-sensitive APFS (case, accents, width), selection changes, and a view change during multi-item writes. Ambiguity must fail closed. Verify explicit Undo is not immediately superseded by a previously queued auto-rule event.
+
+- Verify metadata-only Finder .DS_Store writes and in-place content edits do not initiate an arrangement, while a visible add/remove/rename/replacement does. Check paused and canceled events, directory rename/replacement and churn during debounce. A failed enumeration should disable automation safely rather than retrying writes.

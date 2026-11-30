@@ -2,21 +2,82 @@ import Foundation
 import Dispatch
 import Darwin
 
+/// A directory-entry signature, not file contents or modification times.
+/// Finder's .DS_Store and other hidden metadata are not organization triggers.
+struct DesktopDirectoryEntries: Equatable, Sendable {
+    struct Entry: Equatable, Sendable {
+        let device: Int64
+        let inode: UInt64
+        let birthSeconds: Int64
+        let birthNanoseconds: Int64
+        let kind: UInt32
+    }
+
+    let root: Entry
+    let entries: [String: Entry]
+
+    private static func signature(_ info: stat) -> Entry {
+        Entry(device: Int64(info.st_dev), inode: UInt64(info.st_ino),
+            birthSeconds: Int64(info.st_birthtimespec.tv_sec),
+            birthNanoseconds: Int64(info.st_birthtimespec.tv_nsec),
+            kind: UInt32(info.st_mode & mode_t(S_IFMT)))
+    }
+
+    static func directoryIdentity(_ fd: Int32) throws -> Entry {
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return signature(info)
+    }
+
+    static func read(url: URL, expectedRoot: Entry) throws -> Self {
+        var before = stat()
+        guard lstat(url.path, &before) == 0, signature(before) == expectedRoot else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let children = try FileManager.default.contentsOfDirectory(at: url,
+            includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        guard children.count <= 4096 else { throw CocoaError(.fileReadTooLarge) }
+        var entries: [String: Entry] = [:]
+        for child in children {
+            var info = stat()
+            guard lstat(child.path, &info) == 0,
+                  entries.updateValue(signature(info), forKey: child.lastPathComponent) == nil else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        var after = stat()
+        guard lstat(url.path, &after) == 0, signature(after) == expectedRoot,
+              before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
+              before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
+              before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
+              before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return Self(root: expectedRoot, entries: entries)
+    }
+}
+
 /// Watches directory entries, not individual file contents. No polling.
 @MainActor
 final class DesktopDirectoryWatcher {
     private var source: DispatchSourceFileSystemObject?
+    private var watchedURL: URL?
+    private var baseline: DesktopDirectoryEntries?
     private var pending: DispatchWorkItem?
     private var generation = 0
     private var debounceGeneration = 0
     var onChange: (() -> Void)?
     var onInvalidated: (() -> Void)?
+    var canSchedule: (() -> Bool)?
     var running: Bool { source != nil }
 
     @discardableResult
     func start(url: URL) -> Bool {
         guard source == nil else { return true }
-        let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        let fd = open(resolved.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { return false }
         let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
             eventMask: [.write, .rename, .delete, .revoke], queue: .main)
@@ -26,17 +87,48 @@ final class DesktopDirectoryWatcher {
             MainActor.assumeIsolated {
                 guard let self, self.generation == token, let current = self.source else { return }
                 if !current.data.intersection([.rename, .delete, .revoke]).isEmpty {
-                    self.stop()
-                    self.onInvalidated?()
+                    self.invalidate()
                 } else {
-                    self.debounce(token: token)
+                    self.observeEntries(token: token)
                 }
             }
         }
         watch.setCancelHandler { _ = close(fd) }
         source = watch
+        watchedURL = resolved
+        // Resume before reading the baseline so an entry change cannot fall
+        // into a gap between enumeration and registration.
         watch.resume()
+        do {
+            let root = try DesktopDirectoryEntries.directoryIdentity(fd)
+            baseline = try DesktopDirectoryEntries.read(url: resolved, expectedRoot: root)
+        } catch {
+            stop()
+            return false
+        }
         return true
+    }
+
+    private func invalidate() {
+        stop()
+        onInvalidated?()
+    }
+
+    private func observeEntries(token: Int) {
+        guard let watchedURL, let baseline else { invalidate(); return }
+        do {
+            let current = try DesktopDirectoryEntries.read(url: watchedURL, expectedRoot: baseline.root)
+            guard current != baseline else { return }
+            self.baseline = current
+            // Consume entry changes during a paused state without replaying
+            // them after the user resumes work.
+            guard canSchedule?() != false else { cancelPending(); return }
+            debounce(token: token)
+        } catch {
+            // A transiently inconsistent enumeration must not lead to an
+            // unverified background rearrangement.
+            invalidate()
+        }
     }
 
     private func debounce(token: Int) {
@@ -47,6 +139,19 @@ final class DesktopDirectoryWatcher {
             MainActor.assumeIsolated {
                 guard let self, self.generation == token, self.debounceGeneration == debounceToken else { return }
                 self.pending = nil
+                guard self.canSchedule?() != false else { return }
+                // Validate the watched path again before allowing a Finder scan.
+                guard let url = self.watchedURL, let baseline = self.baseline else {
+                    self.invalidate(); return
+                }
+                do {
+                    let latest = try DesktopDirectoryEntries.read(url: url, expectedRoot: baseline.root)
+                    if latest != baseline {
+                        self.baseline = latest
+                        self.debounce(token: token)
+                        return
+                    }
+                } catch { self.invalidate(); return }
                 self.onChange?()
             }
         }
@@ -65,5 +170,7 @@ final class DesktopDirectoryWatcher {
         cancelPending()
         source?.cancel()
         source = nil
+        watchedURL = nil
+        baseline = nil
     }
 }

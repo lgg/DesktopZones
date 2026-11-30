@@ -26,6 +26,7 @@ swiftc \
     "$project_dir/Sources/DesktopZones/Storage/LayoutStore.swift" \
     "$project_dir/Sources/DesktopZones/Storage/LayoutProfileStore.swift" \
     "$project_dir/Sources/DesktopZones/FileOrganization/FinderCoordinateMapper.swift" \
+    "$project_dir/Sources/DesktopZones/FileOrganization/DesktopDirectoryWatcher.swift" \
     "$project_dir/Sources/DesktopZones/FileOrganization/FileOrganizationSettings.swift" \
     "$project_dir/Sources/DesktopZones/FileOrganization/FileOrganizationCore.swift" \
     "$project_dir/Sources/DesktopZones/FileOrganization/PersistentMembershipStore.swift" \
