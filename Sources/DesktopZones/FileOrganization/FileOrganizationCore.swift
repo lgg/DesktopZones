@@ -79,6 +79,7 @@ struct FileMembershipSnapshot: Equatable, Sendable {
     let memberships: [ZoneFileMembership]
     let outsideItems: [FinderDesktopEntry]
     let failures: [String]
+    var selectedNames: Set<String>? = nil
 
     var allItems: [FinderDesktopEntry] { memberships.flatMap(\.items) + outsideItems }
 
@@ -268,6 +269,28 @@ final class FinderMembershipService {
     end timeout
     """
 
+    /// Selection is queried only for explicitly enabled native drag tracking.
+    /// Require the same selection on both sides of the coordinate scan.
+    static var scanScriptWithSelection: String {
+        let selectionBefore = """
+        set selectedURLsBefore to {}
+        repeat with selectedItem in (get selection)
+            set end of selectedURLsBefore to (URL of (contents of selectedItem)) as text
+        end repeat
+        set itemNames to name of every item of desktop
+        """
+        let selectionAfter = """
+        set selectedURLsAfter to {}
+        repeat with selectedItem in (get selection)
+            set end of selectedURLsAfter to (URL of (contents of selectedItem)) as text
+        end repeat
+        if selectedURLsBefore is not equal to selectedURLsAfter then error "Finder selection changed during scan." number 7206
+        return {count of itemNames, resultRows, failureRows, selectedURLsBefore}
+        """
+        return scanScript.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)
+            .replacingOccurrences(of: "return {count of itemNames, resultRows, failureRows}", with: selectionAfter)
+    }
+
     static func runningFinderPID() throws -> pid_t {
         let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
             .filter { !$0.isTerminated }
@@ -277,9 +300,9 @@ final class FinderMembershipService {
         return finder.processIdentifier
     }
 
-    func scan(zones: [Zone]) throws -> FileMembershipSnapshot {
+    func scan(zones: [Zone], includeSelection: Bool = false) throws -> FileMembershipSnapshot {
         let finderPID = try Self.runningFinderPID()
-        let script = NSAppleScript(source: Self.scanScript)
+        let script = NSAppleScript(source: includeSelection ? Self.scanScriptWithSelection : Self.scanScript)
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
             let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
@@ -291,12 +314,17 @@ final class FinderMembershipService {
         }
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         let decoded = try Self.decode(descriptor, desktop: desktop)
-        return Self.assign(
+        var snapshot = Self.assign(
             items: decoded.items,
             finderItemCount: decoded.totalCount,
             failures: decoded.failures,
             zones: zones.map(FileZoneGeometry.init)
         )
+        if includeSelection {
+            guard let urls = decoded.selectedURLs else { throw FileOrganizationError.malformedFinderResult }
+            snapshot.selectedNames = Self.selectedNames(urls: urls, items: decoded.items)
+        }
+        return snapshot
     }
 
     static func integer(_ descriptor: NSAppleEventDescriptor) -> Int? {
@@ -313,11 +341,22 @@ final class FinderMembershipService {
             desktop.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
+    static func selectedNames(urls: [String], items: [FinderDesktopEntry]) -> Set<String>? {
+        guard !urls.isEmpty, Set(urls).count == urls.count else { return nil }
+        var names = Set<String>()
+        for url in urls {
+            let matching = items.filter { $0.isDirectDesktopItem && $0.finderURL == url }
+            guard matching.count == 1, let item = matching.first,
+                  names.insert(item.name).inserted else { return nil }
+        }
+        return names
+    }
+
     static func decode(
         _ descriptor: NSAppleEventDescriptor, desktop: URL? = nil
-    ) throws -> (totalCount: Int, items: [FinderDesktopEntry], failures: [String]) {
+    ) throws -> (totalCount: Int, items: [FinderDesktopEntry], failures: [String], selectedURLs: [String]?) {
         guard descriptor.descriptorType == typeAEList,
-              descriptor.numberOfItems == 3,
+              [3, 4].contains(descriptor.numberOfItems),
               let countDescriptor = descriptor.atIndex(1),
               let rowsDescriptor = descriptor.atIndex(2),
               let failuresDescriptor = descriptor.atIndex(3),
@@ -363,7 +402,22 @@ final class FinderMembershipService {
         }
         guard items.count + failures.count == total,
               Set(items.map(\.name)).count == items.count else { throw FileOrganizationError.malformedFinderResult }
-        return (total, items, failures)
+        var selectedURLs: [String]? = nil
+        if descriptor.numberOfItems == 4 {
+            guard let selection = descriptor.atIndex(4), selection.descriptorType == typeAEList,
+                  selection.numberOfItems <= total else { throw FileOrganizationError.malformedFinderResult }
+            var urls: [String] = []
+            if selection.numberOfItems > 0 {
+                for index in 1...selection.numberOfItems {
+                    guard let url = selection.atIndex(index)?.stringValue, !url.isEmpty else {
+                        throw FileOrganizationError.malformedFinderResult
+                    }
+                    urls.append(url)
+                }
+            }
+            selectedURLs = urls
+        }
+        return (total, items, failures, selectedURLs)
     }
 
     static func assign(

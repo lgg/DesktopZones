@@ -73,3 +73,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Recovery and modal-confirmation audit
 - Recovery now captures both journal and active Undo before the confirmation dialog, checks exact Undo bytes throughout recovery, and verifies the restored predecessor before retiring the journal. Profile saves and layout imports bind confirmations to captured inputs; imports use bounded regular-file reads. Finder writes recheck the persisted layout baseline. Passive topology profile restoration and modal editor operations reject stale state. Topology decoding canonicalizes display order and bounds display geometry. Added regression source cases; no tests/builds executed.
+
+### Native drag selection audit
+- Optional drag tracking now reads the Finder selection around the pre-drop scan, requires exact direct-item URLs and stable nonempty selected names, and refuses membership changes when any unselected icon changed coordinates. No selection is read in ordinary membership scans. Added source regressions for selection descriptors, unrelated moved items and ambiguous URLs. Whether Finder exposes a stable selection during a real drag remains an acceptance dependency.

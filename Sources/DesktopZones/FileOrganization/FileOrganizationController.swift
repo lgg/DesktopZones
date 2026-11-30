@@ -110,8 +110,9 @@ final class FileOrganizationController {
         operationTopology = topology
         defer { performingOperation = false; operationTopology = nil }
         let state = try persistentGroups.captureBaseline()
-        let snapshot = try requireEnabledScan(zones: zones)
+        let snapshot = try requireEnabledScan(zones: zones, includeSelection: true)
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
+        guard let selected = snapshot.selectedNames, !selected.isEmpty else { return nil }
         var identities: [String: DesktopFileIdentity] = [:]
         for item in snapshot.allItems where item.isDirectDesktopItem {
             if let identity = try? persistentGroups.identity(for: item.name) { identities[item.name] = identity }
@@ -120,7 +121,9 @@ final class FileOrganizationController {
             throw PersistentMembershipError.invalidDocument
         }
         try ensureCurrent(zones)
-        return NativeDragBaseline(zones: zones, topology: topology, snapshot: snapshot, identities: identities, state: state)
+        guard selected.isSubset(of: Set(identities.keys)) else { return nil }
+        return NativeDragBaseline(zones: zones, topology: topology, snapshot: snapshot,
+            identities: identities, selectedNames: selected, state: state)
     }
 
     func synchronizeDraggedGroups(_ baseline: NativeDragBaseline, zones: [Zone]) throws {
@@ -451,9 +454,9 @@ final class FileOrganizationController {
         }
     }
 
-    private func requireEnabledScan(zones: [Zone]) throws -> FileMembershipSnapshot {
+    private func requireEnabledScan(zones: [Zone], includeSelection: Bool = false) throws -> FileMembershipSnapshot {
         guard settings.isEnabled else { throw FileOrganizationError.disabled }
-        let snapshot = try membershipService.scan(zones: zones)
+        let snapshot = try membershipService.scan(zones: zones, includeSelection: includeSelection)
         if let topology = currentTopology?(), topology.screens.count > 1 {
             let items = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
             guard items.allSatisfy({ FinderCoordinateMapper.accepts(position: $0.position, topology: topology) }) else {

@@ -570,7 +570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard canTrackNativeDrag else { return }
         let alert = NSAlert()
         alert.messageText = L10n.text("Remember groups after native Finder drags?")
-        alert.informativeText = L10n.text("For this session, a native Finder drag updates saved groups only for icons whose positions actually changed. This never moves icons or files. Ambiguous or cancelled drags leave saved groups unchanged. Accessibility is required.")
+        alert.informativeText = L10n.text("For this session, a native Finder drag updates saved groups only for confirmed selected Desktop items whose positions actually changed. This never moves icons or files. Ambiguous or cancelled drags leave saved groups unchanged. Accessibility is required.")
         alert.addButton(withTitle: L10n.text("Enable"))
         alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn, canTrackNativeDrag else { return }

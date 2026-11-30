@@ -236,13 +236,13 @@ enum DesktopZonesSelfTest {
             memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: defaultZone), items: [])],
             outsideItems: [FinderDesktopEntry(name: item.name, position: [100, 100])], failures: [])
         let unchangedDrag = try PersistentMembershipStore.mergeDragged(previous: saved, before: captured, after: captured,
-            zones: [defaultZone], identities: [item.name: identity]) { _ in identity }
+            zones: [defaultZone], identities: [item.name: identity], selectedNames: [item.name]) { _ in identity }
         require(unchangedDrag == saved, "cancelled native drag leaves groups unchanged")
         let movedDrag = try PersistentMembershipStore.mergeDragged(previous: saved, before: captured, after: draggedOutside,
-            zones: [defaultZone], identities: [item.name: identity]) { _ in identity }
+            zones: [defaultZone], identities: [item.name: identity], selectedNames: [item.name]) { _ in identity }
         require(movedDrag.members.isEmpty, "native drag only removes actually moved icon")
         let renamedDuringDrag = try PersistentMembershipStore.mergeDragged(previous: saved, before: captured, after: visibleOutside,
-            zones: [defaultZone], identities: [item.name: identity]) { _ in identity }
+            zones: [defaultZone], identities: [item.name: identity], selectedNames: [item.name]) { _ in identity }
         require(renamedDuringDrag == saved, "rename or copy during native drag leaves groups unchanged")
         let unrelatedIdentity = DesktopFileIdentity(volume: "test-volume", inode: 99, created: identity.created)
         let unrelated = FinderDesktopEntry(name: "unrelated.txt", position: [120, 120])
@@ -253,14 +253,14 @@ enum DesktopZonesSelfTest {
         let afterTwo = FileMembershipSnapshot(finderItemCount: 2, memberships: draggedOutside.memberships,
             outsideItems: draggedOutside.outsideItems + [unrelated], failures: [])
         let scoped = try PersistentMembershipStore.mergeDragged(previous: prior, before: beforeTwo, after: afterTwo,
-            zones: [defaultZone], identities: [item.name: identity, unrelated.name: unrelatedIdentity]) {
+            zones: [defaultZone], identities: [item.name: identity, unrelated.name: unrelatedIdentity], selectedNames: [item.name]) {
             $0 == item.name ? identity : unrelatedIdentity
         }
         require(scoped.members == [PersistentZoneMember(identity: unrelatedIdentity, zoneID: defaultZone.id)],
             "unrelated icon saved assignment survives another native drag")
         do {
             _ = try PersistentMembershipStore.mergeDragged(previous: saved, before: captured, after: draggedOutside,
-                zones: [defaultZone], identities: [item.name: identity]) { _ in unrelatedIdentity }
+                zones: [defaultZone], identities: [item.name: identity], selectedNames: [item.name]) { _ in unrelatedIdentity }
             require(false, "same-name replacement during native drag rejected")
         } catch {}
         // Multiple native Finder items, including folders, can move together.
@@ -283,15 +283,21 @@ enum DesktopZonesSelfTest {
         let multiAfter = dragSnapshot([], [fileEnd, folderEnd])
         let ids = [fileStart.name: identity, folderStart.name: unrelatedIdentity]
         let multi = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
-            zones: [defaultZone, secondZone], identities: ids) {
+            zones: [defaultZone, secondZone], identities: ids, selectedNames: Set(ids.keys)) {
             guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }
             return found
         }
         require(multi.members.count == 2 && multi.members.allSatisfy { $0.zoneID == secondZone.id },
             "multi-item native drag reassigns only moved identities")
+        let unselectedMoved = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
+            zones: [defaultZone, secondZone], identities: ids, selectedNames: [fileStart.name]) {
+            guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }
+            return found
+        }
+        require(unselectedMoved == prior, "an independently moved unselected icon aborts group tracking")
         secondZone.collapsed = true
         let collapsedDrag = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
-            zones: [defaultZone, secondZone], identities: ids) {
+            zones: [defaultZone, secondZone], identities: ids, selectedNames: Set(ids.keys)) {
             guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }
             return found
         }
@@ -706,6 +712,13 @@ enum DesktopZonesSelfTest {
         let scan = list([NSAppleEventDescriptor(int32: 1), list([scanRow]), list([])])
         let actual = try FinderMembershipService.decode(scan, desktop: desktop)
         require(actual.items.first?.isDirectDesktopItem == true && actual.items.first?.finderURL == direct, "Finder scan preserves direct URL evidence")
+        require(FinderMembershipService.selectedNames(urls: [direct], items: actual.items) == ["test.txt"], "exact selected Finder URL matches direct item")
+        require(FinderMembershipService.selectedNames(urls: [direct, direct], items: actual.items) == nil, "ambiguous duplicate selection rejected")
+        require(FinderMembershipService.selectedNames(urls: ["file:///Volumes/test.txt"], items: actual.items) == nil, "external Finder selection rejected")
+        let selectedScan = list([NSAppleEventDescriptor(int32: 1), list([scanRow]), list([]),
+            list([NSAppleEventDescriptor(string: direct)])])
+        let selectedDecoded = try FinderMembershipService.decode(selectedScan, desktop: desktop)
+        require(selectedDecoded.selectedURLs == [direct], "selected URL list decoded")
         let malformedScan = list([NSAppleEventDescriptor(int32: 0), name, list([])])
         do { _ = try FinderMembershipService.decode(malformedScan); require(false, "non-list scan rows rejected") }
         catch {}

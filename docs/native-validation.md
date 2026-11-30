@@ -39,3 +39,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Test legacy/SMAppService upgrade paths, foreign or damaged launch agent plists, failed bootstrap/bootout and duplicate registration prevention. Test unreadable and symlinked state, exclusive pending publication and interrupted journal creation; do not manually delete uncertain recovery records.
 
 - Test clean staged build, signature verification, upgrade with existing backup, invalid bundle identity, running app refusal, failed staged copy and rollback after replacement interruption. No installer/build script was executed during the source phase.
+
+- Check that Finder exposes the actual desktop selection before and after the baseline scan. Confirm multiple selected icons update their groups, and unselected icons that change position independently cause no membership write.
