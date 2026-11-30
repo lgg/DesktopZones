@@ -59,3 +59,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 ## Ninth source pass — not built or tested
 - Native file-URL drag destination in Edit Layout: only existing direct Desktop items, copy drag operation (never actual copy/move), explicit preview and confirmation after drag; recheck identity, layout and Finder scan. External files rejected. Saved memberships still refreshed explicitly.
 - Added source tests for explicit assignment and missing items. Locked-mode zones remain click-through; drag from another zone uses Finder window/file selection in edit mode, not a custom icon surface.
+
+## Tenth source pass — not built or tested
+- Named topology-specific profiles with save, restore, remove and optional default per exact display UUID/geometry/scale configuration. Disconnected-display zones preserved, atomic replacement with pre-restore backup.
+- Optional session-only automatic profile restore on topology change; skip unsafe lifecycle/modal/editing states, stop on error. No implicit profile save or startup restore.
+- Added source-only profile persistence and disconnected-zone preservation checks.

@@ -34,6 +34,15 @@ enum DesktopZonesSelfTest {
             require(loaded.zones(on: "external").first?.transparencyOverride == 0.5, "zone appearance persisted")
             require(loaded.zones(on: "external").first?.extensionRules == ["pdf"], "zone rules persisted")
             require(loaded.zones(on: "external").first?.id == added.id, "reconnected zone retains identity")
+            let topology = LayoutTopology(primaryID: "main", screens: [
+                .init(id: "main", x: 0, y: 0, width: 1440, height: 900, scale: 2)
+            ])
+            let profiles = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("profiles.json"))
+            try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
+            let profile = try profiles.automatic(for: topology)!
+            require(profile.zones.count == 1, "profile contains only topology zones")
+            try loaded.restoreProfile(profile, topology: topology)
+            require(loaded.zones(on: "external").first?.id == added.id, "profile preserves disconnected zones")
             let snapshot = url.deletingLastPathComponent().appendingPathComponent("snapshot.json")
             try loaded.exportLayout(to: snapshot)
             require(loaded.transfer(id: added.id, to: "main"), "transfer to connected display")

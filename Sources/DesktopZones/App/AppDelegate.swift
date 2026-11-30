@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quickHide: QuickHideController?
     private let desktopWatcher = DesktopDirectoryWatcher()
     private var autoSortError: String?
+    private let profiles = LayoutProfileStore()
+    private var lastTopology: LayoutTopology?
+    private var autoProfilesEnabled = false
     private let loginItemManager = LoginItemManager()
     private lazy var loginItemAvailable = Bundle.main.object(
         forInfoDictionaryKey: "DesktopZonesDisableLaunchAtLogin"
@@ -103,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.autoSortError = "Desktop folder changed or became inaccessible."
             self?.refreshMenuState()
         }
+        lastTopology = DisplayIdentity.topology
         observeLifecycle()
         refreshMenuState()
     }
@@ -186,6 +190,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         overlayCoordinator?.resetLayout()
+    }
+
+    @objc func saveLayoutProfile() {
+        guard let store, let topology = DisplayIdentity.topology else { return }
+        let alert = NSAlert()
+        alert.messageText = "Save profile for connected displays"
+        alert.informativeText = "An existing profile with the same name and display configuration is replaced. Other displays remain independent."
+        let field = NSTextField(string: "")
+        field.placeholderString = "Profile name"
+        let automatic = NSButton(checkboxWithTitle: "Default profile for this display configuration", target: nil, action: nil)
+        let stack = NSStackView(views: [field, automatic])
+        stack.orientation = .vertical
+        field.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn, DisplayIdentity.topology == topology else { return }
+        do { try profiles.save(name: field.stringValue, topology: topology, zones: store.zones, automatic: automatic.state == .on) }
+        catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc func restoreLayoutProfile() {
+        quickHide?.restore()
+        guard let store, let topology = DisplayIdentity.topology else { return }
+        do {
+            let available = try profiles.matching(topology)
+            guard !available.isEmpty else {
+                let alert = NSAlert()
+                alert.messageText = "No profile saved for this display configuration."
+                alert.runModal()
+                return
+            }
+            let alert = NSAlert()
+            alert.messageText = "Restore or remove layout profile"
+            alert.informativeText = "Restoring replaces the zones on connected displays and creates a backup. Disconnected-display zones remain stored."
+            let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26), pullsDown: false)
+            for (index, profile) in available.enumerated() { choices.addItem(withTitle: "\(index + 1). \(profile.name)") }
+            alert.accessoryView = choices
+            alert.addButton(withTitle: "Restore")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Remove Profile")
+            let choice = alert.runModal()
+            guard available.indices.contains(choices.indexOfSelectedItem), DisplayIdentity.topology == topology else { return }
+            let profile = available[choices.indexOfSelectedItem]
+            if choice == .alertFirstButtonReturn {
+                try store.restoreProfile(profile, topology: topology)
+                overlayCoordinator?.refreshScreen()
+            } else if choice == .alertThirdButtonReturn {
+                let confirm = NSAlert()
+                confirm.messageText = "Remove saved profile?"
+                confirm.addButton(withTitle: "Remove")
+                confirm.addButton(withTitle: "Cancel")
+                if confirm.runModal() == .alertFirstButtonReturn { try profiles.remove(id: profile.id) }
+            }
+        } catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc func toggleAutomaticProfiles() {
+        autoProfilesEnabled.toggle()
+        refreshMenuState()
+    }
+
+    private func handleTopologyChange() {
+        let topology = DisplayIdentity.topology
+        defer { lastTopology = topology }
+        guard autoProfilesEnabled, let topology, topology != lastTopology,
+              overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
+              fileOrganizationController?.isBusy != true, NSApp.modalWindow == nil,
+              let store else { return }
+        do {
+            if let profile = try profiles.automatic(for: topology) {
+                try store.restoreProfile(profile, topology: topology)
+                overlayCoordinator?.refreshScreen()
+            }
+        } catch {
+            autoProfilesEnabled = false
+            NSLog("Desktop Zones automatic profile restore stopped: %@", error.localizedDescription)
+            refreshMenuState()
+        }
     }
 
     @objc func exportLayout() {
@@ -391,6 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     self?.quickHide?.restore()
                     self?.overlayCoordinator?.refreshScreen()
+                    self?.handleTopologyChange()
                 }
             }
         )
@@ -430,6 +515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarManager?.update(displays: NSScreen.screens.compactMap { screen in
             DisplayIdentity.id(for: screen).map { (id: $0, name: screen.localizedName) }
         })
+        menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable

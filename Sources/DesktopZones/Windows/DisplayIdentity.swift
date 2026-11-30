@@ -26,6 +26,18 @@ enum DisplayIdentity {
         store.updateDisplays(sizes, primary: primaryID)
     }
 
+    static var topology: LayoutTopology? {
+        guard let primary, let primaryID = id(for: primary) else { return nil }
+        let screens = NSScreen.screens.compactMap { screen -> LayoutTopology.Screen? in
+            guard let key = id(for: screen) else { return nil }
+            let frame = screen.frame
+            return LayoutTopology.Screen(id: key, x: frame.minX, y: frame.minY,
+                width: frame.width, height: frame.height, scale: screen.backingScaleFactor)
+        }
+        guard screens.count == NSScreen.screens.count, Set(screens.map(\.id)).count == screens.count else { return nil }
+        return LayoutTopology(primaryID: primaryID, screens: screens)
+    }
+
     static var pointerScreen: NSScreen? {
         let point = NSEvent.mouseLocation
         return NSScreen.screens.first { $0.frame.contains(point) } ?? primary

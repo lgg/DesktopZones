@@ -154,6 +154,21 @@ final class LayoutStore {
         nextOffset = 0
     }
 
+    func restoreProfile(_ profile: NamedLayoutProfile, topology: LayoutTopology) throws {
+        guard !writesBlocked else { throw LayoutProfileError.invalid }
+        let merged = try LayoutProfileStore.merged(profile: profile, topology: topology, current: zones)
+        guard Self.isValid(merged) else { throw LayoutProfileError.invalid }
+        guard merged != zones else { return }
+        let directory = storageURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try encodedLayout(zones).write(to: directory.appendingPathComponent("layout.before-profile-\(UUID().uuidString).json"), options: .atomic)
+        try encodedLayout(merged).write(to: storageURL, options: .atomic)
+        saveTimer?.invalidate()
+        saveTimer = nil
+        zones = merged
+        nextOffset = 0
+    }
+
     private func encodedLayout(_ zones: [Zone]) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

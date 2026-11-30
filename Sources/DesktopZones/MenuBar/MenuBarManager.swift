@@ -21,6 +21,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private var restoreGroupsItem: NSMenuItem?
     private var applyRulesItem: NSMenuItem?
     private var autoRulesItem: NSMenuItem?
+    private var automaticProfilesItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
@@ -137,6 +138,17 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             menu.addItem(item)
         }
 
+        for (title, action) in [("Save Layout Profile…", #selector(AppDelegate.saveLayoutProfile)),
+                                ("Restore / Remove Profile…", #selector(AppDelegate.restoreLayoutProfile))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = target
+            menu.addItem(item)
+        }
+        let autoProfiles = NSMenuItem(title: "Automatic Profiles (This Session)", action: #selector(AppDelegate.toggleAutomaticProfiles), keyEquivalent: "")
+        autoProfiles.target = target
+        menu.addItem(autoProfiles)
+        automaticProfilesItem = autoProfiles
+
         let resetItem = NSMenuItem(
             title: "Reset Layout",
             action: #selector(AppDelegate.resetLayout),
@@ -246,6 +258,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         editItem.state = mode == .editing ? .on : .off
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(automaticProfiles: Bool) {
+        automaticProfilesItem?.state = automaticProfiles ? .on : .off
     }
 
     func update(autoOrganization: Bool, available: Bool, error: String?) {
