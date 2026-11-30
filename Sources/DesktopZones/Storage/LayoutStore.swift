@@ -14,6 +14,7 @@ final class LayoutStore {
     private var saveTimer: Timer?
     private(set) var writesBlocked = false
     private(set) var lastPersistenceError: String?
+    private(set) var loadedValidDocument = false
     private var lastSavedData: Data?
 
     init(storageURL: URL = LayoutStore.defaultStorageURL, viewport: CGSize, readOnly: Bool = false) {
@@ -51,6 +52,7 @@ final class LayoutStore {
     func reset() {
         guard !writesBlocked else { return }
         do {
+            try verifyDiskBaseline()
             try backupCurrent(reason: "reset")
         } catch { lastPersistenceError = error.localizedDescription; return }
         zones = ZoneLayout.defaultZones(in: viewport).map { original in
@@ -129,15 +131,21 @@ final class LayoutStore {
         scheduleSave()
     }
 
-    func configure(id: String, transparency: Double?, extensions: [String], exclusions: [String]) {
-        update(id: id) { original in
+    @discardableResult
+    func configure(id: String, transparency: Double?, extensions: [String], exclusions: [String]) -> Bool {
+        guard transparency.map({ $0.isFinite && (0...1).contains($0) }) ?? true else {
+            lastPersistenceError = "Invalid zone transparency."
+            return false
+        }
+        let updated = update(id: id) { original in
             var zone = original
             zone.transparencyOverride = transparency.map { min(max($0, 0), 1) }
             zone.extensionRules = extensions.isEmpty ? nil : extensions
             zone.excludedNames = exclusions.isEmpty ? nil : exclusions
             return zone
         }
-        scheduleSave()
+        if updated { scheduleSave() }
+        return updated
     }
 
     @discardableResult
@@ -235,12 +243,17 @@ final class LayoutStore {
         save()
     }
 
-    private func update(id: String, transform: (Zone) -> Zone) {
-        guard !writesBlocked, let index = zones.firstIndex(where: { $0.id == id }) else { return }
+    @discardableResult
+    private func update(id: String, transform: (Zone) -> Zone) -> Bool {
+        guard !writesBlocked, let index = zones.firstIndex(where: { $0.id == id }) else {
+            if lastPersistenceError == nil { lastPersistenceError = "Layout is read-only or the zone is unavailable." }
+            return false
+        }
         var candidate = zones
         candidate[index] = transform(zones[index])
-        guard LayoutValidation.valid(candidate) else { lastPersistenceError = "Invalid zone settings."; return }
+        guard LayoutValidation.valid(candidate) else { lastPersistenceError = "Invalid zone settings."; return false }
         zones = candidate
+        return true
     }
 
     private func scheduleSave() {
@@ -275,6 +288,7 @@ final class LayoutStore {
             guard LayoutValidation.valid(document.zones) else { throw LayoutError.invalidDocument }
             zones = document.zones.map { $0.displayID == nil ? ZoneLayout.clamp($0, to: viewport) : $0 }
             lastSavedData = data
+            loadedValidDocument = true
         } catch {
             NSLog("Desktop Zones could not load layout: \(error.localizedDescription)")
             writesBlocked = readOnly || lastSavedData == nil || !backupInvalidLayout()

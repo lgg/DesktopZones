@@ -161,3 +161,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-sixth source pass — strict Finder descriptor decoding and backup restore
 - Verify AppleEvent list structure, integer coordinate/count descriptor types and boolean metadata rather than implicitly converting malformed values to zero/false. Import can read valid own layout backups while export still cannot overwrite managed state. Reject invalid viewport/display sizes. Added synthetic descriptor and backup restore assertions, not executed; native descriptor types remain an acceptance check.
+
+## Thirty-seventh source pass — UI/persistence guards and handoff updates
+- Invalid zone settings are explicitly rejected without overwriting prior values, with UI error reporting; reset flushes persistence before reporting. Write-capable acceptance CLI requires valid persisted layout, not synthetic fallback. Block reset/import/profile replacement during active or interrupted Finder coordinate work. Appearance sliders apply on release instead of repeated crop rendering. Updated current status, Russian guide and native acceptance checklist for optional locked-mode drop strips. Source tests remain unexecuted.

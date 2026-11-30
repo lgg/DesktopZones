@@ -161,7 +161,9 @@ final class AppearancePanelController: NSWindowController {
     private func configure(slider: NSSlider, action: Selector) {
         slider.minValue = 0
         slider.maxValue = 100
-        slider.isContinuous = true
+        // Core Image may regenerate all visible wallpaper crops after a change.
+        // Commit on release instead of repeatedly rebuilding during a drag.
+        slider.isContinuous = false
         slider.target = self
         slider.action = action
     }

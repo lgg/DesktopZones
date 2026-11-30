@@ -248,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func resetLayout() {
+        guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true else { return }
         quickHide?.restore()
         let alert = NSAlert()
         alert.messageText = L10n.text("Reset all zone layouts?")
@@ -264,7 +265,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func saveLayoutProfile() {
-        guard let store, let topology = DisplayIdentity.topology else { return }
+        guard let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
+              let topology = DisplayIdentity.topology else { return }
         let alert = NSAlert()
         alert.messageText = L10n.text("Save profile for connected displays")
         alert.informativeText = L10n.text("An existing profile with the same name and display configuration is replaced. Other displays remain independent.")
@@ -285,7 +287,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func restoreLayoutProfile() {
         quickHide?.restore()
-        guard let store, let topology = DisplayIdentity.topology else { return }
+        guard let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
+              let topology = DisplayIdentity.topology else { return }
         do {
             let available = try profiles.matching(topology)
             guard !available.isEmpty else {
@@ -307,6 +310,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard available.indices.contains(choices.indexOfSelectedItem), DisplayIdentity.topology == topology else { return }
             let profile = available[choices.indexOfSelectedItem]
             if choice == .alertFirstButtonReturn {
+                guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
+                      visibility.visible else { return }
                 try store.restoreProfile(profile, topology: topology)
                 overlayCoordinator?.refreshScreen()
             } else if choice == .alertThirdButtonReturn {
@@ -330,7 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard autoProfilesEnabled else { lastTopology = topology; return }
         guard topology != lastTopology,
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
-              fileOrganizationController?.isBusy != true, NSApp.modalWindow == nil,
+              fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
+              quickHide?.isHidden != true, NSApp.modalWindow == nil,
               let store else { return }
         lastTopology = topology
         do {
@@ -356,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func importLayout() {
+        guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true else { return }
         quickHide?.restore()
         guard let store else { return }
         let panel = NSOpenPanel()
@@ -368,7 +375,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         confirmation.informativeText = L10n.text("A backup of the current layout is saved before importing. Files remain unchanged.")
         confirmation.addButton(withTitle: L10n.text("Import"))
         confirmation.addButton(withTitle: L10n.text("Cancel"))
-        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+        guard confirmation.runModal() == .alertFirstButtonReturn, visibility.visible,
+              fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true else { return }
         do {
             try store.importLayout(from: url)
             overlayCoordinator?.refreshScreen()
@@ -858,8 +866,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         let writes = command == "--preview-arrange-and-quit" || command == "--preview-undo-and-quit"
-        guard !writes || arguments.contains("--allow-finder-coordinate-writes") else {
-            try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: explicit --allow-finder-coordinate-writes is required")
+        guard !writes || (arguments.contains("--allow-finder-coordinate-writes") && store?.loadedValidDocument == true) else {
+            try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: explicit --allow-finder-coordinate-writes and a valid persisted layout are required")
             DispatchQueue.main.async { NSApp.terminate(nil) }
             return true
         }

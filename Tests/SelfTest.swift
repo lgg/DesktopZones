@@ -69,7 +69,9 @@ enum DesktopZonesSelfTest {
             store.addZone(on: "external")
             let added = store.zones(on: "external")[0]
             store.rename(id: added.id, name: "  Work  ")
-            store.configure(id: added.id, transparency: 0.5, extensions: ["pdf"], exclusions: ["private.pdf"])
+            require(store.configure(id: added.id, transparency: 0.5, extensions: ["pdf"], exclusions: ["private.pdf"]), "valid zone settings accepted")
+            require(!store.configure(id: added.id, transparency: .nan, extensions: [], exclusions: []), "invalid transparency rejected")
+            require(store.zones(on: "external").first?.extensionRules == ["pdf"], "invalid setting preserves prior rules")
             store.setCollapsed(id: added.id, collapsed: true)
             store.flushSave()
             store.updateDisplays(["main": large], primary: "main")

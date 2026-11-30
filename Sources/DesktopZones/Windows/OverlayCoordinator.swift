@@ -86,6 +86,7 @@ final class OverlayCoordinator {
 
     func resetLayout() {
         store.reset()
+        store.flushSave()
         render()
     }
 
@@ -261,9 +262,13 @@ final class OverlayCoordinator {
             func tokens(_ text: String) -> [String] {
                 text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             }
-            self.store.configure(id: id, transparency: value.map { $0 / 100 },
-                extensions: tokens(extensions.stringValue), exclusions: tokens(exclusions.stringValue))
+            guard self.store.configure(id: id, transparency: value.map { $0 / 100 },
+                extensions: tokens(extensions.stringValue), exclusions: tokens(exclusions.stringValue)) else {
+                self.showPersistenceError()
+                return
+            }
             self.store.flushSave()
+            self.showPersistenceError()
             self.render()
         }
         canvas.onToggleCollapse = { [weak self] id in
@@ -282,6 +287,13 @@ final class OverlayCoordinator {
         }
         canvas.onDropFiles = { [weak self] in self?.onDropFiles?($0, $1) ?? false }
         canvas.onOperationEnded = { [weak self] in self?.store.flushSave() }
+    }
+
+    private func showPersistenceError() {
+        guard let message = store.lastPersistenceError else { return }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
     }
 
     private func render() {

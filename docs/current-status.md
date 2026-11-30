@@ -7,7 +7,7 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 | Multi-display visual zones | Implemented | Apple Silicon Mac, mixed DPI, hotplug, Spaces |
 | Quick Hide | Experimental wallpaper cover, optional solid fallback, validated two-click gesture and timeout, menu and configurable global shortcut | Real AX/layer hit behavior, stacking, performance. Native Finder visibility and unchanged dynamic wallpaper NOT implemented |
 | Zone settings / collapse | Implemented, collapse uses visual cover | Native rendering, icon footprint edges, dynamic wallpaper |
-| Native desktop drag | Finder normally moves icons; optional read-only membership tracking | Actual Finder AX roles, multi-select, mixed monitors; custom locked-mode drop destination NOT implemented |
+| Native desktop drag | Native Finder drag, optional membership tracking and explicit locked-mode drop strips above eligible zones | Actual Finder drag delivery, multi-select, mixed monitors; normal zone bodies remain click-through |
 | Finder coordinate organization | Explicit rules, opt-in background rules, saved groups and edit-mode file URL drop | Permission and Finder scripting; Stacks off, automatic mode single-display only |
 | Multi-display Finder writes | Experimental session opt-in, defaults off | Validate actual Finder coordinate conventions before normal use |
 | Profiles | Named exact-topology profiles, optional session auto restore | Real docking and screen lifecycle |
@@ -16,6 +16,8 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 | Tests | Source assertions added to existing self-test harness | NOT run; no coverage claim |
 
 ## Latest static audit
+- Optional locked-mode drop strips: explicit opt-in, no file moves, geometry/identity revalidation and preview. No full-panel mouse interception. Native delivery remains unverified.
+- Strict Finder descriptor decoding, import of validated layout backups and protection from reset/profile changes during pending coordinate recovery. Appearance sliders commit on release to avoid repeated crop generation.
 - No-op arrangements preserve prior Undo; every write checks its source position, with manual journal recovery on interruption.
 - Preview rejects incomplete or ambiguous scans, occupied targets and overlapping zones, including newly created zones during reflow. Warnings leave no planned moves.
 - Layout writes stop on external file changes; explicit group capture backs up prior valid state and refuses unsupported formats.
