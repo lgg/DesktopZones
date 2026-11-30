@@ -66,6 +66,14 @@ enum DesktopZonesSelfTest {
         let noEligible = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
             eligible: { _ in false }, groupByType: false)
         require(noEligible.moves.isEmpty, "unidentified item not organized")
+        let dropPreview = try OrganizationRules.dropPreview(snapshot: rulesSnapshot, zones: [ruleZone],
+            names: ["private.pdf"], targetID: ruleZone.id, eligible: { _ in true }, groupByType: false)
+        require(dropPreview.moves.map(\.name) == ["private.pdf"], "explicit drag bypasses automatic exclusions")
+        do {
+            _ = try OrganizationRules.dropPreview(snapshot: rulesSnapshot, zones: [ruleZone],
+                names: ["missing.pdf"], targetID: ruleZone.id, eligible: { _ in true }, groupByType: false)
+            require(false, "unknown drag item rejected")
+        } catch {}
         let identity = DesktopFileIdentity(volume: "test-volume", inode: 42, created: Date(timeIntervalSince1970: 100))
         let item = FinderDesktopEntry(name: "original.txt", position: [1100, 250])
         let captured = FileMembershipSnapshot(finderItemCount: 1,

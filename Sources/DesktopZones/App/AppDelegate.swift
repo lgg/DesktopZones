@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.appearancePanelController = appearancePanelController
         self.fileOrganizationController = fileOrganizationController
 
+        overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
         fileOrganizationController?.currentZones = { [weak self] in self?.currentOrganizationZones() }
         desktopWatcher.onChange = { [weak self] in self?.handleDesktopDirectoryChange() }
         desktopWatcher.onInvalidated = { [weak self] in
@@ -302,6 +303,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func arrangePersistentGroups() {
         guard let zones = organizationZones() else { return }
         fileOrganizationController?.arrangePersistentGroups(zones: zones)
+    }
+
+    private func acceptDrop(id: String, urls: [URL]) -> Bool {
+        guard let controller = fileOrganizationController, controller.isEnabled, !controller.isBusy,
+              let zones = currentOrganizationZones(), zones.contains(where: { $0.id == id }),
+              let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return false }
+        let root = desktop.resolvingSymlinksInPath().standardizedFileURL.path
+        guard !urls.isEmpty, urls.allSatisfy({
+            $0.isFileURL && $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == root
+        }) else { return false }
+        // End the native drag before presenting the coordinate-change preview.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.overlayCoordinator?.mode == .editing,
+                      let current = self.currentOrganizationZones(), current == zones else { return }
+                self.fileOrganizationController?.assignDroppedItems(urls: urls, targetID: id, zones: current)
+            }
+        }
+        return true
     }
 
     @objc func applyOrganizationRules() {

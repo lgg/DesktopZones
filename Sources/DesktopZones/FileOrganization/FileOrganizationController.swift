@@ -161,6 +161,47 @@ final class FileOrganizationController {
         }
     }
 
+    func assignDroppedItems(urls: [URL], targetID: String, zones: [Zone]) {
+        perform {
+            let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+            guard let desktop else { throw PersistentMembershipError.invalidDocument }
+            let root = desktop.resolvingSymlinksInPath().standardizedFileURL.path
+            guard !urls.isEmpty, urls.allSatisfy({
+                $0.isFileURL && $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == root
+            }) else {
+                throw PersistentMembershipError.conflict(["Drag items that already exist directly on the Desktop. External files are never copied."])
+            }
+            let names = Set(urls.map(\.lastPathComponent))
+            guard names.count == urls.count else { throw PersistentMembershipError.invalidDocument }
+            let identities = try names.map { name in (name, try persistentGroups.identity(for: name)) }
+            func plan() throws -> FileArrangementPreview {
+                for (name, identity) in identities {
+                    guard try persistentGroups.identity(for: name) == identity else {
+                        throw PersistentMembershipError.conflict(["Dragged item changed: \(name)"])
+                    }
+                }
+                let snapshot = try requireEnabledScan(zones: zones)
+                return try OrganizationRules.dropPreview(snapshot: snapshot, zones: zones,
+                    names: names, targetID: targetID,
+                    eligible: { (try? persistentGroups.identity(for: $0.name)) != nil },
+                    groupByType: settings.groupByType)
+            }
+            let preview = try plan()
+            guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
+            let alert = NSAlert()
+            alert.messageText = "Assign \(names.count) Desktop items to this zone?"
+            alert.informativeText = "Only Finder icon coordinates change. Existing target members may be reflowed. Saved membership can be refreshed with Save Current Groups.\n\n" + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: "Assign")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            try ensureCurrent(zones)
+            let refreshed = try plan()
+            guard refreshed == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
+            _ = try executor.apply(refreshed)
+            onStateChanged?()
+        }
+    }
+
     /// Called only by the explicitly enabled event watcher. It never prompts,
     /// never retries failures, and moves only icon coordinates.
     func autoOrganize(zones: [Zone]) throws {

@@ -15,6 +15,7 @@ final class ZoneView: NSView {
     var onRename: ((String) -> Void)?
     var onTransfer: ((String) -> Void)?
     var onConfigure: ((String) -> Void)?
+    var onDropFiles: ((String, [URL]) -> Bool)?
     var onOperationEnded: (() -> Void)?
 
     private let effectView = MouseTransparentVisualEffectView()
@@ -35,6 +36,7 @@ final class ZoneView: NSView {
         self.zone = zone
         super.init(frame: .zero)
         configureSubviews()
+        registerForDraggedTypes([.fileURL])
     }
 
     @available(*, unavailable)
@@ -206,6 +208,29 @@ final class ZoneView: NSView {
             self?.onOperationEnded?()
         }
         addSubview(resizeHandle)
+    }
+
+    private func draggedURLs(_ sender: NSDraggingInfo) -> [URL] {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        return sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options)?
+            .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard editing, onDropFiles != nil, sender.draggingSourceOperationMask.contains(.copy),
+              !draggedURLs(sender).isEmpty else { return [] }
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggingEntered(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard editing, sender.draggingSourceOperationMask.contains(.copy) else { return false }
+        let urls = draggedURLs(sender)
+        guard !urls.isEmpty else { return false }
+        return onDropFiles?(zone.id, urls) ?? false
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

@@ -24,6 +24,7 @@ final class OverlayCoordinator {
 
     var onModeChanged: ((LayoutMode) -> Void)?
     var onPanelVisibilityChanged: ((Bool) -> Void)?
+    var onDropFiles: ((String, [URL]) -> Bool)?
 
     init(store: LayoutStore, appearance: AppearanceSettings) {
         self.store = store
@@ -227,6 +228,7 @@ final class OverlayCoordinator {
             self.store.flushSave()
             self.render()
         }
+        canvas.onDropFiles = { [weak self] in self?.onDropFiles?($0, $1) ?? false }
         canvas.onOperationEnded = { [weak self] in self?.store.flushSave() }
     }
 

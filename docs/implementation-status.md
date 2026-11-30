@@ -55,3 +55,7 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Session-only opt-in automatic organization using a debounced directory event watcher; no polling and no startup scan. Disabled on errors, paused during editing, modal dialogs, Quick Hide, sleep and multiple displays. Events during pause are deliberately dropped; manual Apply remains available.
 - Recheck current zone geometry and display eligibility before applying arrangement plans or saving memberships. Prevent reentrant manual organization operations.
 - Native permission and Finder integration remain unverified. Automatic mode can rearrange existing target-zone icons as stated in its opt-in prompt.
+
+## Ninth source pass — not built or tested
+- Native file-URL drag destination in Edit Layout: only existing direct Desktop items, copy drag operation (never actual copy/move), explicit preview and confirmation after drag; recheck identity, layout and Finder scan. External files rejected. Saved memberships still refreshed explicitly.
+- Added source tests for explicit assignment and missing items. Locked-mode zones remain click-through; drag from another zone uses Finder window/file selection in edit mode, not a custom icon surface.

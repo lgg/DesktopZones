@@ -14,6 +14,50 @@ enum OrganizationRules {
         return rules.contains(key)
     }
 
+    /// Explicit drag assignment: keep all other groups where they are and
+    /// reflow only the receiving zone. Never move or copy the actual file.
+    @MainActor
+    static func dropPreview(snapshot: FileMembershipSnapshot, zones: [Zone],
+                            names: Set<String>, targetID: String,
+                            eligible: (FinderDesktopEntry) -> Bool,
+                            groupByType: Bool) throws -> FileArrangementPreview {
+        guard snapshot.failures.isEmpty, !names.isEmpty,
+              Set(zones.map(\.id)).count == zones.count,
+              let target = zones.first(where: { $0.id == targetID }) else {
+            throw PersistentMembershipError.invalidDocument
+        }
+        let items = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
+        guard items.count == snapshot.finderItemCount,
+              Set(items.map(\.name)).count == items.count,
+              items.allSatisfy({ $0.position.count == 2 }) else {
+            throw PersistentMembershipError.invalidDocument
+        }
+        let selected = items.filter { names.contains($0.name) }
+        guard selected.count == names.count, selected.allSatisfy(eligible) else {
+            throw PersistentMembershipError.conflict(["Only identifiable existing Desktop items can be assigned."])
+        }
+        let targetGeometry = FileZoneGeometry(zone: target)
+        guard !zones.filter({ $0.id != targetID }).map(FileZoneGeometry.init)
+                .contains(where: { $0.rect.intersects(targetGeometry.rect) }) else {
+            throw PersistentMembershipError.conflict(["Receiving zone overlaps another zone."])
+        }
+        let existing = snapshot.memberships.first(where: { $0.zone.id == targetID })?.items ?? []
+        let members = existing.filter { !names.contains($0.name) } + selected.sorted { $0.name < $1.name }
+        guard members.allSatisfy(eligible) else {
+            throw PersistentMembershipError.conflict(["Receiving zone contains an unidentified item."])
+        }
+        let memberNames = Set(members.map(\.name))
+        let remaining = items.filter { !memberNames.contains($0.name) }
+        guard !remaining.contains(where: {
+            targetGeometry.rect.insetBy(dx: -40, dy: -40).contains(CGPoint(x: $0.position[0], y: $0.position[1]))
+        }) else {
+            throw PersistentMembershipError.conflict(["Unassigned icons are too close to the receiving zone."])
+        }
+        return FileArrangementPlanner.plan(FileMembershipSnapshot(finderItemCount: items.count,
+            memberships: [ZoneFileMembership(zone: targetGeometry, items: members)],
+            outsideItems: remaining, failures: []), groupByType: groupByType)
+    }
+
     /// The first configured matching zone wins. Exclusions are global vetoes.
     /// Existing members are never reassigned. Only target zones are reflowed.
     @MainActor
