@@ -19,6 +19,13 @@ struct LayoutTopology: Codable, Equatable, Sendable {
     }
 
     var displayIDs: Set<String> { Set(screens.map(\.id)) }
+    var isValid: Bool {
+        !primaryID.isEmpty && displayIDs.contains(primaryID) && !screens.isEmpty &&
+        screens.count <= 32 && displayIDs.count == screens.count &&
+        screens.allSatisfy { !$0.id.isEmpty && $0.x.isFinite && $0.y.isFinite &&
+            $0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0 &&
+            $0.scale.isFinite && $0.scale > 0 }
+    }
 }
 
 struct NamedLayoutProfile: Codable, Equatable, Sendable {
@@ -51,7 +58,9 @@ final class LayoutProfileStore {
     func load() throws -> LayoutProfileCatalog {
         guard FileManager.default.fileExists(atPath: url.path) else { return LayoutProfileCatalog() }
         let catalog = try JSONDecoder().decode(LayoutProfileCatalog.self, from: Data(contentsOf: url))
-        guard catalog.version == 1, Set(catalog.profiles.map(\.id)).count == catalog.profiles.count,
+        guard catalog.version == 1, catalog.profiles.count <= 256,
+              catalog.profiles.allSatisfy({ Self.valid($0) }),
+              Set(catalog.profiles.map(\.id)).count == catalog.profiles.count,
               Set(catalog.automaticIDs).count == catalog.automaticIDs.count,
               catalog.automaticIDs.allSatisfy({ id in catalog.profiles.contains { $0.id == id } }) else {
             throw LayoutProfileError.invalid
@@ -71,11 +80,12 @@ final class LayoutProfileStore {
 
     func save(name: String, topology: LayoutTopology, zones: [Zone], automatic: Bool) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.count <= 100 else { throw LayoutProfileError.invalid }
+        guard !name.isEmpty, name.count <= 100, topology.isValid, LayoutValidation.valid(zones) else { throw LayoutProfileError.invalid }
         var catalog = try load()
         let existing = catalog.profiles.first { $0.name == name && $0.topology == topology }
         let profile = NamedLayoutProfile(id: existing?.id ?? UUID(), name: name,
             topology: topology, zones: zones.filter { $0.displayID.map(topology.displayIDs.contains) == true })
+        guard existing != nil || catalog.profiles.count < 256 else { throw LayoutProfileError.invalid }
         catalog.profiles.removeAll { $0.id == profile.id }
         catalog.profiles.append(profile)
         if automatic {
@@ -107,13 +117,20 @@ final class LayoutProfileStore {
         try encoder.encode(catalog).write(to: url, options: .atomic)
     }
 
+    private static func valid(_ profile: NamedLayoutProfile) -> Bool {
+        !profile.name.isEmpty && profile.name.count <= 100 && profile.topology.isValid &&
+        LayoutValidation.valid(profile.zones) && profile.zones.allSatisfy { $0.displayID.map(profile.topology.displayIDs.contains) == true }
+    }
+
     static func merged(profile: NamedLayoutProfile, topology: LayoutTopology, current: [Zone]) throws -> [Zone] {
-        guard profile.topology == topology,
-              profile.zones.allSatisfy({ $0.displayID.map(topology.displayIDs.contains) == true }),
-              Set(profile.zones.map(\.id)).count == profile.zones.count else { throw LayoutProfileError.invalid }
+        guard profile.topology == topology, valid(profile), LayoutValidation.valid(current) else { throw LayoutProfileError.invalid }
+        let disconnected = current.filter { $0.displayID.map { !topology.displayIDs.contains($0) } == true }
         let restoredIDs = Set(profile.zones.map(\.id))
-        return current.filter {
-            !restoredIDs.contains($0.id) && $0.displayID.map { !topology.displayIDs.contains($0) } == true
-        } + profile.zones
+        // A zone may have been transferred since the profile was saved. Refuse
+        // a conflict instead of deleting a disconnected display's zone.
+        guard !disconnected.contains(where: { restoredIDs.contains($0.id) }) else { throw LayoutProfileError.invalid }
+        let merged = disconnected + profile.zones
+        guard LayoutValidation.valid(merged) else { throw LayoutProfileError.invalid }
+        return merged
     }
 }

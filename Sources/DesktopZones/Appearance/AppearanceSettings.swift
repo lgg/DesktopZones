@@ -65,7 +65,7 @@ struct AppearanceSettings: Equatable, Sendable {
     }
 
     private static func clamp(_ value: Double) -> Double {
-        min(max(value, 0), 1)
+        value.isFinite ? min(max(value, 0), 1) : 0
     }
 }
 

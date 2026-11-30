@@ -143,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Multi-display coordinates are implemented but deliberately opt-in.
     private func currentOrganizationZones() -> [Zone]? {
-        guard let topology = DisplayIdentity.topology, let store,
+        guard let topology = DisplayIdentity.topology, let store, !store.writesBlocked,
               topology.screens.count == 1 || multiDisplayFinderEnabled else { return nil }
         let zones = topology.screens.flatMap { store.zones(on: $0.id) }
         return FinderCoordinateMapper.map(zones: zones, topology: topology)
@@ -239,6 +239,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         overlayCoordinator?.resetLayout()
+        if let error = store?.lastPersistenceError {
+            let notice = NSAlert()
+            notice.messageText = error
+            notice.runModal()
+        }
     }
 
     @objc func saveLayoutProfile() {

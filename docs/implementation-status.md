@@ -100,3 +100,7 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 ## Eighteenth source pass — not built or tested
 - Russian/English/system UI language preference, Russian translations for menu, zone/appearance/general settings and most static confirmation prompts; restart required for existing UI. Technical reports, some dynamic prompts and diagnostics remain English. Translation uses a source catalog (no external resources/build change).
 - Added source-only translation and preference tests.
+
+## Nineteenth source pass — static hardening only
+- Shared bounded layout validation, finite geometry and appearance handling; preserve unknown future layout version byte-for-byte in read-only mode. Avoid redundant writes; backup before reset and legacy display migration, use new zone IDs on reset. Block unsafe imports and display edits; profile validation refuses conflicts with disconnected-display zone IDs instead of deleting them.
+- Added source tests for future-version preservation and reset identity. Storage errors visible after reset; further UI error handling remains needed.

@@ -62,7 +62,7 @@ enum ZoneLayout {
         )
         result = move(result, toX: zone.x, y: zone.y, in: viewport)
         result = resize(result, width: result.width, height: result.height, in: viewport)
-        result.borderRadius = max(0, result.borderRadius)
+        result.borderRadius = min(max(0, result.borderRadius), min(result.width, result.height) / 2)
         result.opacity = min(max(result.opacity, 0), 1)
         return result
     }

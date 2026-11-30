@@ -340,6 +340,7 @@ enum DesktopZonesSelfTest {
 
         try testPersistence()
         try testCorruptLayoutFallback()
+        try testFutureLayoutPreserved()
         testAppearancePersistence()
         testFileOrganizationCore()
         try testAdaptiveGridAndResizeReflow()
@@ -359,6 +360,27 @@ enum DesktopZonesSelfTest {
             let second = LayoutStore(storageURL: url, viewport: viewport)
             require(second.zones.count == 2, "zone count persistence")
             require(second.zones == first.zones, "layout value persistence")
+        }
+    }
+
+    @MainActor
+    private static func testFutureLayoutPreserved() throws {
+        try withTemporaryLayout { url in
+            let data = Data("{\"version\":99,\"zones\":[]}".utf8)
+            try data.write(to: url)
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
+            require(store.writesBlocked, "future layout is read-only")
+            store.reset()
+            store.flushSave()
+            let persisted = try Data(contentsOf: url)
+            require(persisted == data, "future version preserved byte-for-byte")
+        }
+        try withTemporaryLayout { url in
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
+            let old = store.zones[0].id
+            store.reset()
+            require(store.zones[0].id != old, "reset does not resurrect old membership IDs")
+            store.flushSave()
         }
     }
 

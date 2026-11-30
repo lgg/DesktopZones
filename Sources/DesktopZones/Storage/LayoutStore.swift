@@ -11,7 +11,9 @@ final class LayoutStore {
     private var displayViewports: [String: CGSize] = [:]
     private var primaryDisplayID: String?
     private var saveTimer: Timer?
-    private var writesBlocked = false
+    private(set) var writesBlocked = false
+    private(set) var lastPersistenceError: String?
+    private var lastSavedData: Data?
 
     init(storageURL: URL = LayoutStore.defaultStorageURL, viewport: CGSize) {
         self.storageURL = storageURL
@@ -31,6 +33,8 @@ final class LayoutStore {
     }
 
     func addZone(on displayID: String? = nil) {
+        guard !writesBlocked, zones.count < 512 else { return }
+        if let displayID, displayViewports[displayID] == nil { return }
         let target = displayID ?? primaryDisplayID
         let size = target.flatMap { displayViewports[$0] } ?? viewport
         let result = ZoneLayout.newZone(existing: zones, in: size, offsetIndex: nextOffset)
@@ -42,9 +46,14 @@ final class LayoutStore {
     }
 
     func reset() {
+        guard !writesBlocked else { return }
+        do {
+            try backupCurrent(reason: "reset")
+        } catch { lastPersistenceError = error.localizedDescription; return }
         zones = ZoneLayout.defaultZones(in: viewport).map { original in
             var zone = original
             zone.displayID = primaryDisplayID
+            zone.id = "zone-" + UUID().uuidString.lowercased()
             return zone
         }
         nextOffset = 0
@@ -52,31 +61,39 @@ final class LayoutStore {
     }
 
     func delete(id: String) {
+        guard !writesBlocked else { return }
         zones.removeAll { $0.id == id }
         scheduleSave()
     }
 
     func move(id: String, x: CGFloat, y: CGFloat) {
         update(id: id) { zone in
-            ZoneLayout.move(zone, toX: x, y: y, in: viewportFor(zone))
+            let size = viewportFor(zone)
+            return ZoneLayout.move(ZoneLayout.clamp(zone, to: size), toX: x, y: y, in: size)
         }
         scheduleSave()
     }
 
     func resize(id: String, width: CGFloat, height: CGFloat) {
         update(id: id) { zone in
-            ZoneLayout.resize(zone, width: width, height: height, in: viewportFor(zone))
+            let size = viewportFor(zone)
+            return ZoneLayout.resize(ZoneLayout.clamp(zone, to: size), width: width, height: height, in: size)
         }
         scheduleSave()
     }
 
     // Persist display assignment once; disconnected zones remain in storage untouched.
     func updateDisplays(_ sizes: [String: CGSize], primary: String) {
-        guard let size = sizes[primary] else { return }
+        guard let size = sizes[primary], size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else { return }
         displayViewports = sizes
         primaryDisplayID = primary
         viewport = size
         var changed = false
+        if !writesBlocked, zones.contains(where: { $0.displayID == nil }), lastSavedData != nil {
+            do { try backupCurrent(reason: "display-migration") }
+            catch { writesBlocked = true; lastPersistenceError = error.localizedDescription }
+        }
         for index in zones.indices where zones[index].displayID == nil {
             zones[index].displayID = primary
             changed = true
@@ -93,7 +110,7 @@ final class LayoutStore {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         update(id: id) { original in
             var zone = original
-            zone.name = trimmed?.isEmpty == false ? trimmed : nil
+            zone.name = trimmed?.isEmpty == false ? String(trimmed!.prefix(256)) : nil
             return zone
         }
         scheduleSave()
@@ -121,7 +138,7 @@ final class LayoutStore {
 
     @discardableResult
     func transfer(id: String, to displayID: String) -> Bool {
-        guard let size = displayViewports[displayID],
+        guard !writesBlocked, let size = displayViewports[displayID],
               let index = zones.firstIndex(where: { $0.id == id }) else { return false }
         var zone = zones[index]
         zone.displayID = displayID
@@ -132,18 +149,18 @@ final class LayoutStore {
 
     /// The same portable document is used for named snapshots and import/export.
     func exportLayout(to url: URL) throws {
-        guard url.standardizedFileURL != storageURL.standardizedFileURL else {
+        guard url.resolvingSymlinksInPath().standardizedFileURL != storageURL.resolvingSymlinksInPath().standardizedFileURL else {
             throw LayoutError.invalidDocument
         }
         try encodedLayout(zones).write(to: url, options: .atomic)
     }
 
     func importLayout(from url: URL) throws {
-        guard !writesBlocked, url.standardizedFileURL != storageURL.standardizedFileURL else {
+        guard !writesBlocked, url.resolvingSymlinksInPath().standardizedFileURL != storageURL.resolvingSymlinksInPath().standardizedFileURL else {
             throw LayoutError.invalidDocument
         }
         let document = try JSONDecoder().decode(LayoutDocument.self, from: Data(contentsOf: url))
-        guard document.version == LayoutDocument.currentVersion, Self.isValid(document.zones) else {
+        guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else {
             throw LayoutError.invalidDocument
         }
         var imported = document.zones
@@ -156,7 +173,10 @@ final class LayoutStore {
             withIntermediateDirectories: true)
         try encodedLayout(zones).write(to: backupURL, options: .atomic)
         // Do not change in-memory state before the complete imported document is saved.
-        try encodedLayout(imported).write(to: storageURL, options: .atomic)
+        let data = try encodedLayout(imported)
+        try data.write(to: storageURL, options: .atomic)
+        lastSavedData = data
+        lastPersistenceError = nil
         saveTimer?.invalidate()
         saveTimer = nil
         zones = imported
@@ -166,12 +186,15 @@ final class LayoutStore {
     func restoreProfile(_ profile: NamedLayoutProfile, topology: LayoutTopology) throws {
         guard !writesBlocked else { throw LayoutProfileError.invalid }
         let merged = try LayoutProfileStore.merged(profile: profile, topology: topology, current: zones)
-        guard Self.isValid(merged) else { throw LayoutProfileError.invalid }
+        guard LayoutValidation.valid(merged) else { throw LayoutProfileError.invalid }
         guard merged != zones else { return }
         let directory = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try encodedLayout(zones).write(to: directory.appendingPathComponent("layout.before-profile-\(UUID().uuidString).json"), options: .atomic)
-        try encodedLayout(merged).write(to: storageURL, options: .atomic)
+        let data = try encodedLayout(merged)
+        try data.write(to: storageURL, options: .atomic)
+        lastSavedData = data
+        lastPersistenceError = nil
         saveTimer?.invalidate()
         saveTimer = nil
         zones = merged
@@ -179,6 +202,7 @@ final class LayoutStore {
     }
 
     private func encodedLayout(_ zones: [Zone]) throws -> Data {
+        guard LayoutValidation.valid(zones) else { throw LayoutError.invalidDocument }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(LayoutDocument(version: LayoutDocument.currentVersion, zones: zones))
@@ -201,11 +225,15 @@ final class LayoutStore {
     }
 
     private func update(id: String, transform: (Zone) -> Zone) {
-        guard let index = zones.firstIndex(where: { $0.id == id }) else { return }
-        zones[index] = transform(zones[index])
+        guard !writesBlocked, let index = zones.firstIndex(where: { $0.id == id }) else { return }
+        var candidate = zones
+        candidate[index] = transform(zones[index])
+        guard LayoutValidation.valid(candidate) else { lastPersistenceError = "Invalid zone settings."; return }
+        zones = candidate
     }
 
     private func scheduleSave() {
+        guard !writesBlocked else { return }
         saveTimer?.invalidate()
         saveTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -223,16 +251,22 @@ final class LayoutStore {
 
         do {
             let data = try Data(contentsOf: storageURL)
-            let document = try JSONDecoder().decode(LayoutDocument.self, from: data)
-            guard document.version == LayoutDocument.currentVersion,
-                  Self.isValid(document.zones) else {
-                throw LayoutError.invalidDocument
+            struct Header: Decodable { let version: Int }
+            let header = try JSONDecoder().decode(Header.self, from: data)
+            guard header.version == LayoutDocument.currentVersion else {
+                // A future-format layout is not corrupt. Never replace it with a default.
+                writesBlocked = true
+                lastPersistenceError = "Unsupported layout version. Original file preserved."
+                return
             }
+            let document = try JSONDecoder().decode(LayoutDocument.self, from: data)
+            guard LayoutValidation.valid(document.zones) else { throw LayoutError.invalidDocument }
             zones = document.zones.map { $0.displayID == nil ? ZoneLayout.clamp($0, to: viewport) : $0 }
-            save()
+            lastSavedData = data
         } catch {
             NSLog("Desktop Zones could not load layout: \(error.localizedDescription)")
             writesBlocked = !backupInvalidLayout()
+            if writesBlocked { lastPersistenceError = error.localizedDescription }
             zones = ZoneLayout.defaultZones(in: viewport)
             save()
         }
@@ -246,8 +280,14 @@ final class LayoutStore {
                 at: directory,
                 withIntermediateDirectories: true
             )
-            try encodedLayout(zones).write(to: storageURL, options: .atomic)
+            let data = try encodedLayout(zones)
+            if data != lastSavedData {
+                try data.write(to: storageURL, options: .atomic)
+                lastSavedData = data
+            }
+            lastPersistenceError = nil
         } catch {
+            lastPersistenceError = error.localizedDescription
             NSLog("Desktop Zones could not save layout: \(error.localizedDescription)")
         }
     }
@@ -270,19 +310,12 @@ final class LayoutStore {
         }
     }
 
-    private static func isValid(_ zones: [Zone]) -> Bool {
-        let ids = zones.map(\.id)
-        guard Set(ids).count == ids.count else { return false }
-        return zones.allSatisfy {
-            !$0.id.isEmpty
-                && $0.x.isFinite
-                && $0.y.isFinite
-                && $0.width.isFinite && $0.width > 0
-                && $0.height.isFinite && $0.height > 0
-                && $0.borderRadius.isFinite && $0.borderRadius >= 0
-                && $0.opacity.isFinite && (0...1).contains($0.opacity)
-                && ($0.transparencyOverride.map { $0.isFinite && (0...1).contains($0) } ?? true)
-        }
+    private func backupCurrent(reason: String) throws {
+        let directory = storageURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let backup = directory.appendingPathComponent("layout.before-\(reason)-\(UUID().uuidString).json")
+        let data = reason == "display-migration" ? (lastSavedData ?? Data()) : try encodedLayout(zones)
+        try data.write(to: backup, options: .atomic)
     }
 
     private enum LayoutError: Error {
