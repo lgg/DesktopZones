@@ -160,3 +160,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Wallpaper decode and Retina rendering review
 - Wallpaper images now use one bounded ImageIO frame with orientation transform rather than decoding all NSImage representations. The static-cover path rejects multiple frames before raster decoding. Source file size, frame count and raster dimensions are bounded, and blur is scaled from logical points to actual raster pixels for mixed Retina displays. Added PNG and multi-frame TIFF fixture sources. Static classification remains a conservative file heuristic, not a proof of dynamic desktop behavior; tests are unexecuted.
+
+### Background operation lifecycle
+- Native drag and automatic organization publish busy/idle changes through a presentation-only callback, avoiding cancellation of the originating gesture. Native drag completion notifies the application after its task actually drains; deferred topology restoration is revisited only when there is no active gesture. Native membership publication repeats identity and exact group-baseline checks after constructing the new document. Static review only.

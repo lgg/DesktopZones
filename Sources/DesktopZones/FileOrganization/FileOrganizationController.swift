@@ -41,6 +41,9 @@ final class FileOrganizationController {
     private var reflowIdentities: [String: DesktopFileIdentity] = [:]
 
     var onStateChanged: (() -> Void)?
+    /// Background activity changes presentation only; unlike an explicit
+    /// command, starting a native drag scan must not cancel its own task.
+    var onBackgroundActivityChanged: (() -> Void)?
     var onBeginResizeReflow: (() -> Void)?
 
     init(settings: FileOrganizationSettings) {
@@ -141,7 +144,13 @@ final class FileOrganizationController {
         performingOperation = true
         operationTopology = topology
         operationGeneration = contextGeneration
-        defer { performingOperation = false; operationTopology = nil; operationGeneration = nil }
+        defer {
+            performingOperation = false
+            operationTopology = nil
+            operationGeneration = nil
+            onBackgroundActivityChanged?()
+        }
+        onBackgroundActivityChanged?()
         let state = try persistentGroups.captureBaseline()
         let snapshot = try await requireEnabledScanAsync(zones: zones, includeSelection: true)
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
@@ -166,7 +175,13 @@ final class FileOrganizationController {
         performingOperation = true
         operationTopology = baseline.topology
         operationGeneration = contextGeneration
-        defer { performingOperation = false; operationTopology = nil; operationGeneration = nil; onStateChanged?() }
+        defer {
+            performingOperation = false
+            operationTopology = nil
+            operationGeneration = nil
+            onBackgroundActivityChanged?()
+        }
+        onBackgroundActivityChanged?()
         let snapshot = try await requireEnabledScanAsync(zones: zones)
         try ensureCurrent(zones)
         guard AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
@@ -345,7 +360,13 @@ final class FileOrganizationController {
         performingOperation = true
         operationTopology = currentTopology?()
         operationGeneration = contextGeneration
-        defer { performingOperation = false; operationTopology = nil; operationGeneration = nil; onStateChanged?() }
+        defer {
+            performingOperation = false
+            operationTopology = nil
+            operationGeneration = nil
+            onBackgroundActivityChanged?()
+        }
+        onBackgroundActivityChanged?()
         let groupBaseline = try persistentGroups.captureBaseline()
         let (preview, expected) = try await rulePlan(zones: zones, baseline: groupBaseline)
         try checkOperationContext()

@@ -93,3 +93,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Change the catalog independently during profile removal; both profiles must survive. Switch monitors during a Finder read and verify automatic profile restoration occurs only after idle. Check registration conflict for a new shortcut with a previously active one. Verify no coordinate writes occur while unrelated modal settings/diagnostics are open.
 
 - Verify oriented JPEG, PNG and single/multi-frame HEIC/TIFF sources, and compare blur on Retina/non-Retina and downsampled screens. Multi-frame sources must refuse the static Quick Hide cover unless the explicitly chosen solid fallback is used. Measure source decoding and CoreImage memory on large images; no runtime claim yet.
+
+- Verify the Cancel Finder Operation menu appears during native drag and auto-rule reads without cancelling the initiating read. Check rapid gesture completion, permission loss and topology changes while a read drains. Replace a same-name Desktop item during native group preparation and verify saved membership is not changed.

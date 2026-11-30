@@ -347,6 +347,16 @@ final class PersistentMembershipStore {
             zones: baseline.zones, identities: baseline.identities,
             selectedNames: baseline.selectedNames, identify: identity(for:))
         guard Set(document.members) != Set(previous.members) else { return }
+        // Recheck identity after constructing the membership document.
+        // Same-name replacement while the first enumeration was in progress
+        // must not give the new file the old file's group.
+        for item in after.allItems {
+            let actual = item.isDirectDesktopItem ? (try? identity(for: item.name)) : nil
+            guard actual == baseline.identities[item.name] else {
+                throw PersistentMembershipError.conflict(["Desktop identity changed before group publication: \(item.name)"])
+            }
+        }
+        try requireBaseline(baseline.state)
         try write(document, replacing: baseline.state, backup: false)
     }
 

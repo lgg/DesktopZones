@@ -96,15 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.onStateChanged = { [weak self] in
             guard let self else { return }
             self.cancelDeferredOrganization(invalidateOperation: false)
-            self.refreshMenuState()
-            // A display change may have arrived while a transaction was
-            // draining. Revisit the pending topology only once idle.
-            if self.fileOrganizationController?.isBusy == false,
-               self.fileOrganizationController?.hasPendingRecovery == false,
-               self.autoProfilesEnabled, let topology = DisplayIdentity.topology,
-               topology != self.lastTopology {
-                self.scheduleOverlayRefresh(after: 0.25)
-            }
+            self.organizationActivityChanged()
+        }
+        fileOrganizationController?.onBackgroundActivityChanged = { [weak self] in
+            self?.organizationActivityChanged()
         }
         fileOrganizationController?.onBeginResizeReflow = { [weak overlayCoordinator] in
             overlayCoordinator?.setMode(.editing)
@@ -164,7 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragObserver.canObserve = { [weak self] in self?.canTrackNativeDrag == true }
         dragObserver.onBeginDesktopDrag = { [weak self] in await self?.beginNativeDrag() }
         dragObserver.onDesktopDrag = { [weak self] baseline, evidence in await self?.synchronizeNativeDrag(baseline, evidence: evidence) }
-        dragObserver.onInvalidated = { [weak self] in self?.refreshMenuState() }
+        dragObserver.onInvalidated = { [weak self] in self?.organizationActivityChanged() }
+        dragObserver.onGestureEnded = { [weak self] in self?.organizationActivityChanged() }
         lastTopology = DisplayIdentity.topology
         observeLifecycle()
         refreshMenuState()
@@ -990,6 +986,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshGeneration += 1
         }
         refreshMenuState()
+    }
+
+    private func organizationActivityChanged() {
+        refreshMenuState()
+        // A display change may arrive while a reader is draining. Do not
+        // restore a profile during a still-active native drag gesture.
+        if fileOrganizationController?.isBusy == false,
+           fileOrganizationController?.hasPendingRecovery == false,
+           !dragObserver.isTracking, autoProfilesEnabled,
+           let topology = DisplayIdentity.topology, topology != lastTopology {
+            scheduleOverlayRefresh(after: 0.25)
+        }
     }
 
     private func refreshMenuState() {

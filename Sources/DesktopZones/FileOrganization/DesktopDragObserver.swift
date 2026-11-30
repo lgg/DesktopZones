@@ -28,6 +28,7 @@ final class DesktopDragObserver {
         return age >= 0 && age <= 60
     }
     var onInvalidated: (() -> Void)?
+    var onGestureEnded: (() -> Void)?
     var enabled: Bool { monitor != nil }
 
     func start() -> Bool {
@@ -135,7 +136,10 @@ final class DesktopDragObserver {
             captureTask = Task { @MainActor [weak self] in
                 guard let self, self.generation == token else { return }
                 defer {
-                    if self.generation == token { self.captureTask = nil }
+                    if self.generation == token {
+                        self.captureTask = nil
+                        self.onGestureEnded?()
+                    }
                 }
                 guard !Task.isCancelled, NSEvent.pressedMouseButtons == 1 else { return }
                 guard let captured = await self.onBeginDesktopDrag?(),
@@ -150,7 +154,10 @@ final class DesktopDragObserver {
                 self.sourceName = matched
             }
         case .leftMouseUp:
-            defer { reset() }
+            defer {
+                reset()
+                if pending == nil { onGestureEnded?() }
+            }
             guard let baseline, let sourceName, let startPoint,
                   event.modifierFlags.intersection([.option, .control]).isEmpty,
                   NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder",
@@ -166,11 +173,17 @@ final class DesktopDragObserver {
                     guard AXIsProcessTrusted() else { self.stop(); self.onInvalidated?(); return }
                     guard self.canObserve?() == true,
                           NSEvent.pressedMouseButtons == 0,
-                          NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
+                          NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else {
+                        self.onGestureEnded?()
+                        return
+                    }
                     self.completionTask = Task { @MainActor [weak self] in
                         guard let self, self.generation == token, !Task.isCancelled else { return }
                         defer {
-                            if self.generation == token { self.completionTask = nil }
+                            if self.generation == token {
+                                self.completionTask = nil
+                                self.onGestureEnded?()
+                            }
                         }
                         guard self.canObserve?() == true, AXIsProcessTrusted(),
                               NSEvent.pressedMouseButtons == 0,
