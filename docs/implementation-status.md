@@ -180,3 +180,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Forty-second source pass — confirmation and membership preservation
 - Explicit group capture now updates identifiable visible assignments while retaining unavailable/disconnected members, with exact saved-state bytes captured before confirmation and checked again at write. Pending recovery blocks ordinary mutation entry points, including completion of a resize session; read-only preview and recovery/archive remain available. Added source regression for stale group capture; not executed.
+
+## Forty-third source pass — deferred background interaction safety
+- Cancel queued directory and drag work on mode/visibility/desktop changes, drop acceptance, Finder relaunch and screen/Space transitions. Native drag observer cancels stale scans on new mouse interaction (including local app clicks and other mouse buttons), validates permission and no active mouse press at dispatch. Automatic organization skips active mouse presses, pending recovery and queued drops. Paused events are intentionally discarded rather than replayed after unrelated actions. Native delivery/timing remains unverified; no build/test execution.

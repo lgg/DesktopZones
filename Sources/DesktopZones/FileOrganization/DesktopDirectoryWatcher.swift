@@ -54,11 +54,15 @@ final class DesktopDirectoryWatcher {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
-    func stop() {
-        generation += 1
+    func cancelPending() {
         debounceGeneration += 1
         pending?.cancel()
         pending = nil
+    }
+
+    func stop() {
+        generation += 1
+        cancelPending()
         source?.cancel()
         source = nil
     }

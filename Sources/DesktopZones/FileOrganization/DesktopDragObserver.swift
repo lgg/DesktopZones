@@ -6,6 +6,7 @@ import ApplicationServices
 @MainActor
 final class DesktopDragObserver {
     private var monitor: Any?
+    private var localMonitor: Any?
     private var startPoint: CGPoint?
     private var checkedSource = false
     private var sourceIsIcon = false
@@ -19,14 +20,21 @@ final class DesktopDragObserver {
     func start() -> Bool {
         guard monitor == nil else { return true }
         guard AXIsProcessTrusted() else { return false }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated { self?.cancelPending() }
+            return event
+        }
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.handle(event) }
         }
+        if monitor == nil { stop() }
         return monitor != nil
     }
 
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        localMonitor = nil
         monitor = nil
         reset()
         cancelPending()
@@ -48,10 +56,10 @@ final class DesktopDragObserver {
     private func handle(_ event: NSEvent) {
         guard AXIsProcessTrusted() else { stop(); onInvalidated?(); return }
         guard canObserve?() == true,
-              let point = event.cgEvent?.location else { reset(); return }
+              let point = event.cgEvent?.location else { cancelPending(); return }
         switch event.type {
         case .leftMouseDown:
-            reset()
+            cancelPending()
             // Finder may receive focus after the mouse down; verify on first drag.
             startPoint = point
         case .leftMouseDragged:
@@ -69,14 +77,16 @@ final class DesktopDragObserver {
             let token = generation
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, self.generation == token, self.canObserve?() == true else { return }
+                    guard let self, self.generation == token else { return }
                     self.pending = nil
+                    guard AXIsProcessTrusted(), self.canObserve?() == true,
+                          NSEvent.pressedMouseButtons == 0 else { return }
                     self.onDesktopDrag?()
                 }
             }
             pending = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
-        default: break
+        default: cancelPending()
         }
     }
 }

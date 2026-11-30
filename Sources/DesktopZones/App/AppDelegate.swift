@@ -75,7 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlayCoordinator.onPanelVisibilityChanged = { [weak menuBarManager] hidden in
             menuBarManager?.update(panelsHidden: hidden)
         }
-        overlayCoordinator.onModeChanged = { [weak menuBarManager] mode in
+        overlayCoordinator.onModeChanged = { [weak self, weak menuBarManager] mode in
+            self?.cancelDeferredOrganization()
             menuBarManager?.update(mode: mode)
         }
         menuBarManager.onMenuWillOpen = { [weak self] in
@@ -99,7 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return self.visibility.visible && !self.dropQueued && self.fileOrganizationController?.isBusy != true &&
                 overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
-        quickHide.onVisibilityChanged = { [weak overlayCoordinator, weak menuBarManager] hidden in
+        quickHide.onVisibilityChanged = { [weak self, weak overlayCoordinator, weak menuBarManager] hidden in
+            self?.cancelDeferredOrganization()
             // Preserve a user's independent panel-only toggle.
             overlayCoordinator?.setDesktopCovered(hidden)
             menuBarManager?.update(quickHidden: hidden)
@@ -520,8 +522,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenuState()
     }
 
+    private func cancelDeferredOrganization() {
+        desktopWatcher.cancelPending()
+        dragObserver.cancelPending()
+    }
+
     private var canTrackNativeDrag: Bool {
-        fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
+        visibility.visible && !dropQueued && fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
         fileOrganizationController?.hasPendingRecovery == false &&
         overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true &&
         quickHide?.isHidden != true && NSApp.modalWindow == nil && NSScreen.screens.count == 1
@@ -585,8 +592,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleDesktopDirectoryChange() {
-        guard desktopWatcher.running, let controller = fileOrganizationController,
-              controller.isEnabled, !controller.isBusy,
+        guard desktopWatcher.running, visibility.visible, !dropQueued, NSEvent.pressedMouseButtons == 0,
+              let controller = fileOrganizationController, controller.isEnabled, !controller.isBusy,
+              !controller.hasPendingRecovery,
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
               quickHide?.isHidden != true, NSApp.modalWindow == nil,
               NSScreen.screens.count == 1, let zones = currentOrganizationZones() else { return }
@@ -667,6 +675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let identityStore = PersistentMembershipStore()
         guard let expected = try? PersistentMembershipStore.identities(names: urls.map(\.lastPathComponent),
             identify: identityStore.identity(for:)) else { return false }
+        cancelDeferredOrganization()
         dropQueued = true
         // End the native drag before presenting the coordinate-change preview.
         DispatchQueue.main.async { [weak self] in
@@ -739,7 +748,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.dragObserver.cancelPending()
+                    self?.cancelDeferredOrganization()
                     self?.quickHide?.restore()
                     self?.scheduleOverlayRefresh(after: 0.3)
                 }
@@ -753,7 +762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.dragObserver.cancelPending()
+                    self?.cancelDeferredOrganization()
                     self?.quickHide?.restore()
                     self?.scheduleOverlayRefresh(after: 0.25)
                 }
@@ -770,7 +779,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         as? NSRunningApplication)?.bundleIdentifier == "com.apple.finder"
                     guard isFinder else { return }
                     MainActor.assumeIsolated {
-                        self?.dragObserver.cancelPending()
+                        self?.cancelDeferredOrganization()
                         self?.quickHide?.restore()
                         self?.scheduleOverlayRefresh(after: 1.0)
                     }
@@ -787,7 +796,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             // Hide overlays first; restoring Quick Hide must not briefly redraw zones.
             overlayCoordinator?.setSessionVisible(false)
-            dragObserver.cancelPending()
+            cancelDeferredOrganization()
             quickHide?.restore()
             delayedRefresh?.cancel()
             refreshGeneration += 1
