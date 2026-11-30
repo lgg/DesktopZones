@@ -12,7 +12,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         if action == "UNDO", let previousUndo {
             return previousUndo.items == originalUndoItems && compatibleUndoTopology(previousUndo) &&
                 previousUndo.groupChange?.reversed == document.groupChange &&
-                previousUndo.iconMetrics == document.iconMetrics
+                (previousUndo.iconMetrics == nil || previousUndo.iconMetrics == document.iconMetrics)
         }
         if action == "UNDO", document.groupChange != nil { return false }
         return true
@@ -44,9 +44,13 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
 
     /// Restore the pre-operation state only if each affected icon is still at
     /// either endpoint. Unknown positions may be deliberate user changes.
-    func recoveryMoves(observed: [FinderDesktopEntry]) throws -> [FileArrangementUndoItem] {
+    func recoveryMoves(observed: [FinderDesktopEntry], metrics: FinderIconMetrics? = nil) throws -> [FileArrangementUndoItem] {
         guard isValid, Set(observed.map(\.name)).count == observed.count,
               observed.allSatisfy(\.hasValidPosition) else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+        let effectiveMetrics = metrics ?? document.iconMetrics ?? .baseline
+        guard effectiveMetrics.isValid, document.iconMetrics == nil || document.iconMetrics == effectiveMetrics else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
         let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
@@ -59,7 +63,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
             }
             if actual != item.originalPosition {
                 guard !observed.contains(where: {
-                    !affected.contains($0.name) && FileArrangementPlanner.positionsOverlap($0.position, item.originalPosition, metrics: document.iconMetrics ?? .baseline)
+                    !affected.contains($0.name) && FileArrangementPlanner.positionsOverlap($0.position, item.originalPosition, metrics: effectiveMetrics)
                 }) else {
                     throw PersistentMembershipError.conflict(["Recovery target is occupied: \(item.name)"])
                 }

@@ -316,7 +316,8 @@ final class LayoutStore {
         guard merged != zones else { return }
         let directory = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try encodedLayout(zones).write(to: directory.appendingPathComponent("layout.before-profile-\(UUID().uuidString).json"), options: .atomic)
+        try ManagedStateFile.createExclusive(encodedLayout(zones),
+            at: directory.appendingPathComponent("layout.before-profile-\(UUID().uuidString).json"))
         let data = try encodedLayout(merged)
         try verifyDiskBaseline()
         try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)

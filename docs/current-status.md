@@ -88,3 +88,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Finder view geometry audit
 - Finder scans capture icon size, label size, position, item info and arrangement before/after the scan. Layout and collision checks use conservative estimated metrics; enlarged icons reserve additional space, and side labels or active sorting block coordinate plans. Previews and new Undo records retain metrics; executor rechecks them before and during writes and at final scan. Legacy records without metrics remain readable and use live preflight. The envelope is an estimate, not a native measurement; verify real label/anchor geometry and Finder Stacks behavior on macOS.
+
+### Follow-up cross-check
+- Legacy Undo records now bind the current Finder view options into the pending transaction before coordinate writes, while retaining the original legacy predecessor. Recovery checks one consistent metrics baseline across the full recovery scan. CLI resize matrix propagates metrics. Collapsed-zone title expansion requires two complete eligible clicks, and abandoned native drag state expires. Read-only Quick Hide probe now distinguishes WindowManager desktop windows and Dock reveal candidates from Finder's still-present desktop windows.

@@ -22,6 +22,10 @@ func probe() {
         print("  frame=\(screen.frame), scale=\(screen.backingScaleFactor)")
     }
     let finders = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").map(\.processIdentifier))
+    print("Finder running instances: \(finders.count)")
+    // Finder windows may remain present while WindowManager covers them.
+    // Report ordered system desktop-layer windows, not only their count.
+    // No names/titles/IDs belonging to other applications are printed.
     let desktopLayer = Int(CGWindowLevelForKey(.desktopIconWindow))
     if let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] {
         let desktop = windows.filter {
@@ -30,6 +34,29 @@ func probe() {
             return finders.contains(pid.int32Value) && layer.intValue == desktopLayer
         }
         print("Finder desktop-layer windows on screen: \(desktop.count)")
+        let screenRects: [CGRect] = NSScreen.screens.compactMap { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+            return CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
+        }
+        for (index, rect) in screenRects.enumerated() {
+            print("Display \(index + 1) desktop-window order (front to back):")
+            for window in windows {
+                guard let owner = window[kCGWindowOwnerName as String] as? String,
+                      let pid = window[kCGWindowOwnerPID as String] as? NSNumber,
+                      let layer = window[kCGWindowLayer as String] as? NSNumber,
+                      let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                      let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                      frame.intersects(rect) else { continue }
+                let match = abs(frame.minX - rect.minX) <= 2 && abs(frame.minY - rect.minY) <= 2 &&
+                    abs(frame.width - rect.width) <= 2 && abs(frame.height - rect.height) <= 2
+                let role: String
+                if finders.contains(pid.int32Value), layer.intValue == desktopLayer { role = "Finder desktop" }
+                else if owner == "WindowManager", layer.intValue == desktopLayer { role = "WindowManager desktop candidate" }
+                else if owner == "Dock", layer.intValue == 18, match { role = "Dock reveal candidate (layer 18; undocumented)" }
+                else { continue }
+                print("  \(role), covers display: \(match), layer: \(layer.intValue)")
+            }
+        }
     } else {
         print("Window list unavailable")
     }

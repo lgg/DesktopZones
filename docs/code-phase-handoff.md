@@ -20,3 +20,6 @@ Targeted reviews covered native drag membership, collapsed targets, Quick Hide g
 
 ## Subsequent source pass
 Rendering/cache, focus lifecycle, Finder URL provenance, managed-file creation and legacy login/installer paths were reviewed and changed. Native hide still has no documented safe mechanism; do not treat these targeted changes as the final three full audits. Verify Finder URL AppleScript support, rendering cache behavior, installation interruption and legacy login service behavior on macOS only when approved.
+
+## Additional audit checkpoint
+Source work now includes idempotent partial-edge geometry, malformed-coordinate reporting, private backups, Finder pre/postflight object verification, icon-view metrics and legacy journal compatibility, and improved read-only native-hide diagnostics. True native hide, measured label/anchor geometry, and physical selection behavior still require approved macOS validation. This is not a full clean audit or acceptance result.

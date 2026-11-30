@@ -6,6 +6,7 @@ final class CollapsedZoneView: NSView {
     private let wallpaper: NSImage
     private let title: String
     var onExpand: (() -> Void)?
+    private var gesture = DesktopDoubleClickState()
 
     init(frame: NSRect, image: CGImage, title: String) {
         self.wallpaper = NSImage(cgImage: image, size: frame.size)
@@ -38,10 +39,24 @@ final class CollapsedZoneView: NSView {
                 .foregroundColor: NSColor.labelColor, .paragraphStyle: style])
     }
 
-    override func mouseUp(with event: NSEvent) {
+    private func eligible(_ event: NSEvent) -> Bool {
         let local = convert(event.locationInWindow, from: nil)
-        guard event.clickCount == 2, local.y >= 0, local.y <= 32 else { return }
-        onExpand?()
+        return bounds.contains(local) && local.y <= 32 &&
+            event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        gesture.down(count: event.clickCount, point: event.locationInWindow, eligible: eligible(event),
+            timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
+    }
+
+    override func mouseDragged(with event: NSEvent) { gesture.reset() }
+    override func rightMouseDown(with event: NSEvent) { gesture.reset() }
+    override func otherMouseDown(with event: NSEvent) { gesture.reset() }
+
+    override func mouseUp(with event: NSEvent) {
+        if gesture.up(count: event.clickCount, point: event.locationInWindow,
+            eligible: eligible(event), timestamp: event.timestamp) { onExpand?() }
     }
 
     override func accessibilityPerformPress() -> Bool {

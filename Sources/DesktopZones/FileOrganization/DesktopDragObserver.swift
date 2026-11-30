@@ -18,7 +18,12 @@ final class DesktopDragObserver {
     var canObserve: (() -> Bool)?
     var onBeginDesktopDrag: (() -> NativeDragBaseline?)?
     var onDesktopDrag: ((NativeDragBaseline) -> Void)?
-    var isTracking: Bool { startPoint != nil || pending != nil }
+    var isTracking: Bool {
+        if pending != nil { return true }
+        guard startPoint != nil, let startTimestamp else { return false }
+        let age = ProcessInfo.processInfo.systemUptime - startTimestamp
+        return age >= 0 && age <= 60
+    }
     var onInvalidated: (() -> Void)?
     var enabled: Bool { monitor != nil }
 

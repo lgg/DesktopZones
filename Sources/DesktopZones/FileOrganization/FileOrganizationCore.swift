@@ -113,7 +113,8 @@ struct FileMembershipSnapshot: Equatable, Sendable {
             Set(items.map(\.name)).count == items.count &&
             items.allSatisfy { !$0.name.isEmpty && $0.hasValidPosition } &&
             Set(memberships.map { $0.zone.id }).count == memberships.count &&
-            (selectedNames.map { $0.isSubset(of: Set(items.map(\.name))) } ?? true)
+            (selectedNames.map { $0.isSubset(of: Set(items.map(\.name))) } ?? true) &&
+            (iconMetrics?.isValid ?? true)
     }
 
     var report: String {

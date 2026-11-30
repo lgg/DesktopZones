@@ -1028,7 +1028,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 zones: variantZones,
                 observedItems: observedItems,
                 finderItemCount: observed.finderItemCount,
-                failures: observed.failures
+                failures: observed.failures, iconMetrics: observed.iconMetrics
             )
             let preview = FileArrangementPlanner.plan(
                 retargeted,

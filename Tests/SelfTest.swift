@@ -746,6 +746,9 @@ enum DesktopZonesSelfTest {
             "large icon and info labels expand estimated footprint")
         require(FileArrangementPlanner.positionsOverlap([0, 0], [100, 0], metrics: largeMetrics), "large icons use wider collision distance")
         require(!FileArrangementPlanner.positionsOverlap([0, 0], [100, 0]), "baseline does not need large spacing")
+        let largeScript = FileArrangementExecutor.appleScript(items: [planned], metrics: largeMetrics)
+        require(largeScript.contains("icon size of currentOptions is not equal to 128") &&
+            largeScript.contains("shows item info of currentOptions is not equal to true"), "write script checks confirmed view options")
         let sorted = FinderIconMetrics(iconSize: 48, textSize: 12, labelsBelow: true, showsInfo: false, freeArrangement: false)
         let unsupported = FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: [], iconMetrics: sorted)
         require(!FileArrangementPlanner.plan(unsupported).warnings.isEmpty, "sorted Finder blocks coordinate planning")

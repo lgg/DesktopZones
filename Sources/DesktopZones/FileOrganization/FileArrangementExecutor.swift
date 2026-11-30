@@ -148,12 +148,16 @@ final class FileArrangementExecutor {
         guard snapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem) else {
             throw PersistentMembershipError.conflict(["Recovery includes a virtual or unverified Finder item."])
         }
-        let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems)
+        guard let metrics = snapshot.iconMetrics,
+              transaction.document.iconMetrics == nil || transaction.document.iconMetrics == metrics else {
+            throw PersistentMembershipError.conflict(["Restore the original Finder view options before recovery."])
+        }
+        let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems, metrics: metrics)
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
         if !moves.isEmpty {
-            _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: transaction.document.iconMetrics) {
+            _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics) {
                 try self.requireUndoBytes(expectedUndo)
                 guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let change = transaction.document.groupChange { try self.groupStore.requireTransitionEndpoint(change) }
@@ -164,9 +168,9 @@ final class FileArrangementExecutor {
         try checkedTopology(transaction.document.topology)
         try verifyIdentities(transaction.document.items)
         let finalSnapshot = try FinderMembershipService().scan(zones: [])
-        guard finalSnapshot.isComplete,
+        guard finalSnapshot.isComplete, finalSnapshot.iconMetrics == metrics,
               finalSnapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem),
-              try transaction.recoveryMoves(observed: finalSnapshot.outsideItems).isEmpty else {
+              try transaction.recoveryMoves(observed: finalSnapshot.outsideItems, metrics: metrics).isEmpty else {
             throw FileOrganizationError.recoveryRequired("Not all recorded icons are at their original positions.")
         }
         try verifyIdentities(transaction.document.items)
@@ -192,7 +196,8 @@ final class FileArrangementExecutor {
             }
         } else if finalUndo == nil {
             let previous = transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
-                createdAt: transaction.document.createdAt, items: transaction.originalUndoItems, topology: transaction.document.topology)
+                createdAt: transaction.document.createdAt, items: transaction.originalUndoItems,
+                topology: transaction.document.topology, iconMetrics: transaction.document.iconMetrics)
             try saveUndo(previous)
             finalUndo = previous
         }
@@ -324,10 +329,10 @@ final class FileArrangementExecutor {
             FileArrangementUndoItem(name: $0.name, originalPosition: $0.targetPosition,
                 targetPosition: $0.originalPosition, identity: $0.identity)
         }
+        let verified = try preflight(items: reversed, topology: baseline, action: "UNDO", expectedMetrics: document.iconMetrics)
         let pending = FileArrangementUndoDocument(version: document.version,
             createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: baseline,
-            groupChange: document.groupChange?.reversed, iconMetrics: document.iconMetrics)
-        try preflight(items: reversed, topology: pending.topology, action: "UNDO", expectedMetrics: document.iconMetrics)
+            groupChange: document.groupChange?.reversed, iconMetrics: verified.metrics)
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         let transaction = PendingFinderTransaction(version: 1, action: "UNDO", document: pending, previousUndo: document)
         try requireUndoBytes(baselineBytes)
@@ -515,8 +520,8 @@ final class FileArrangementExecutor {
             observed = before.entries.filter { before.urls[$0.name] != nil }
         } else {
             guard let descriptor = script.executeAndReturnError(&errorInfo) else {
-            let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
-            let number = errorInfo?[NSAppleScript.errorNumber] as? Int
+                let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
+                let number = errorInfo?[NSAppleScript.errorNumber] as? Int
                 throw FileOrganizationError.finder(message: message, number: number)
             }
             observed = try Self.decode(descriptor)
@@ -578,7 +583,7 @@ final class FileArrangementExecutor {
         if let metrics {
             viewCheck = """
             set currentOptions to icon view options of container window of desktop
-            if (icon size of currentOptions is not equal to \(metrics.iconSize)) or (text size of currentOptions is not equal to \(metrics.textSize)) or (label position of currentOptions is not equal to bottom) or (shows item info of currentOptions is not equal to \(metrics.showsInfo ? "true" : "false")) then error "Finder icon view changed." number 7208
+            if (icon size of currentOptions is not equal to \(metrics.iconSize)) or (text size of currentOptions is not equal to \(metrics.textSize)) or (label position of currentOptions is not equal to bottom) or (shows item info of currentOptions is not equal to \(metrics.showsInfo ? "true" : "false")) or (arrangement of currentOptions is not equal to (not arranged)) then error "Finder icon view changed." number 7208
             """
         } else { viewCheck = "" }
         func checkURL(_ item: FileArrangementUndoItem) -> String {
