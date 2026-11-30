@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let desktopWatcher = DesktopDirectoryWatcher()
     private let dragObserver = DesktopDragObserver()
     private var autoSortError: String?
+    private var dropQueued = false
     private let profiles = LayoutProfileStore()
     private var lastTopology: LayoutTopology?
     private var autoProfilesEnabled = false
@@ -115,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.fileOrganizationController = fileOrganizationController
 
         overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
+        overlayCoordinator.canAcceptDrop = { [weak self] id, urls in self?.dropContext(id: id, urls: urls) != nil }
         fileOrganizationController?.currentZones = { [weak self] in self?.currentOrganizationZones() }
         fileOrganizationController?.currentTopology = { [weak self] in
             guard self?.visibility.visible == true, self?.overlayCoordinator?.isSessionVisible == true else { return nil }
@@ -443,11 +445,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shortcut.selectItem(at: QuickHideShortcut.allCases.firstIndex(of: general.shortcut) ?? 0)
         let fallback = NSButton(checkboxWithTitle: L10n.text("Use solid cover for unsupported wallpaper"), target: nil, action: nil)
         fallback.state = general.fallback == .solid ? .on : .off
+        let drops = NSButton(checkboxWithTitle: L10n.text("Show experimental locked-zone drop targets"), target: nil, action: nil)
+        drops.state = general.lockedDropTargets ? .on : .off
         let language = NSPopUpButton(frame: .zero, pullsDown: false)
         language.addItems(withTitles: AppLanguage.allCases.map(\.displayName))
         language.selectItem(at: AppLanguage.allCases.firstIndex(of: general.language) ?? 0)
         let languageLabel = NSTextField(labelWithString: "Language / Язык (restart / перезапуск)")
-        let stack = NSStackView(views: [gesture, hotkey, shortcut, fallback, languageLabel, language])
+        let stack = NSStackView(views: [gesture, hotkey, shortcut, fallback, drops, languageLabel, language])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -456,6 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: L10n.text("Save"))
         alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        general.lockedDropTargets = drops.state == .on
         general.fallback = fallback.state == .on ? .solid : .refuse
         quickHide?.fallback = general.fallback
         if (gesture.state == .on) != (quickHide?.gestureEnabled == true) { toggleQuickHideGesture() }
@@ -618,20 +623,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.arrangePersistentGroups(zones: zones)
     }
 
-    private func acceptDrop(id: String, urls: [URL]) -> Bool {
-        guard let controller = fileOrganizationController, controller.isEnabled, !controller.isBusy,
-              let zones = currentOrganizationZones(), zones.contains(where: { $0.id == id }),
-              let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return false }
+    private func dropContext(id: String, urls: [URL]) -> (zones: [Zone], mode: LayoutMode, topology: LayoutTopology)? {
+        guard !dropQueued, let controller = fileOrganizationController, controller.isEnabled, !controller.isBusy,
+              !controller.hasPendingRecovery, let coordinator = overlayCoordinator,
+              !coordinator.panelsHidden, quickHide?.isHidden != true, NSApp.modalWindow == nil,
+              coordinator.mode == .editing || general.lockedDropTargets,
+              let topology = DisplayIdentity.topology,
+              let zones = currentOrganizationZones(), zones.contains(where: { $0.id == id && $0.collapsed != true }),
+              let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return nil }
         let root = desktop.resolvingSymlinksInPath().standardizedFileURL.path
-        guard !urls.isEmpty, urls.allSatisfy({
-            $0.isFileURL && $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == root
-        }) else { return false }
+        guard !urls.isEmpty, urls.count <= 512,
+              Set(urls.map(\.lastPathComponent)).count == urls.count,
+              urls.allSatisfy({
+                $0.isFileURL && PersistentMembershipStore.isSafeName($0.lastPathComponent) &&
+                $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == root
+              }) else { return nil }
+        return (zones, coordinator.mode, topology)
+    }
+
+    private func acceptDrop(id: String, urls: [URL]) -> Bool {
+        guard let context = dropContext(id: id, urls: urls) else { return false }
+        let identityStore = PersistentMembershipStore()
+        guard let expected = try? PersistentMembershipStore.identities(names: urls.map(\.lastPathComponent),
+            identify: identityStore.identity(for:)) else { return false }
+        dropQueued = true
         // End the native drag before presenting the coordinate-change preview.
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.overlayCoordinator?.mode == .editing,
-                      let current = self.currentOrganizationZones(), current == zones else { return }
-                self.fileOrganizationController?.assignDroppedItems(urls: urls, targetID: id, zones: current)
+                guard let self else { return }
+                self.dropQueued = false
+                guard let current = self.dropContext(id: id, urls: urls),
+                      current.mode == context.mode, current.topology == context.topology,
+                      current.zones == context.zones else { return }
+                self.fileOrganizationController?.assignDroppedItems(urls: urls, targetID: id,
+                    zones: current.zones, expectedDrop: expected)
             }
         }
         return true
@@ -753,6 +778,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarManager?.update(displays: NSScreen.screens.compactMap { screen in
             DisplayIdentity.id(for: screen).map { (id: $0, name: screen.localizedName) }
         })
+        overlayCoordinator?.setLockedDropTargets(general.lockedDropTargets && fileOrganizationController?.isEnabled == true &&
+            currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true)
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
         menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled, shortcut: general.shortcut.displayName)
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)

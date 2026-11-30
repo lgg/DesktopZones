@@ -19,6 +19,8 @@ final class OverlayCoordinator {
     private var displays: [String: DisplayState] = [:]
     private var lockedWindows: [String: (DesktopOverlayWindow, ZoneView)] = [:]
     private var collapsedWindows: [String: DesktopOverlayWindow] = [:]
+    private var dropWindows: [String: DesktopOverlayWindow] = [:]
+    private var lockedDropTargets = false
     private(set) var mode: LayoutMode = .locked
     private(set) var panelsHidden = false
     private var desktopCovered = false
@@ -29,11 +31,18 @@ final class OverlayCoordinator {
     var onModeChanged: ((LayoutMode) -> Void)?
     var onPanelVisibilityChanged: ((Bool) -> Void)?
     var onDropFiles: ((String, [URL]) -> Bool)?
+    var canAcceptDrop: ((String, [URL]) -> Bool)?
 
     init(store: LayoutStore, appearance: AppearanceSettings) {
         self.store = store
         self.appearance = appearance
         syncDisplays()
+        render()
+    }
+
+    func setLockedDropTargets(_ enabled: Bool) {
+        guard lockedDropTargets != enabled else { return }
+        lockedDropTargets = enabled
         render()
     }
 
@@ -283,6 +292,7 @@ final class OverlayCoordinator {
         if renderer == .wallpaperGlass { editAppearance.renderer = .nativeMaterial }
         var currentIDs: Set<String> = []
         var collapsedIDs: Set<String> = []
+        var dropIDs: Set<String> = []
         var cropBudget = 16_000_000
         for id in displays.keys.sorted() {
             guard let state = displays[id] else { continue }
@@ -310,10 +320,26 @@ final class OverlayCoordinator {
                     } else { expanded.append(zone) }
                 }
                 renderLockedWindows(zones: expanded, frame: state.frame, wallpaperImages: images)
+                if lockedDropTargets {
+                    for zone in expanded where zone.collapsed != true {
+                        guard dropIDs.count < 64, zone.width >= 100, zone.y >= 28 else { continue }
+                        let header = CGRect(x: zone.x, y: zone.y - 26, width: min(zone.width, 160), height: 24)
+                        guard !zones.contains(where: { other in
+                            header.intersects(CGRect(x: other.x, y: other.y, width: other.width, height: other.height))
+                        }), !dropWindows.values.contains(where: { $0.frame.intersects(NSRect(x: state.frame.minX + header.minX,
+                            y: state.frame.maxY - header.maxY, width: header.width, height: header.height)) && $0 !== dropWindows[zone.id] }) else { continue }
+                        dropIDs.insert(zone.id)
+                        renderDropTarget(zone: zone, rect: NSRect(x: state.frame.minX + header.minX,
+                            y: state.frame.maxY - header.maxY, width: header.width, height: header.height))
+                    }
+                }
             }
             if mode == .editing && sessionVisible {
                 state.canvas.render(zones: zones, editing: true, appearance: editAppearance, wallpaperImages: [:])
             }
+        }
+        for id in Array(dropWindows.keys) where !dropIDs.contains(id) {
+            dropWindows.removeValue(forKey: id)?.orderOut(nil)
         }
         for id in Array(collapsedWindows.keys) where !currentIDs.contains(id) || (renderLocked && !collapsedIDs.contains(id)) {
             collapsedWindows.removeValue(forKey: id)?.orderOut(nil)
@@ -321,6 +347,20 @@ final class OverlayCoordinator {
         for id in Array(lockedWindows.keys) where !currentIDs.contains(id) {
             lockedWindows.removeValue(forKey: id)?.0.orderOut(nil)
         }
+    }
+
+    private func renderDropTarget(zone: Zone, rect: NSRect) {
+        let window = dropWindows[zone.id] ?? DesktopOverlayWindow(frame: rect,
+            level: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1),
+            interactive: true, keyable: false)
+        window.setFrame(rect, display: true)
+        let view = LockedZoneDropView(frame: NSRect(origin: .zero, size: rect.size),
+            name: "↓ " + (zone.name ?? L10n.text("Zone")))
+        view.canAccept = { [weak self] in self?.canAcceptDrop?(zone.id, $0) == true }
+        view.onDrop = { [weak self] in self?.onDropFiles?(zone.id, $0) == true }
+        window.contentView = view
+        dropWindows[zone.id] = window
+        window.orderFrontRegardless()
     }
 
     private func renderCollapsed(zone: Zone, frame: NSRect, image: CGImage) {
@@ -387,6 +427,8 @@ final class OverlayCoordinator {
         collapsedWindows.values.forEach { $0.orderOut(nil) }
         lockedWindows.removeAll()
         collapsedWindows.removeAll()
+        dropWindows.values.forEach { $0.orderOut(nil) }
+        dropWindows.removeAll()
     }
 
     private func showCurrentMode() {

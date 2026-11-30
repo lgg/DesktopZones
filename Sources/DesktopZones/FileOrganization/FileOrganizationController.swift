@@ -198,7 +198,7 @@ final class FileOrganizationController {
         }
     }
 
-    func assignDroppedItems(urls: [URL], targetID: String, zones: [Zone]) {
+    func assignDroppedItems(urls: [URL], targetID: String, zones: [Zone], expectedDrop: [String: DesktopFileIdentity]) {
         perform {
             let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
             guard let desktop else { throw PersistentMembershipError.invalidDocument }
@@ -210,7 +210,9 @@ final class FileOrganizationController {
             }
             let names = Set(urls.map(\.lastPathComponent))
             guard names.count == urls.count else { throw PersistentMembershipError.invalidDocument }
-            let identities = try names.map { name in (name, try persistentGroups.identity(for: name)) }
+            guard Set(expectedDrop.keys) == names else { throw PersistentMembershipError.invalidDocument }
+            try PersistentMembershipStore.verify(expectedDrop, identify: persistentGroups.identity(for:))
+            let identities = expectedDrop
             func plan() throws -> FileArrangementPreview {
                 for (name, identity) in identities {
                     guard try persistentGroups.identity(for: name) == identity else {

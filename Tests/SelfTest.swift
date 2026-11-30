@@ -45,12 +45,14 @@ enum DesktopZonesSelfTest {
         require(L10n.text("Edit Layout", language: .russian) == "Редактировать раскладку", "Russian UI translation")
         require(L10n.text("Edit Layout", language: .english) == "Edit Layout", "English UI translation")
         require(L10n.text("unknown", language: .russian) == "unknown", "unknown translation fallback")
+        require(!general.lockedDropTargets, "locked drop targets disabled by default")
+        general.lockedDropTargets = true
         general.language = .russian
         general.fallback = .solid
         general.shortcut = .controlShiftH
         general.shortcutEnabled = true
         let reopened = GeneralSettings(defaults: preferenceDefaults)
-        require(reopened.fallback == .solid && reopened.shortcut == .controlShiftH && reopened.shortcutEnabled && reopened.language == .russian, "preferences persist")
+        require(reopened.fallback == .solid && reopened.shortcut == .controlShiftH && reopened.shortcutEnabled && reopened.language == .russian && reopened.lockedDropTargets, "preferences persist")
         require(!QuickHidePolicy.acceptsClick(count: 3, modified: false), "triple click rejected")
         require(!QuickHidePolicy.acceptsClick(count: 2, modified: true), "modified click rejected")
         require(QuickHidePolicy.acceptsDesktopHit(role: "AXDesktop", hasDesktopAncestor: false), "desktop role")

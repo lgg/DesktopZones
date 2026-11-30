@@ -152,3 +152,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-third source pass — overlay lifetime and audit status
 - Release locked/collapsed presentation windows and retained crop images whenever panels are hidden, Quick Hide is active, editing begins or the session becomes inactive. Refuse ambiguous display identities and verify Quick Hide topology/source wallpaper did not change during capture. Bound the decoded CGImage as well as advertised metadata. Update current status and native checklist; no compilation/test execution or claim of audit completion.
+
+## Thirty-fourth source pass — optional locked-mode drop targets
+- Explicit optional small drop strips above eligible non-overlapping zones, with normal zone bodies remaining click-through. Strips are removed when panels hide/edit/session inactive, and are not placed over other zones. Default off; requires Finder integration. Only direct existing Desktop file URLs accepted with copy drag semantics; file identities captured synchronously before queuing modal preview, then verified with unchanged mode/topology and layout. Native Finder drag delivery and icon interference still require hardware acceptance. Added preference source assertions; no builds/tests/CI.

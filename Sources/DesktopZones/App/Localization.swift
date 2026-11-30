@@ -21,6 +21,8 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
+        "Show experimental locked-zone drop targets": "Показывать экспериментальные области приёма файлов",
+        "Drop existing Desktop items here to arrange them in this zone.": "Перетащи сюда существующие значки рабочего стола для размещения в этой зоне.",
         "Diagnostics": "Диагностика",
         "Diagnostics…": "Диагностика…",
         "Close": "Закрыть",

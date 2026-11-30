@@ -39,6 +39,11 @@ final class GeneralSettings {
         set { defaults.set(newValue.rawValue, forKey: "quickHide.v2.shortcut") }
     }
 
+    var lockedDropTargets: Bool {
+        get { defaults.bool(forKey: "organization.v1.lockedDropTargets") }
+        set { defaults.set(newValue, forKey: "organization.v1.lockedDropTargets") }
+    }
+
     var shortcutEnabled: Bool {
         get { defaults.bool(forKey: "quickHide.v2.shortcutEnabled") }
         set { defaults.set(newValue, forKey: "quickHide.v2.shortcutEnabled") }
