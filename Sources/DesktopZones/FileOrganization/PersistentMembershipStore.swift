@@ -66,6 +66,28 @@ final class PersistentMembershipStore {
         return DesktopFileIdentity(volume: volume, inode: inode.uint64Value, created: created)
     }
 
+    static func identities(names: [String], identify: (String) throws -> DesktopFileIdentity) throws -> [String: DesktopFileIdentity] {
+        guard Set(names).count == names.count else { throw PersistentMembershipError.invalidDocument }
+        var result: [String: DesktopFileIdentity] = [:]
+        var seen = Set<DesktopFileIdentity>()
+        for name in names {
+            let identity = try identify(name)
+            guard seen.insert(identity).inserted else {
+                throw PersistentMembershipError.conflict(["Ambiguous file identity: \(name)"])
+            }
+            result[name] = identity
+        }
+        return result
+    }
+
+    static func verify(_ expected: [String: DesktopFileIdentity], identify: (String) throws -> DesktopFileIdentity) throws {
+        for (name, identity) in expected {
+            guard try identify(name) == identity else {
+                throw PersistentMembershipError.conflict(["File changed since preview: \(name)"])
+            }
+        }
+    }
+
     func capture(_ snapshot: FileMembershipSnapshot) throws -> Int {
         let document = try Self.makeDocument(snapshot: snapshot, identify: identity(for:))
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

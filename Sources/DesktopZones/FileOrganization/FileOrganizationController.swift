@@ -15,6 +15,7 @@ final class FileOrganizationController {
     }
     private var operationTopology: LayoutTopology?
     private var reflowTopology: LayoutTopology?
+    private var reflowIdentities: [String: DesktopFileIdentity] = [:]
 
     var onStateChanged: (() -> Void)?
     var onBeginResizeReflow: (() -> Void)?
@@ -35,6 +36,8 @@ final class FileOrganizationController {
         if settings.isEnabled {
             settings.isEnabled = false
             resizeReflowSession = nil
+            reflowTopology = nil
+            reflowIdentities.removeAll()
             onStateChanged?()
             return
         }
@@ -64,6 +67,10 @@ final class FileOrganizationController {
         onStateChanged?()
     }
 
+    private func identities(for preview: FileArrangementPreview) throws -> [String: DesktopFileIdentity] {
+        try PersistentMembershipStore.identities(names: preview.moves.map(\.name), identify: persistentGroups.identity(for:))
+    }
+
     func arrange(zones: [Zone]) {
         perform {
             let snapshot = try requireEnabledScan(zones: zones)
@@ -74,6 +81,7 @@ final class FileOrganizationController {
             guard preview.warnings.isEmpty else {
                 throw FileOrganizationError.unsafePreview(preview.warnings)
             }
+            let expected = try identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Arrange \(preview.moves.count) Finder icons in Zones?"
             alert.informativeText = L10n.text("A complete Undo snapshot will be saved first. Finder icon coordinates will change, but files will not be moved or renamed.\n\n") + String(preview.report.prefix(2800))
@@ -86,7 +94,7 @@ final class FileOrganizationController {
             guard refreshed == preview else {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview."])
             }
-            let result = try executor.apply(refreshed)
+            let result = try executor.apply(refreshed, expectedIdentities: expected)
             showReport(title: L10n.text("Zone Arrangement Result"), text: result.report)
             onStateChanged?()
         }
@@ -105,6 +113,7 @@ final class FileOrganizationController {
     func capturePersistentGroups(zones: [Zone]) {
         perform {
             let snapshot = try requireEnabledScan(zones: zones)
+            let expected = try PersistentMembershipStore.identities(names: snapshot.memberships.flatMap(\.items).map(\.name), identify: persistentGroups.identity(for:))
             let count = snapshot.memberships.reduce(0) { $0 + $1.items.count }
             let alert = NSAlert()
             alert.messageText = "Save \(count) current group memberships?"
@@ -115,6 +124,7 @@ final class FileOrganizationController {
             try ensureCurrent(zones)
             let latest = try requireEnabledScan(zones: zones)
             guard latest == snapshot else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
+            try PersistentMembershipStore.verify(expected, identify: persistentGroups.identity(for:))
             let saved = try persistentGroups.capture(latest)
             showReport(title: L10n.text("Saved Groups"), text: "Saved \(saved) file identities. No files or icons moved.")
             onStateChanged?()
@@ -129,6 +139,7 @@ final class FileOrganizationController {
                 zones: zones, identify: persistentGroups.identity(for:))
             let preview = FileArrangementPlanner.plan(snapshot, groupByType: settings.groupByType)
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
+            let expected = try identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Restore \(preview.moves.count) saved group members?"
             alert.informativeText = L10n.text("Only currently available, positively identified members will be arranged. Missing files stay recorded. Files are not moved or renamed.\n\n") + String(preview.report.prefix(2800))
@@ -145,7 +156,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
             }
             try ensureCurrent(zones)
-            let result = try executor.apply(refreshedPreview)
+            let result = try executor.apply(refreshedPreview, expectedIdentities: expected)
             showReport(title: L10n.text("Restored Groups"), text: result.report)
             onStateChanged?()
         }
@@ -165,6 +176,7 @@ final class FileOrganizationController {
                 showReport(title: L10n.text("Organization Rules"), text: L10n.text("No eligible outside icons matched a configured zone."))
                 return
             }
+            let expected = try identities(for: preview)
             let alert = NSAlert()
             alert.messageText = L10n.text("Apply organization rules?")
             alert.informativeText = L10n.text("Only matching outside icons and existing members of their target zones will be arranged. No files are moved.\n\n") + String(preview.report.prefix(2800))
@@ -176,7 +188,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
             }
             try ensureCurrent(zones)
-            let result = try executor.apply(refreshed)
+            let result = try executor.apply(refreshed, expectedIdentities: expected)
             showReport(title: L10n.text("Organization Rules"), text: result.report)
             onStateChanged?()
         }
@@ -209,6 +221,7 @@ final class FileOrganizationController {
             }
             let preview = try plan()
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
+            let expected = try self.identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Assign \(names.count) Desktop items to this zone?"
             alert.informativeText = L10n.text("Only Finder icon coordinates change. Existing target members may be reflowed. Saved membership can be refreshed with Save Current Groups.\n\n") + String(preview.report.prefix(2800))
@@ -218,7 +231,7 @@ final class FileOrganizationController {
             try ensureCurrent(zones)
             let refreshed = try plan()
             guard refreshed == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
-            _ = try executor.apply(refreshed)
+            _ = try executor.apply(refreshed, expectedIdentities: expected)
             onStateChanged?()
         }
     }
@@ -237,7 +250,7 @@ final class FileOrganizationController {
         guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
         guard preview.moves.contains(where: { $0.originalPosition != $0.targetPosition }) else { return }
         try ensureCurrent(zones)
-        _ = try executor.apply(preview)
+        _ = try executor.apply(preview, expectedIdentities: identities(for: preview))
     }
 
     private func ensureCurrent(_ zones: [Zone]) throws {
@@ -257,6 +270,7 @@ final class FileOrganizationController {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         resizeReflowSession = nil
         reflowTopology = nil
+        reflowIdentities.removeAll()
         onStateChanged?()
     }
 
@@ -270,6 +284,7 @@ final class FileOrganizationController {
         perform {
             let snapshot = try requireEnabledScan(zones: zones)
             let session = try ResizeReflowSession(snapshot: snapshot)
+            let expected = try PersistentMembershipStore.identities(names: session.memberships.flatMap(\.items).map(\.name), identify: persistentGroups.identity(for:))
             let populatedZones = session.memberships.filter { !$0.items.isEmpty }.count
             let alert = NSAlert()
             alert.messageText = "Resize Zones and reflow \(session.memberCount) icons?"
@@ -278,7 +293,9 @@ final class FileOrganizationController {
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
+            try PersistentMembershipStore.verify(expected, identify: persistentGroups.identity(for:))
             resizeReflowSession = session
+            reflowIdentities = expected
             reflowTopology = operationTopology
             onStateChanged?()
             onBeginResizeReflow?()
@@ -293,6 +310,7 @@ final class FileOrganizationController {
         do {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
             try ensureCurrent(zones)
+            try PersistentMembershipStore.verify(reflowIdentities, identify: persistentGroups.identity(for:))
             let observed = try requireEnabledScan(zones: [])
             let snapshot = try session.retarget(
                 zones: zones,
@@ -317,8 +335,10 @@ final class FileOrganizationController {
                 return
             }
             try ensureCurrent(zones)
-            let result = try executor.apply(preview)
+            let result = try executor.apply(preview, expectedIdentities: reflowIdentities)
             resizeReflowSession = nil
+            reflowTopology = nil
+            reflowIdentities.removeAll()
             showReport(title: L10n.text("Resize Reflow Result"), text: result.report)
         } catch {
             NSAlert(error: error).runModal()
@@ -388,7 +408,7 @@ final class FileOrganizationController {
         guard !performingOperation else { return }
         performingOperation = true
         operationTopology = currentTopology?()
-        defer { performingOperation = false; operationTopology = nil }
+        defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
         do {
             try operation()
         } catch {

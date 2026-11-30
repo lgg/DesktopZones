@@ -151,6 +151,16 @@ enum DesktopZonesSelfTest {
         let missingRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: missingSnapshot) { _ in identity }
         require(missingRetained == saved, "native drag sync retains unavailable members")
         let replacementIdentity = DesktopFileIdentity(volume: "test-volume", inode: 43, created: identity.created)
+        let expectedIdentity = try PersistentMembershipStore.identities(names: ["original.txt"]) { _ in identity }
+        try PersistentMembershipStore.verify(expectedIdentity) { _ in identity }
+        do {
+            try PersistentMembershipStore.verify(expectedIdentity) { _ in replacementIdentity }
+            require(false, "same-name replacement must fail identity verification")
+        } catch {}
+        do {
+            _ = try PersistentMembershipStore.identities(names: ["a", "b"]) { _ in identity }
+            require(false, "duplicate stable identity must fail")
+        } catch {}
         let replacement = try PersistentMembershipStore.retarget(document: saved, observed: observed,
             zones: [defaultZone]) { _ in replacementIdentity }
         require(replacement.memberships[0].items.isEmpty, "replacement file is not assigned")

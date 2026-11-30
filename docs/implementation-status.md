@@ -122,3 +122,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 ## Twenty-third source pass — static fixes and handoff docs
 - Retain previous undo across recovery retry, avoid throwing conditional expression, preflight before backing up undo, allow cancelling resize session without a valid display topology, avoid default zone ID reuse on fresh/corrupt layout, single shortcut trigger on release, debounce generation checks and permission failure message.
 - Added current status matrix, Russian guide and frozen native validation checklist. All runtime checks remain unexecuted. Upstream documentation in README explicitly separated from fork state.
+
+## Twenty-fourth source pass — preview identity audit
+- All Finder arrangement write calls require the stable file identities captured before confirmation (or immediately before an automatic operation). Resize Reflow retains identities across the entire edit session; same-name replacement and ambiguous hard-link identities are rejected. Membership capture checks identities after confirmation. State refresh runs on errors as well as success. Source assertions added; not executed.

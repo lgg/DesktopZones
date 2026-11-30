@@ -129,7 +129,7 @@ final class FileArrangementExecutor {
         return result
     }
 
-    func apply(_ preview: FileArrangementPreview) throws -> FileArrangementExecutionResult {
+    func apply(_ preview: FileArrangementPreview, expectedIdentities: [String: DesktopFileIdentity]) throws -> FileArrangementExecutionResult {
         try requireNoPendingRecovery()
         let topology = topologyProvider?()
         guard topologyProvider == nil || topology != nil else { throw FileOrganizationError.invalidUndoSnapshot }
@@ -137,12 +137,14 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.unsafePreview(preview.warnings)
         }
         let identityStore = PersistentMembershipStore()
-        let items = try preview.moves.map {
+        guard Set(expectedIdentities.keys) == Set(preview.moves.map(\.name)) else { throw FileOrganizationError.invalidUndoSnapshot }
+        try PersistentMembershipStore.verify(expectedIdentities, identify: identityStore.identity(for:))
+        let items = preview.moves.map {
             FileArrangementUndoItem(
                 name: $0.name,
                 originalPosition: $0.originalPosition,
                 targetPosition: $0.targetPosition,
-                identity: try identityStore.identity(for: $0.name)
+                identity: expectedIdentities[$0.name]
             )
         }
         guard !items.isEmpty else { throw FileOrganizationError.noMoves }
