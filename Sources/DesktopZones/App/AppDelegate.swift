@@ -157,6 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func togglePanelsHidden() {
         guard let coordinator = overlayCoordinator else { return }
+        cancelDeferredOrganization()
         coordinator.setPanelsHidden(!coordinator.panelsHidden)
     }
 
@@ -170,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleMultiDisplayFinder() {
+        cancelDeferredOrganization()
         if multiDisplayFinderEnabled {
             multiDisplayFinderEnabled = false
         } else {
@@ -609,7 +611,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleDesktopDirectoryChange() {
-        guard desktopWatcher.running, visibility.visible, !dropQueued, !dragObserver.isTracking, NSEvent.pressedMouseButtons == 0,
+        guard desktopWatcher.running, visibility.visible, !dropQueued, !dragObserver.isTracking,
+              overlayCoordinator?.panelsHidden == false, NSEvent.pressedMouseButtons == 0,
               let controller = fileOrganizationController, controller.isEnabled, !controller.isBusy,
               !controller.hasPendingRecovery,
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,

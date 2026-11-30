@@ -29,7 +29,7 @@ enum OrganizationRules {
                             eligible: (FinderDesktopEntry) -> Bool,
                             groupByType: Bool) throws -> FileArrangementPreview {
         guard snapshotMatchesZones(snapshot, zones: zones), !names.isEmpty,
-              let target = zones.first(where: { $0.id == targetID }) else {
+              let target = zones.first(where: { $0.id == targetID && $0.collapsed != true }) else {
             throw PersistentMembershipError.invalidDocument
         }
         let items = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
@@ -90,7 +90,7 @@ enum OrganizationRules {
         let excluded = Set(zones.flatMap { $0.excludedNames ?? [] }.map { $0.lowercased() })
         for item in snapshot.outsideItems.sorted(by: { $0.name < $1.name }) {
             guard !excluded.contains(item.name.lowercased()), eligible(item),
-                  let target = zones.first(where: { matches(item, zone: $0) }) else {
+                  let target = zones.first(where: { $0.collapsed != true && matches(item, zone: $0) }) else {
                 remaining.append(item)
                 continue
             }

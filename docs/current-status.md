@@ -39,3 +39,7 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 
 ## Intentional safety boundaries
 No Finder preference writes, no file moves/copies/deletes, no screen capture, no background file-content monitoring. Cover windows are transient visual masks, not a privacy feature. Folder-entry and drag tracking are optional session features. Unknown AX layouts and questionable writes fail closed. Finder coordinate updates are not atomic with the filesystem; a failed write may require explicit recovery or manual layout repair.
+
+## Follow-up source audit
+- Scoped native drag compares complete mapped geometries, refuses unexpected baseline identity keys and preserves unchanged assignments. Rule routing and explicit drop planning reject collapsed destinations; pending drag and directory callbacks are canceled when visibility or multi-display opt-in changes. Added regression source cases for multiple selected items, folders and collapsed destinations.
+- Read-only native Quick Hide probe added at `scripts/probe-native-quick-hide.swift`; it does not set preferences, restart Finder, capture screen images, or read filenames. Run only on a real Mac after owner approval. The existing overlay remains a fallback, not native hiding.

@@ -137,8 +137,8 @@ final class PersistentMembershipStore {
                              identities: [String: DesktopFileIdentity],
                              identify: (String) throws -> DesktopFileIdentity) throws -> PersistentZoneDocument {
         guard valid(previous), before.isComplete, after.isComplete, LayoutValidation.valid(zones),
-              before.memberships.map(\.zone) == after.memberships.map(\.zone),
-              Set(before.memberships.map(\.zone.id)) == Set(zones.map(\.id)),
+              OrganizationRules.snapshotMatchesZones(before, zones: zones),
+              OrganizationRules.snapshotMatchesZones(after, zones: zones),
               Set(identities.values).count == identities.count else {
             throw PersistentMembershipError.invalidDocument
         }
@@ -146,7 +146,7 @@ final class PersistentMembershipStore {
         let latest = Dictionary(uniqueKeysWithValues: after.allItems.map { ($0.name, $0) })
         // A drop onto a folder, a copy, rename or concurrent directory change
         // is not a pure desktop repositioning. Do not infer group assignments.
-        guard Set(old.keys) == Set(latest.keys) else { return previous }
+        guard Set(old.keys) == Set(latest.keys), Set(identities.keys).isSubset(of: Set(old.keys)) else { return previous }
         let changed = after.allItems.filter { old[$0.name]?.position != $0.position }
         guard !changed.isEmpty else { return previous }
         var members = Dictionary(uniqueKeysWithValues: previous.members.map { ($0.identity, $0.zoneID) })

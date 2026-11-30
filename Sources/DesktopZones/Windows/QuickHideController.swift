@@ -135,6 +135,10 @@ final class QuickHideController {
     private func handle(_ event: NSEvent) {
         guard AXIsProcessTrusted() else { restore(); stopMonitor(); onGestureUnavailable?(); return }
         guard !isHidden, canHide?() == true else { gesture.reset(); return }
+        if event.type == .keyDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+            gesture.reset()
+            return
+        }
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         let modified = !event.modifierFlags.intersection(modifiers).isEmpty
         guard let point = event.cgEvent?.location else { gesture.reset(); return }

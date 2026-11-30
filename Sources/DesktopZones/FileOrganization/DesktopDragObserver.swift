@@ -57,6 +57,14 @@ final class DesktopDragObserver {
 
     private func handle(_ event: NSEvent) {
         guard AXIsProcessTrusted() else { stop(); onInvalidated?(); return }
+        // A key press (including Escape) or another button interrupts the
+        // gesture even if the event has no meaningful mouse location.
+        if event.type == .keyDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+            cancelPending()
+            return
+        }
+        // Avoid remapping display/zone geometry on every mouseDragged event.
+        if event.type == .leftMouseDragged, checkedSource { return }
         guard canObserve?() == true,
               let point = event.cgEvent?.location else { cancelPending(); return }
         switch event.type {

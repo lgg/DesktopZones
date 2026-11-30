@@ -258,6 +258,44 @@ enum DesktopZonesSelfTest {
                 zones: [defaultZone], identities: [item.name: identity]) { _ in unrelatedIdentity }
             require(false, "same-name replacement during native drag rejected")
         } catch {}
+        // Multiple native Finder items, including folders, can move together.
+        var secondZone = defaultZone
+        secondZone.id = "native-drag-second"
+        secondZone.x = defaultZone.x + defaultZone.width + 100
+        let firstPoint = [Int(defaultZone.x + 20), Int(defaultZone.y + 20)]
+        let secondPoint = [Int(secondZone.x + 20), Int(secondZone.y + 20)]
+        let fileStart = FinderDesktopEntry(name: "native-file", position: firstPoint)
+        let folderStart = FinderDesktopEntry(name: "native-folder", position: [firstPoint[0]+30, firstPoint[1]], isFolder: true)
+        let fileEnd = FinderDesktopEntry(name: fileStart.name, position: secondPoint)
+        let folderEnd = FinderDesktopEntry(name: folderStart.name, position: [secondPoint[0]+30, secondPoint[1]], isFolder: true)
+        func dragSnapshot(_ first: [FinderDesktopEntry], _ second: [FinderDesktopEntry]) -> FileMembershipSnapshot {
+            FileMembershipSnapshot(finderItemCount: first.count + second.count, memberships: [
+                ZoneFileMembership(zone: FileZoneGeometry(zone: defaultZone), items: first),
+                ZoneFileMembership(zone: FileZoneGeometry(zone: secondZone), items: second)
+            ], outsideItems: [], failures: [])
+        }
+        let multiBefore = dragSnapshot([fileStart, folderStart], [])
+        let multiAfter = dragSnapshot([], [fileEnd, folderEnd])
+        let ids = [fileStart.name: identity, folderStart.name: unrelatedIdentity]
+        let multi = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
+            zones: [defaultZone, secondZone], identities: ids) {
+            guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }
+            return found
+        }
+        require(multi.members.count == 2 && multi.members.allSatisfy { $0.zoneID == secondZone.id },
+            "multi-item native drag reassigns only moved identities")
+        secondZone.collapsed = true
+        let collapsedDrag = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
+            zones: [defaultZone, secondZone], identities: ids) {
+            guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }
+            return found
+        }
+        require(collapsedDrag == prior, "native drag into collapsed zone does not change membership")
+        do {
+            _ = try OrganizationRules.dropPreview(snapshot: multiBefore, zones: [defaultZone, secondZone],
+                names: [fileStart.name], targetID: secondZone.id, eligible: { _ in true }, groupByType: false)
+            require(false, "explicit drop into collapsed zone rejected")
+        } catch {}
         let remembered = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: visibleOutside) { _ in identity }
         require(remembered.members.isEmpty, "native drag outside removes visible assignment")
         let disconnectedRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: observed) { _ in identity }

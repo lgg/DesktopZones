@@ -30,3 +30,7 @@
 
 ## Acceptance
 Record OS version, display geometry (no UUID), expected/observed behavior, pass/fail and reproducible steps. Do not label an unexecuted check passed.
+
+## Native drag / Quick Hide additional acceptance
+- Verify native drag observation across the entire expanded zone (not just the strip), including multiple selected files/folders/aliases, Escape, drop onto folder, modifier-copy and unchanged coordinates. Verify unrelated saved assignments remain unchanged and collapsed/overlapping destinations do not write membership. Measure the main-thread latency of the before/after Finder scans and event timing; do not enable by default if the baseline is stale or interferes with Finder.
+- Use the read-only [native Quick Hide probe](quick-hide-native-research.md#read-only-probe) to establish whether a no-cover mechanism can safely hide and restore items, including dynamic wallpaper and Show Desktop. No system preference mutation is implemented by this branch.
