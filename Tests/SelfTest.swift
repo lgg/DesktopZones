@@ -1009,7 +1009,7 @@ enum DesktopZonesSelfTest {
         let observedMembers = sixItems.enumerated().map {
             FinderDesktopEntry(name: $0.element.name, position: [180 + $0.offset, 220])
         }
-        let outsider = FinderDesktopEntry(name: "new-during-resize", position: [200, 230])
+        let outsider = FinderDesktopEntry(name: "new-during-resize", position: [900, 700])
         let reflowSnapshot = try session.retarget(
             zones: [resizedZone],
             observedItems: observedMembers + [outsider],
@@ -1029,6 +1029,15 @@ enum DesktopZonesSelfTest {
             "Resize Reflow does not absorb a new item during editing"
         )
         let reflowPlan = FileArrangementPlanner.plan(reflowSnapshot)
+        let blockedSnapshot = FileMembershipSnapshot(finderItemCount: 7, memberships: reflowSnapshot.memberships,
+            outsideItems: [FinderDesktopEntry(name: "blocked", position: reflowPlan.moves[0].targetPosition)], failures: [])
+        let blockedPlan = FileArrangementPlanner.plan(blockedSnapshot)
+        require(!blockedPlan.warnings.isEmpty && blockedPlan.moves.isEmpty, "occupied target blocks complete preview")
+        var newZone = resizedZone
+        newZone.id = "new-zone"
+        let overlap = try session.retarget(zones: [resizedZone, newZone], observedItems: observedMembers,
+            finderItemCount: 6, failures: [])
+        require(!FileArrangementPlanner.plan(overlap).warnings.isEmpty, "new zone overlap blocks reflow")
         require(
             reflowPlan.warnings.isEmpty && reflowPlan.moves.count == 6,
             "Resize Reflow replans all captured members in a valid smaller Zone"

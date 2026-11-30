@@ -146,3 +146,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-first source pass — interaction and lifecycle audit
 - Gate Finder writes by active session/topology; block conflicting manual operations while Resize Reflow is pending, allow explicit recovery without depending on editable zone geometry, and revalidate recovery/automation consent. Menu availability tracks busy and pending states. Quick Hide resets partial clicks on local app input and lifecycle restore, validates actual system double-click interval; AX traversal uses short timeouts and a fail-closed deadline. Source regressions added; not executed. Native AX responsiveness remains unmeasured.
+
+## Thirty-second source pass — planner consistency audit
+- Ambiguous icon membership in intersecting zones is reported instead of silently assigning the first match. Reflow permits deletion of empty captured zones and includes newly created zones in conflict checks. Shared icon footprint predicate now validates preview, write preflight and journal recovery; warnings clear all planned moves, including otherwise valid zones. Added collision and new-zone regression sources; not executed.

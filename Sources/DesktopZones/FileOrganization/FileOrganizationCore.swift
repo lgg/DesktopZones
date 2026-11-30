@@ -190,7 +190,7 @@ struct ResizeReflowSession: Equatable, Sendable {
 
         for membership in memberships {
             guard let geometry = geometryByID[membership.zone.id] else {
-                issues.append("Zone \(membership.zone.id) was deleted")
+                if !membership.items.isEmpty { issues.append("Zone \(membership.zone.id) was deleted") }
                 continue
             }
             var items: [FinderDesktopEntry] = []
@@ -207,6 +207,11 @@ struct ResizeReflowSession: Equatable, Sendable {
         guard issues.isEmpty else {
             throw FileOrganizationError.invalidResizeReflow(issues)
         }
+        let retainedIDs = Set(retained.map { $0.zone.id })
+        // Include newly created zones, so the planner can detect overlaps with them.
+        retained.append(contentsOf: geometries.filter { !retainedIDs.contains($0.id) }.map {
+            ZoneFileMembership(zone: $0, items: [])
+        })
         let outside = observedItems.filter { !retainedNames.contains($0.name) }
         return FileMembershipSnapshot(
             finderItemCount: finderItemCount,
@@ -320,10 +325,12 @@ final class FinderMembershipService {
         for item in items {
             guard item.position.count == 2 else { allFailures.append("Malformed item position: \(item.name)"); continue }
             let point = CGPoint(x: item.position[0], y: item.position[1])
-            if let index = zones.firstIndex(where: { $0.rect.contains(point) }) {
+            let matches = zones.indices.filter { zones[$0].rect.contains(point) }
+            if matches.count == 1, let index = matches.first {
                 grouped[index].append(item)
             } else {
                 outside.append(item)
+                if matches.count > 1 { allFailures.append("Ambiguous overlapping zones for: \(item.name)") }
             }
         }
         return FileMembershipSnapshot(
@@ -429,6 +436,12 @@ enum FileArrangementPlanner {
     static let visualFootprintHeight: CGFloat = 80
     static let finderAnchorFromVisualTop: CGFloat = 25
     static let minimumVisualGap: CGFloat = 12
+
+    static func positionsOverlap(_ a: [Int], _ b: [Int]) -> Bool {
+        guard a.count == 2, b.count == 2 else { return true }
+        return abs(Double(a[0]) - Double(b[0])) < Double(visualFootprintWidth) &&
+            abs(Double(a[1]) - Double(b[1])) < Double(visualFootprintHeight)
+    }
 
     static func plan(
         _ snapshot: FileMembershipSnapshot,
@@ -542,6 +555,21 @@ enum FileArrangementPlanner {
                 verticalGap: Int(verticalGap.rounded()),
                 moves: moves
             ))
+        }
+        let moves = plans.flatMap(\.moves)
+        for (index, move) in moves.enumerated() {
+            if snapshot.outsideItems.contains(where: { positionsOverlap($0.position, move.targetPosition) }) {
+                warnings.append("Target is near an unrelated icon: \(move.name)")
+            }
+            if moves.dropFirst(index + 1).contains(where: { positionsOverlap($0.targetPosition, move.targetPosition) }) {
+                warnings.append("Planned icon footprints overlap: \(move.name)")
+            }
+        }
+        // Warnings must never leave a partially executable plan, even if a caller
+        // accidentally ignores them. Keep grid metadata for diagnostics.
+        if !warnings.isEmpty {
+            plans = plans.map { ZoneFileArrangement(zone: $0.zone, columns: $0.columns, rows: $0.rows,
+                horizontalGap: $0.horizontalGap, verticalGap: $0.verticalGap, moves: []) }
         }
         return FileArrangementPreview(
             zonePlans: plans,

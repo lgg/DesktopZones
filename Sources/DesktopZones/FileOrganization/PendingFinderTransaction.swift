@@ -28,8 +28,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
             }
             if actual != item.originalPosition {
                 guard !observed.contains(where: {
-                    !affected.contains($0.name) && abs(Double($0.position[0]) - Double(item.originalPosition[0])) < 80 &&
-                    abs(Double($0.position[1]) - Double(item.originalPosition[1])) < 80
+                    !affected.contains($0.name) && FileArrangementPlanner.positionsOverlap($0.position, item.originalPosition)
                 }) else {
                     throw PersistentMembershipError.conflict(["Recovery target is occupied: \(item.name)"])
                 }

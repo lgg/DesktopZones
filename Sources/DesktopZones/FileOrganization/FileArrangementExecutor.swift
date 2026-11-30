@@ -322,18 +322,15 @@ final class FileArrangementExecutor {
         let affected = Set(items.map(\.name))
         let untouched = observed.filter { !affected.contains($0.name) }
         var issues: [String] = []
-        func near(_ a: [Int], _ b: [Int]) -> Bool {
-            abs(Double(a[0]) - Double(b[0])) < 80 && abs(Double(a[1]) - Double(b[1])) < 80
-        }
-        for (index, item) in items.enumerated() {
+         for (index, item) in items.enumerated() {
             if byName[item.name] != item.originalPosition { issues.append("Icon changed: " + item.name) }
             if let topology, !FinderCoordinateMapper.accepts(position: item.targetPosition, topology: topology) {
                 issues.append("Target is outside connected displays: " + item.name)
             }
-            if untouched.contains(where: { near($0.position, item.targetPosition) }) {
+            if untouched.contains(where: { FileArrangementPlanner.positionsOverlap($0.position, item.targetPosition) }) {
                 issues.append("Target is near an unrelated icon: " + item.name)
             }
-            if checkTargetOverlap, items.dropFirst(index + 1).contains(where: { near($0.targetPosition, item.targetPosition) }) {
+            if checkTargetOverlap, items.dropFirst(index + 1).contains(where: { FileArrangementPlanner.positionsOverlap($0.targetPosition, item.targetPosition) }) {
                 issues.append("Planned icon footprints overlap: " + item.name)
             }
         }
