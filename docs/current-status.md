@@ -57,3 +57,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 ### Rendering audit follow-up
 - Snapshot caching tracks wallpaper file metadata and scaling/clipping/fill options; failed loads can retry at the next refresh. Quick Hide revalidates every captured display's source before presenting covers. Raster scaling uses rounded pixel dimensions. Per-zone masks and collapse crops have bounded budgets, and failed mask generation can retry.
 - Passive lifecycle refresh no longer activates or makes the editor key; explicit Edit Layout does. All of these changes remain source-only.
+
+### Finder object identity audit
+- Finder scans retain raw item URLs and distinguish direct local Desktop files from volumes, remote or unverifiable items; virtual items remain obstacles, never eligible for group writes. The coordinate executor checks Finder URLs during preflight, each write and endpoint verification, in addition to filesystem identities. Source assertions cover same-name mounted volumes and direct-file URL decoding. Finder AppleScript URL behavior still requires macOS validation; failures intentionally block writes.

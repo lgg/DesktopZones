@@ -39,7 +39,8 @@ enum OrganizationRules {
             throw PersistentMembershipError.invalidDocument
         }
         let selected = items.filter { names.contains($0.name) }
-        guard selected.count == names.count, selected.allSatisfy(eligible) else {
+        guard selected.count == names.count,
+              selected.allSatisfy({ $0.isDirectDesktopItem && eligible($0) }) else {
             throw PersistentMembershipError.conflict(["Only identifiable existing Desktop items can be assigned."])
         }
         let targetGeometry = FileZoneGeometry(zone: target)
@@ -49,7 +50,7 @@ enum OrganizationRules {
         }
         let existing = snapshot.memberships.first(where: { $0.zone.id == targetID })?.items ?? []
         let members = existing.filter { !names.contains($0.name) } + selected.sorted { $0.name < $1.name }
-        guard members.allSatisfy(eligible) else {
+        guard members.allSatisfy({ $0.isDirectDesktopItem && eligible($0) }) else {
             throw PersistentMembershipError.conflict(["Receiving zone contains an unidentified item."])
         }
         let memberNames = Set(members.map(\.name))
@@ -89,7 +90,7 @@ enum OrganizationRules {
         var remaining: [FinderDesktopEntry] = []
         let excluded = Set(zones.flatMap { $0.excludedNames ?? [] }.map { $0.lowercased() })
         for item in snapshot.outsideItems.sorted(by: { $0.name < $1.name }) {
-            guard !excluded.contains(item.name.lowercased()), eligible(item),
+            guard item.isDirectDesktopItem, !excluded.contains(item.name.lowercased()), eligible(item),
                   let target = zones.first(where: { $0.collapsed != true && matches(item, zone: $0) }) else {
                 remaining.append(item)
                 continue

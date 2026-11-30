@@ -17,17 +17,24 @@ struct FinderDesktopEntry: Equatable, Sendable {
     let position: [Int]
     let nameExtension: String
     let isFolder: Bool
+    // Raw Finder URL is retained for an exact object check inside write scripts.
+    let finderURL: String?
+    let isDirectDesktopItem: Bool
 
     init(
         name: String,
         position: [Int],
         nameExtension: String = "",
-        isFolder: Bool = false
+        isFolder: Bool = false,
+        finderURL: String? = nil,
+        isDirectDesktopItem: Bool = true
     ) {
         self.name = name
         self.position = position
         self.nameExtension = nameExtension
         self.isFolder = isFolder
+        self.finderURL = finderURL
+        self.isDirectDesktopItem = isDirectDesktopItem
     }
 
     var typeGroupKey: String {
@@ -243,7 +250,14 @@ final class FinderMembershipService {
                     if errorNumber is -1712 or errorNumber is -1743 then error errorMessage number errorNumber
                 end try
                 set folderItem to class of desktopItem is folder
-                set end of resultRows to {itemName, itemPosition, extensionText, folderItem}
+                set itemURL to ""
+                try
+                    set rawURL to URL of desktopItem
+                    if rawURL is not missing value then set itemURL to rawURL as text
+                on error errorMessage number errorNumber
+                    if errorNumber is -1712 or errorNumber is -1743 then error errorMessage number errorNumber
+                end try
+                set end of resultRows to {itemName, itemPosition, extensionText, folderItem, itemURL}
             on error errorMessage number errorNumber
                 if errorNumber is -1712 or errorNumber is -1743 then error errorMessage number errorNumber
                 set end of failureRows to {itemName, errorNumber, errorMessage}
@@ -275,7 +289,8 @@ final class FinderMembershipService {
         guard try Self.runningFinderPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted during the scan.", number: nil)
         }
-        let decoded = try Self.decode(descriptor)
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        let decoded = try Self.decode(descriptor, desktop: desktop)
         return Self.assign(
             items: decoded.items,
             finderItemCount: decoded.totalCount,
@@ -289,8 +304,17 @@ final class FinderMembershipService {
         return Int(descriptor.int32Value)
     }
 
+    static func directDesktopURL(_ raw: String, name: String, desktop: URL?) -> Bool {
+        guard let desktop, PersistentMembershipStore.isSafeName(name),
+              let url = URL(string: raw), url.isFileURL,
+              (url.host == nil || url.host == "" || url.host == "localhost"),
+              url.query == nil, url.fragment == nil, url.lastPathComponent == name else { return false }
+        return url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path ==
+            desktop.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
     static func decode(
-        _ descriptor: NSAppleEventDescriptor
+        _ descriptor: NSAppleEventDescriptor, desktop: URL? = nil
     ) throws -> (totalCount: Int, items: [FinderDesktopEntry], failures: [String]) {
         guard descriptor.descriptorType == typeAEList,
               descriptor.numberOfItems == 3,
@@ -305,20 +329,23 @@ final class FinderMembershipService {
         var items: [FinderDesktopEntry] = []
         if rowsDescriptor.numberOfItems > 0 {
             for index in 1...rowsDescriptor.numberOfItems {
-                guard let row = rowsDescriptor.atIndex(index), row.descriptorType == typeAEList, row.numberOfItems == 4,
+                guard let row = rowsDescriptor.atIndex(index), row.descriptorType == typeAEList, row.numberOfItems == 5,
                       let name = row.atIndex(1)?.stringValue, !name.isEmpty,
                       let point = row.atIndex(2), point.descriptorType == typeAEList, point.numberOfItems == 2,
                       let x = point.atIndex(1).flatMap(integer), let y = point.atIndex(2).flatMap(integer),
                       let extensionText = row.atIndex(3)?.stringValue,
                       let folderDescriptor = row.atIndex(4),
-                      [typeBoolean, typeTrue, typeFalse].contains(folderDescriptor.descriptorType) else {
+                      [typeBoolean, typeTrue, typeFalse].contains(folderDescriptor.descriptorType),
+                      let rawURL = row.atIndex(5)?.stringValue else {
                     throw FileOrganizationError.malformedFinderResult
                 }
                 items.append(FinderDesktopEntry(
                     name: name,
                     position: [x, y],
                     nameExtension: extensionText,
-                    isFolder: folderDescriptor.booleanValue
+                    isFolder: folderDescriptor.booleanValue,
+                    finderURL: rawURL.isEmpty ? nil : rawURL,
+                    isDirectDesktopItem: Self.directDesktopURL(rawURL, name: name, desktop: desktop)
                 ))
             }
         }
@@ -493,6 +520,10 @@ enum FileArrangementPlanner {
                   rect.width > 0, rect.height > 0, rect.width <= 100_000, rect.height <= 100_000,
                   abs(rect.minX) <= 1_000_000, abs(rect.minY) <= 1_000_000 else {
                 warnings.append("Invalid zone geometry: \(membership.zone.id)")
+                continue
+            }
+            guard membership.items.allSatisfy(\.isDirectDesktopItem) else {
+                warnings.append("Zone contains a virtual or unverified Finder item: \(membership.zone.id)")
                 continue
             }
             let orderedItems = groupByType

@@ -140,6 +140,10 @@ final class FileArrangementExecutor {
         try verifyIdentities(transaction.document.items)
         let snapshot = try FinderMembershipService().scan(zones: [])
         guard snapshot.isComplete else { throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"]) }
+        let affectedNames = Set(transaction.document.items.map(\.name))
+        guard snapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem) else {
+            throw PersistentMembershipError.conflict(["Recovery includes a virtual or unverified Finder item."])
+        }
         let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if !moves.isEmpty { _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology) }
@@ -148,7 +152,9 @@ final class FileArrangementExecutor {
         try checkedTopology(transaction.document.topology)
         try verifyIdentities(transaction.document.items)
         let finalSnapshot = try FinderMembershipService().scan(zones: [])
-        guard finalSnapshot.isComplete, try transaction.recoveryMoves(observed: finalSnapshot.outsideItems).isEmpty else {
+        guard finalSnapshot.isComplete,
+              finalSnapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem),
+              try transaction.recoveryMoves(observed: finalSnapshot.outsideItems).isEmpty else {
             throw FileOrganizationError.recoveryRequired("Not all recorded icons are at their original positions.")
         }
         try verifyIdentities(transaction.document.items)
@@ -375,7 +381,8 @@ final class FileArrangementExecutor {
         }
     }
 
-    private func preflight(items: [FileArrangementUndoItem], topology: LayoutTopology?, action: String) throws {
+    @discardableResult
+    private func preflight(items: [FileArrangementUndoItem], topology: LayoutTopology?, action: String) throws -> [String: String] {
         try checkedTopology(topology)
         try verifyIdentities(items)
         let snapshot = try FinderMembershipService().scan(zones: [])
@@ -385,8 +392,14 @@ final class FileArrangementExecutor {
         let warnings = Self.positionConflicts(items: items, observed: snapshot.outsideItems, topology: topology,
             checkTargetOverlap: action == "ARRANGE")
         guard warnings.isEmpty else { throw FileOrganizationError.unsafePreview(warnings) }
+        let affected = Set(items.map(\.name))
+        let verified = snapshot.outsideItems.filter { affected.contains($0.name) }
+        guard verified.count == items.count, verified.allSatisfy({ $0.isDirectDesktopItem && $0.finderURL != nil }) else {
+            throw PersistentMembershipError.conflict(["A Finder item is not a verified direct Desktop file."])
+        }
         try checkedTopology(topology)
         try verifyIdentities(items)
+        return Dictionary(uniqueKeysWithValues: verified.compactMap { item in item.finderURL.map { (item.name, $0) } })
     }
 
     static func positionConflicts(items: [FileArrangementUndoItem], observed: [FinderDesktopEntry],
@@ -421,13 +434,13 @@ final class FileArrangementExecutor {
         topology: LayoutTopology?
     ) throws -> FileArrangementExecutionResult {
         let finderPID = try FinderMembershipService.runningFinderPID()
-        try preflight(items: items, topology: topology, action: action)
+        let urls = try preflight(items: items, topology: topology, action: action)
         guard try FinderMembershipService.runningFinderPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
         }
         // Never automatically roll back by name inside AppleScript: a file may
         // have been replaced mid-operation. The journal allows verified recovery.
-        let script = NSAppleScript(source: Self.appleScript(items: items))
+        let script = NSAppleScript(source: Self.appleScript(items: items, expectedURLs: urls))
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
             let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
@@ -448,21 +461,28 @@ final class FileArrangementExecutor {
         return FileArrangementExecutionResult(action: action, items: observed)
     }
 
-    static func appleScript(items: [FileArrangementUndoItem]) -> String {
+    static func appleScript(items: [FileArrangementUndoItem], expectedURLs: [String: String] = [:]) -> String {
+        func checkURL(_ item: FileArrangementUndoItem) -> String {
+            guard let url = expectedURLs[item.name] else { return "" }
+            return "if (URL of item \(quote(item.name)) of desktop as text) is not equal to \(quote(url)) then error \"Finder item URL changed.\" number 7205"
+        }
         let preflight = items.map {
             """
+            \(checkURL($0))
             set observedOriginalPosition to desktop position of item \(quote($0.name)) of desktop
                 if observedOriginalPosition is not equal to {\($0.originalPosition[0]), \($0.originalPosition[1])} then error "Finder positions changed after the preview. No positions were changed." number 7202
             """
         }.joined(separator: "\n        ")
         let writes = items.filter { $0.originalPosition != $0.targetPosition }.map {
             """
+            \(checkURL($0))
             if desktop position of item \(quote($0.name)) of desktop is not equal to {\($0.originalPosition[0]), \($0.originalPosition[1])} then error "Finder position changed during arrangement." number 7204
             set desktop position of item \(quote($0.name)) of desktop to {\($0.targetPosition[0]), \($0.targetPosition[1])}
             """
         }.joined(separator: "\n        ")
         let checks = items.map {
             """
+            \(checkURL($0))
             set observedPosition to desktop position of item \(quote($0.name)) of desktop
                     if observedPosition is not equal to {\($0.targetPosition[0]), \($0.targetPosition[1])} then error "Finder did not keep a planned desktop position." number 7201
                     set end of observedRows to {\(quote($0.name)), observedPosition}

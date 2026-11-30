@@ -113,7 +113,7 @@ final class FileOrganizationController {
         let snapshot = try requireEnabledScan(zones: zones)
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
         var identities: [String: DesktopFileIdentity] = [:]
-        for item in snapshot.allItems {
+        for item in snapshot.allItems where item.isDirectDesktopItem {
             if let identity = try? persistentGroups.identity(for: item.name) { identities[item.name] = identity }
         }
         guard Set(identities.values).count == identities.count else {
@@ -197,7 +197,7 @@ final class FileOrganizationController {
             func plan() throws -> FileArrangementPreview {
                 let snapshot = try requireEnabledScan(zones: zones)
                 return try OrganizationRules.preview(snapshot: snapshot, zones: zones,
-                    eligible: { (try? persistentGroups.identity(for: $0.name)) != nil },
+                    eligible: { $0.isDirectDesktopItem && (try? persistentGroups.identity(for: $0.name)) != nil },
                     groupByType: settings.groupByType)
             }
             let preview = try plan()
@@ -249,7 +249,7 @@ final class FileOrganizationController {
                 let snapshot = try requireEnabledScan(zones: zones)
                 return try OrganizationRules.dropPreview(snapshot: snapshot, zones: zones,
                     names: names, targetID: targetID,
-                    eligible: { (try? persistentGroups.identity(for: $0.name)) != nil },
+                    eligible: { $0.isDirectDesktopItem && (try? persistentGroups.identity(for: $0.name)) != nil },
                     groupByType: settings.groupByType)
             }
             let preview = try plan()
@@ -287,7 +287,7 @@ final class FileOrganizationController {
         defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
         let snapshot = try requireEnabledScan(zones: zones)
         let preview = try OrganizationRules.preview(snapshot: snapshot, zones: zones,
-            eligible: { (try? persistentGroups.identity(for: $0.name)) != nil },
+            eligible: { $0.isDirectDesktopItem && (try? persistentGroups.identity(for: $0.name)) != nil },
             groupByType: settings.groupByType)
         guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
         guard preview.moves.contains(where: { $0.originalPosition != $0.targetPosition }) else { return }

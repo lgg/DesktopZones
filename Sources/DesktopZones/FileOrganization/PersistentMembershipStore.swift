@@ -238,13 +238,15 @@ final class PersistentMembershipStore {
         // Check the identity of every resolvable item, not just changed names:
         // same-name replacement and hard-link ambiguity must fail closed.
         for item in after.allItems {
-            let actual = try? identify(item.name)
+            guard old[item.name]?.isDirectDesktopItem == item.isDirectDesktopItem,
+                  old[item.name]?.finderURL == item.finderURL else { return previous }
+            let actual = item.isDirectDesktopItem ? (try? identify(item.name)) : nil
             guard actual == identities[item.name] else {
                 throw PersistentMembershipError.conflict(["Desktop identity changed: \(item.name)"])
             }
         }
         for item in changed {
-            guard let identity = identities[item.name] else { return previous }
+            guard item.isDirectDesktopItem, let identity = identities[item.name] else { return previous }
             let point = CGPoint(x: item.position[0], y: item.position[1])
             let targets = zones.filter { FileZoneGeometry(zone: $0).rect.contains(point) }
             guard targets.count <= 1, targets.first?.collapsed != true else { return previous }
@@ -312,6 +314,7 @@ final class PersistentMembershipStore {
         var assignments: [PersistentZoneMember] = []
         for membership in snapshot.memberships {
             for item in membership.items {
+                guard item.isDirectDesktopItem else { throw PersistentMembershipError.unavailable(item.name) }
                 let identity = try identify(item.name)
                 guard seen.insert(identity).inserted else { throw PersistentMembershipError.invalidDocument }
                 assignments.append(PersistentZoneMember(identity: identity, zoneID: membership.zone.id))
@@ -319,7 +322,7 @@ final class PersistentMembershipStore {
         }
         // Virtual/unidentifiable outside entries are ignored, never rewritten.
         for item in snapshot.outsideItems {
-            if let identity = try? identify(item.name) {
+            if item.isDirectDesktopItem, let identity = try? identify(item.name) {
                 guard seen.insert(identity).inserted else { throw PersistentMembershipError.invalidDocument }
             }
         }
@@ -364,6 +367,7 @@ final class PersistentMembershipStore {
         var members: [PersistentZoneMember] = []
         for membership in snapshot.memberships {
             for item in membership.items {
+                guard item.isDirectDesktopItem else { throw PersistentMembershipError.unavailable(item.name) }
                 members.append(PersistentZoneMember(identity: try identify(item.name), zoneID: membership.zone.id))
             }
         }
@@ -391,7 +395,7 @@ final class PersistentMembershipStore {
             guard item.position.count == 2 else { throw PersistentMembershipError.invalidDocument }
             // Unidentifiable virtual items may remain outside; they cannot be
             // moved by a stored assignment.
-            guard let identity = try? identify(item.name) else { outside.append(item); continue }
+            guard item.isDirectDesktopItem, let identity = try? identify(item.name) else { outside.append(item); continue }
             guard seen.insert(identity).inserted else {
                 throw PersistentMembershipError.conflict(["Ambiguous file identity: \(item.name)"])
             }

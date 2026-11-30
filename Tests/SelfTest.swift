@@ -685,6 +685,15 @@ enum DesktopZonesSelfTest {
         let invalid = list([list([name, list([name, coordinate])])])
         do { _ = try FileArrangementExecutor.decode(invalid); require(false, "text coordinate rejected") }
         catch {}
+        let desktop = URL(fileURLWithPath: "/tmp/example-desktop", isDirectory: true)
+        let direct = desktop.appendingPathComponent("test.txt").absoluteString
+        require(FinderMembershipService.directDesktopURL(direct, name: "test.txt", desktop: desktop), "direct Finder URL accepted")
+        require(!FinderMembershipService.directDesktopURL("file:///Volumes/test.txt", name: "test.txt", desktop: desktop), "same-name mounted volume is not a Desktop file")
+        require(!FinderMembershipService.directDesktopURL("file://remote/tmp/example-desktop/test.txt", name: "test.txt", desktop: desktop), "remote file URL rejected")
+        let scanRow = list([name, point, NSAppleEventDescriptor(string: "txt"), NSAppleEventDescriptor(boolean: false), NSAppleEventDescriptor(string: direct)])
+        let scan = list([NSAppleEventDescriptor(int32: 1), list([scanRow]), list([])])
+        let actual = try FinderMembershipService.decode(scan, desktop: desktop)
+        require(actual.items.first?.isDirectDesktopItem == true && actual.items.first?.finderURL == direct, "Finder scan preserves direct URL evidence")
         let malformedScan = list([NSAppleEventDescriptor(int32: 0), name, list([])])
         do { _ = try FinderMembershipService.decode(malformedScan); require(false, "non-list scan rows rejected") }
         catch {}
@@ -1070,6 +1079,9 @@ enum DesktopZonesSelfTest {
         require(applyScript.contains("observedPosition is not equal to"), "arrangement script verifies targets")
         require(applyScript.contains("number 7202"), "arrangement script preflights all source positions")
         require(applyScript.contains("number 7203"), "arrangement refuses active Finder sorting")
+        let guardedScript = FileArrangementExecutor.appleScript(items: undoItems,
+            expectedURLs: Dictionary(uniqueKeysWithValues: undoItems.map { ($0.name, "file:///test/" + $0.name) }))
+        require(guardedScript.contains("number 7205"), "coordinate writes check Finder object URL")
         require(applyScript.contains("number 7204"), "each write checks current source position")
         require(applyScript.contains("with timeout of 5 seconds"), "Finder writes bound each AppleEvent wait")
         require(
