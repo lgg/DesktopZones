@@ -14,6 +14,9 @@ enum DesktopZonesSelfTest {
         require(QuickHidePolicy.acceptsClick(count: 2, modified: false), "plain double click")
         require(QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: true, subrole: "AXDesktop"), "explicit desktop subrole")
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: false, subrole: "AXStandardWindow"), "ordinary window")
+        require(QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXLayoutArea", hasOrdinaryWindowAncestor: false, verifiedFinderDesktopLayer: true), "verified desktop layer fallback")
+        require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXImage", hasOrdinaryWindowAncestor: false, verifiedFinderDesktopLayer: true), "fallback rejects icons")
+        require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXLayoutArea", hasOrdinaryWindowAncestor: true, verifiedFinderDesktopLayer: true), "fallback rejects ordinary windows")
         require(QuickHidePolicy.snapshotScale(totalPixels: 128_000_000) == 0.5, "multi-display cover downsampling")
         require(QuickHidePolicy.snapshotScale(totalPixels: 0) == nil, "invalid pixel budget input")
         let preferenceSuite = "DesktopZonesGeneralTests." + UUID().uuidString

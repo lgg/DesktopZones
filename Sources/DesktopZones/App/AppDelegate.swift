@@ -361,6 +361,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch { NSAlert(error: error).runModal() }
     }
 
+    @objc func showDiagnostics() {
+        quickHide?.restore()
+        let topology = DisplayIdentity.topology
+        let screens = topology?.screens ?? []
+        let lines = [
+            "Desktop Zones diagnostic summary (no file names, paths or display UUIDs)",
+            "macOS: " + ProcessInfo.processInfo.operatingSystemVersionString,
+            "Displays: " + String(screens.count),
+            "Accessibility: " + (AXIsProcessTrusted() ? "granted" : "not granted"),
+            "Quick Hide gesture: " + (quickHide?.gestureEnabled == true ? "enabled" : "disabled"),
+            "Global shortcut: " + (quickHotKey.enabled ? general.shortcut.displayName : "disabled"),
+            "Finder integration: " + (fileOrganizationController?.isEnabled == true ? "enabled" : "disabled"),
+            "Multi-display Finder: " + (multiDisplayFinderEnabled ? "experimental enabled" : "disabled"),
+            "Pending recovery: " + (fileOrganizationController?.hasPendingRecovery == true ? "yes" : "no"),
+            "Layout writes blocked: " + (store?.writesBlocked == true ? "yes" : "no"),
+            "Layout save error: " + (store?.lastPersistenceError == nil ? "none" : "present"),
+            "Native drag tracking: " + (dragObserver.enabled ? "enabled" : "disabled"),
+            "Automatic organization: " + (desktopWatcher.running ? "enabled" : "disabled")
+        ] + screens.enumerated().map { index, screen in
+            "Display \(index + 1): \(Int(screen.width)) × \(Int(screen.height)) @ \(screen.scale)x, origin (\(Int(screen.x)), \(Int(screen.y)))"
+        }
+        let summary = lines.joined(separator: "\n")
+        let alert = NSAlert()
+        alert.messageText = L10n.text("Diagnostics")
+        alert.informativeText = summary
+        alert.addButton(withTitle: L10n.text("Close"))
+        alert.addButton(withTitle: L10n.text("Copy"))
+        alert.addButton(withTitle: L10n.text("Test Desktop Hit"))
+        let response = alert.runModal()
+        if response == .alertSecondButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(summary, forType: .string)
+        } else if response == .alertThirdButtonReturn {
+            let prompt = NSAlert()
+            prompt.messageText = L10n.text("Desktop hit diagnostic")
+            prompt.informativeText = L10n.text("After clicking Start, move the pointer over an empty part of the desktop. A local diagnostic result appears after three seconds. No file names are collected.")
+            prompt.addButton(withTitle: L10n.text("Start"))
+            prompt.addButton(withTitle: L10n.text("Cancel"))
+            guard prompt.runModal() == .alertFirstButtonReturn else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard self != nil, let primary = DisplayIdentity.primary, NSApp.modalWindow == nil else { return }
+                    let pointer = NSEvent.mouseLocation
+                    let point = CGPoint(x: pointer.x - primary.frame.minX, y: primary.frame.maxY - pointer.y)
+                    let hit = FinderDesktopHit.at(point)
+                    let result = NSAlert()
+                    result.messageText = L10n.text("Desktop hit diagnostic")
+                    if let hit {
+                        result.informativeText = "AX role: \(hit.role)\nAX subrole: \(hit.subrole ?? "none")\nDesktop ancestor: \(hit.desktopAncestor)\nDesktop layer: \(hit.verifiedDesktopLayer)\nOrdinary window: \(hit.ordinaryWindowAncestor)\nAccepted empty desktop: \(hit.isEmptyDesktop)"
+                    } else { result.informativeText = "No identifiable Finder accessibility element." }
+                    result.runModal()
+                }
+            }
+        }
+    }
+
     @objc func showGeneralSettings() {
         quickHide?.restore()
         let alert = NSAlert()

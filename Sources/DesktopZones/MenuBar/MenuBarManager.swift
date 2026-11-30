@@ -177,6 +177,9 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         let general = NSMenuItem(title: L10n.text("General Settings…"), action: #selector(AppDelegate.showGeneralSettings), keyEquivalent: "")
         general.target = target
         menu.addItem(general)
+        let diagnostics = NSMenuItem(title: L10n.text("Diagnostics…"), action: #selector(AppDelegate.showDiagnostics), keyEquivalent: "")
+        diagnostics.target = target
+        menu.addItem(diagnostics)
 
         let refreshWallpaperItem = NSMenuItem(
             title: L10n.text("Refresh Wallpaper"),

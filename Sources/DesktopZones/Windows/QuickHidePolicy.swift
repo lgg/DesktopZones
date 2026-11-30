@@ -8,6 +8,12 @@ enum QuickHidePolicy {
         return hasDesktopAncestor && ["AXLayoutArea", "AXScrollArea"].contains(role)
     }
 
+    static func acceptsDesktopLayerFallback(role: String, hasOrdinaryWindowAncestor: Bool,
+                                            verifiedFinderDesktopLayer: Bool) -> Bool {
+        verifiedFinderDesktopLayer && !hasOrdinaryWindowAncestor &&
+        ["AXLayoutArea", "AXScrollArea"].contains(role)
+    }
+
     static func snapshotScale(totalPixels: Double, budget: Double = 32_000_000) -> Double? {
         guard totalPixels.isFinite, budget.isFinite, totalPixels > 0, budget > 0 else { return nil }
         return min(1, sqrt(budget / totalPixels))

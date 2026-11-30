@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 
 @MainActor
 enum FinderDesktopHit {
@@ -7,11 +8,16 @@ enum FinderDesktopHit {
         let role: String
         let subrole: String?
         let desktopAncestor: Bool
+        let ordinaryWindowAncestor: Bool
+        let verifiedDesktopLayer: Bool
         var isEmptyDesktop: Bool {
-            QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktopAncestor, subrole: subrole)
+            QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktopAncestor, subrole: subrole) ||
+            QuickHidePolicy.acceptsDesktopLayerFallback(role: role, hasOrdinaryWindowAncestor: ordinaryWindowAncestor,
+                verifiedFinderDesktopLayer: verifiedDesktopLayer)
         }
         var isDesktopIcon: Bool {
-            desktopAncestor && ["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role)
+            (desktopAncestor || (verifiedDesktopLayer && !ordinaryWindowAncestor)) &&
+            ["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role)
         }
     }
 
@@ -30,16 +36,37 @@ enum FinderDesktopHit {
         let subrole = attribute(hit, kAXSubroleAttribute as CFString) as? String
         var ancestor: AXUIElement? = hit
         var desktop = false
+        var ordinaryWindow = false
         for _ in 0..<12 {
             guard let element = ancestor else { break }
             let role = attribute(element, kAXRoleAttribute as CFString) as? String
             let subrole = attribute(element, kAXSubroleAttribute as CFString) as? String
             if role == "AXDesktop" || subrole == "AXDesktop" { desktop = true; break }
+            if role == "AXWindow", subrole == "AXStandardWindow" || subrole == "AXDialog" { ordinaryWindow = true; break }
             guard let parent = attribute(element, kAXParentAttribute as CFString),
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
             ancestor = (parent as! AXUIElement)
         }
-        return Result(role: role, subrole: subrole, desktopAncestor: desktop)
+        return Result(role: role, subrole: subrole, desktopAncestor: desktop,
+            ordinaryWindowAncestor: ordinaryWindow,
+            verifiedDesktopLayer: !desktop && !ordinaryWindow && confirmsDesktopLayer(point: point, finderPID: pid))
+    }
+
+    /// Conservative fallback for versions exposing the desktop as a layout area
+    /// without AXDesktop. Accept only the frontmost visible window at the point,
+    /// owned by Finder and at the exact public desktop-icon layer.
+    private static func confirmsDesktopLayer(point: CGPoint, finderPID: pid_t) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return false }
+        let desktopLayer = Int(CGWindowLevelForKey(.desktopIconWindow))
+        for window in windows {
+            guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.contains(point),
+                  let alpha = window[kCGWindowAlpha as String] as? NSNumber, alpha.doubleValue > 0 else { continue }
+            guard let owner = window[kCGWindowOwnerPID as String] as? NSNumber,
+                  let layer = window[kCGWindowLayer as String] as? NSNumber else { return false }
+            return owner.int32Value == finderPID && layer.intValue == desktopLayer
+        }
+        return false
     }
 
     private static func attribute(_ element: AXUIElement, _ name: CFString) -> CFTypeRef? {

@@ -21,6 +21,14 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
+        "Diagnostics": "Диагностика",
+        "Diagnostics…": "Диагностика…",
+        "Close": "Закрыть",
+        "Copy": "Копировать",
+        "Test Desktop Hit": "Проверить определение рабочего стола",
+        "Desktop hit diagnostic": "Диагностика определения рабочего стола",
+        "After clicking Start, move the pointer over an empty part of the desktop. A local diagnostic result appears after three seconds. No file names are collected.": "После нажатия «Начать» наведи курсор на пустой участок рабочего стола. Через три секунды появится локальный результат диагностики. Имена файлов не собираются.",
+        "Start": "Начать",
         "Archive Unresolved Operation…": "Архивировать прерванную операцию…",
         "Archive unresolved operation?": "Архивировать незавершённую операцию?",
         "No icon positions will be changed. The pending journal and active Undo will be archived, not deleted. Use only if recovery is impossible or you have manually restored your layout.": "Координаты значков не изменятся. Журнал и активная запись отмены будут архивированы, а не удалены. Используй только если восстановление невозможно или раскладка уже восстановлена вручную.",
