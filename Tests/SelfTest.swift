@@ -1388,7 +1388,7 @@ enum DesktopZonesSelfTest {
         require(!FinderMembershipService.scanScriptWithSelection.contains("set desktop position"), "selection scan is read only")
         require(!FinderMembershipService.scanScript.contains("set desktop position"), "membership scan is read only")
         require(FinderMembershipService.scanScript.contains("with timeout of 5 seconds"), "Finder scan bounds each AppleEvent wait")
-        require(FinderMembershipService.scanScriptWithSelection.contains("with timeout of 1 seconds") &&
+        require(FinderMembershipService.scanScriptWithSelection.contains("with timeout of 1 second") &&
             FinderMembershipService.scanScriptWithSelection.contains("(count of itemNames) > 256"),
             "native drag uses tighter read budget")
         require(FinderMembershipService.scanScript.contains("itemNamesAfter is not equal to itemNames"),
@@ -1494,7 +1494,14 @@ enum DesktopZonesSelfTest {
             expectedURLs: Dictionary(uniqueKeysWithValues: undoItems.map { ($0.name, "file:///test/" + $0.name) }))
         require(guardedScript.contains("number 7205"), "coordinate writes check Finder object URL")
         require(guardedScript.contains("considering case, diacriticals"), "URL verification is case and diacritic sensitive")
-        require(applyScript.contains("writeStarted") && applyScript.contains("number 7210"), "coordinate writes check elapsed time between writes")
+        require(applyScript.contains("operationStarted") && applyScript.contains("number 7210"), "coordinate operation uses one elapsed budget")
+        require(applyScript.contains("Finder preflight time budget exceeded.") &&
+            applyScript.contains("Finder verification time budget exceeded."), "preflight and verification also check budget")
+        require(FinderMembershipService.scanScriptWithSelection.contains("(count of selectionBefore) > 256") &&
+            FinderMembershipService.scanScriptWithSelection.contains("(count of selectionAfter) > 256"),
+            "selection reads capped before enumeration")
+        require(FileArrangementExecutor.appleScript(items: undoItems, expectedURLs: ["unrelated": "file:///test/unrelated"]).contains("7207"),
+            "partial or unrelated expected URL map is invalid")
         require(applyScript.contains("number 7204"), "each write checks current source position")
         require(applyScript.contains("with timeout of 5 seconds"), "Finder writes bound each AppleEvent wait")
         require(

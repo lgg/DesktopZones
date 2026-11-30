@@ -87,3 +87,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Exercise build/install success, interruption and an unexpected output directory or symlink on an approved macOS runner. Check rollback paths are retained on ambiguous publication. Verify icon/ZIP publication, instance lock permissions and duplicate instance refusal. No packaging script has run during the source freeze.
 
 - During a zone move/resize trigger same-topology refresh; verify it does not cancel the gesture. Change monitor topology mid-drag and verify cancellation. Refresh a collapsed zone between clicks and a locked drop strip during a drag. Confirm a queued drop is discarded on session/Space change even if the topology and zone values return to their prior state.
+
+- Exercise large Finder selections, slow preflight and slow verification. Confirm the shared elapsed budget refuses subsequent work and preserves the journal after any possible write. Check that temporary unavailable/unverified Finder objects do not archive Undo; a confirmed moved icon can still invalidate Undo. Verify AppleScript syntax on the supported SDK before enabling native operations.

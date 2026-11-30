@@ -309,11 +309,12 @@ final class FinderMembershipService {
     nonisolated static let scanScript = """
     with timeout of 5 seconds
     tell application "Finder"
+        set scanStarted to current date
         set viewOptions to icon view options of container window of desktop
         set metricsBefore to {icon size of viewOptions, text size of viewOptions, (label position of viewOptions is equal to bottom), shows item info of viewOptions, (arrangement of viewOptions is equal to (not arranged))}
         set itemNames to name of every item of desktop
         if (count of itemNames) > 4096 then error "Desktop item limit exceeded." number 7209
-        set scanStarted to current date
+        if ((current date) - scanStarted) > 15 then error "Desktop scan time budget exceeded." number 7210
         set resultRows to {}
         set failureRows to {}
         repeat with itemNameReference in itemNames
@@ -351,6 +352,7 @@ final class FinderMembershipService {
         set viewOptions to icon view options of container window of desktop
         set metricsAfter to {icon size of viewOptions, text size of viewOptions, (label position of viewOptions is equal to bottom), shows item info of viewOptions, (arrangement of viewOptions is equal to (not arranged))}
         if metricsBefore is not equal to metricsAfter then error "Finder desktop view options changed during scan." number 7208
+        if ((current date) - scanStarted) > 15 then error "Desktop scan time budget exceeded." number 7210
         return {count of itemNames, resultRows, failureRows, metricsBefore}
     end tell
     end timeout
@@ -361,16 +363,23 @@ final class FinderMembershipService {
     nonisolated static var scanScriptWithSelection: String {
         let selectionBefore = """
         set selectedURLsBefore to {}
-        repeat with selectedItem in (get selection)
+        set selectionBefore to (get selection)
+        if (count of selectionBefore) > 256 then error "Finder selection limit exceeded." number 7209
+        repeat with selectedItem in selectionBefore
+            if ((current date) - scanStarted) > 15 then error "Finder selection scan time budget exceeded." number 7210
             set end of selectedURLsBefore to (URL of (contents of selectedItem)) as text
         end repeat
         set itemNames to name of every item of desktop
         """
         let selectionAfter = """
         set selectedURLsAfter to {}
-        repeat with selectedItem in (get selection)
+        set selectionAfter to (get selection)
+        if (count of selectionAfter) > 256 then error "Finder selection limit exceeded." number 7209
+        repeat with selectedItem in selectionAfter
+            if ((current date) - scanStarted) > 15 then error "Finder selection scan time budget exceeded." number 7210
             set end of selectedURLsAfter to (URL of (contents of selectedItem)) as text
         end repeat
+        if ((current date) - scanStarted) > 15 then error "Finder selection scan time budget exceeded." number 7210
         considering case, diacriticals, expansion, hyphens, punctuation and white space
             if selectedURLsBefore is not equal to selectedURLsAfter then error "Finder selection changed during scan." number 7206
         end considering
@@ -378,7 +387,7 @@ final class FinderMembershipService {
         """
         return scanScript.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)
             .replacingOccurrences(of: "return {count of itemNames, resultRows, failureRows, metricsBefore}", with: selectionAfter)
-            .replacingOccurrences(of: "with timeout of 5 seconds", with: "with timeout of 1 seconds")
+            .replacingOccurrences(of: "with timeout of 5 seconds", with: "with timeout of 1 second")
             .replacingOccurrences(of: "(count of itemNames) > 4096", with: "(count of itemNames) > 256")
             .replacingOccurrences(of: "scanStarted) > 15", with: "scanStarted) > 1")
     }

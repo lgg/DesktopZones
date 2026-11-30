@@ -151,3 +151,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Overlay and queued-drop lifecycle review
 - Passive refresh preserves active edit gestures when the actual display topology has not changed. Topology changes discard old presentation and cancel interactions. Collapsed/title and locked drop views are reused instead of replaced on every refresh; accessibility expansion reports its actual result. Deferred file drops carry a generation so a Space/session/mode change cannot resurrect an old queued action. Locked drop targets disappear while a Finder operation is active. No native run.
+
+### Finder request budget and Undo provenance audit
+- Scan time budget now includes view/options and selection stages; selected-item counts are bounded before URL enumeration. Coordinate AppleScript uses a single elapsed budget across preflight, writes and verification rather than a write-only timer. It rejects incomplete URL maps and unsupported view metrics before compilation; decoder and journal item counts are bounded. Temporarily missing/unverified Finder objects no longer quarantine an otherwise valid Undo. These are cooperative checks between events, not a hard interruption of an in-progress AppleEvent. Added source regressions; no execution.

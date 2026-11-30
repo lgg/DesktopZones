@@ -46,7 +46,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
     /// Restore the pre-operation state only if each affected icon is still at
     /// either endpoint. Unknown positions may be deliberate user changes.
     func recoveryMoves(observed: [FinderDesktopEntry], metrics: FinderIconMetrics? = nil) throws -> [FileArrangementUndoItem] {
-        guard isValid, Set(observed.map(\.name)).count == observed.count,
+        guard isValid, observed.count <= 4096, FileMembershipSnapshot.unambiguousNames(observed.map(\.name)),
               observed.allSatisfy(\.hasValidPosition) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }

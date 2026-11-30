@@ -20,7 +20,7 @@ struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
 
     var isValidForWrites: Bool {
         let identities = items.compactMap(\.identity)
-        return version == Self.currentVersion && !items.isEmpty &&
+        return version == Self.currentVersion && (1...4096).contains(items.count) &&
             FileMembershipSnapshot.unambiguousNames(items.map(\.name)) && identities.count == items.count &&
             Set(identities).count == identities.count && identities.allSatisfy(\.isValid) &&
             (topology?.isValid ?? true) &&
@@ -411,6 +411,14 @@ final class FileArrangementExecutor {
         }
         try validateContext()
         try verifyIdentities(document.items)
+        let affected = Set(document.items.map(\.name))
+        let direct = snapshot.outsideItems.filter { affected.contains($0.name) && $0.isDirectDesktopItem && $0.finderURL != nil }
+        guard direct.count == affected.count else {
+            // Finder can temporarily omit items or return an unverified URL
+            // while an iCloud Desktop or volume is reconnecting. Do not
+            // quarantine a useful Undo based on incomplete object evidence.
+            throw PersistentMembershipError.conflict(["Undo includes missing or unverified Finder objects. Restore Desktop access and retry."])
+        }
         let issues = Self.undoStaleness(document: document, observed: snapshot.outsideItems)
         try checkedTopology(baseline)
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
@@ -739,7 +747,9 @@ final class FileArrangementExecutor {
             end considering
             """
         }
-        guard !items.isEmpty, FileMembershipSnapshot.unambiguousNames(items.map(\.name)),
+        guard (1...4096).contains(items.count), FileMembershipSnapshot.unambiguousNames(items.map(\.name)),
+              expectedURLs.isEmpty || Set(expectedURLs.keys) == Set(items.map(\.name)),
+              metrics == nil || metrics?.supportsCoordinateWrites == true,
               items.allSatisfy({
             PersistentMembershipStore.isSafeName($0.name) &&
             $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
@@ -747,6 +757,7 @@ final class FileArrangementExecutor {
         }) else { return "error \"Invalid coordinate transaction.\" number 7207" }
         let preflight = items.map {
             """
+            if ((current date) - operationStarted) > 15 then error "Finder preflight time budget exceeded." number 7210
             \(checkURL($0))
             set observedOriginalPosition to desktop position of item \(quote($0.name)) of desktop
                 if observedOriginalPosition is not equal to {\($0.originalPosition[0]), \($0.originalPosition[1])} then error "Finder positions changed after the preview. No positions were changed." number 7202
@@ -754,7 +765,7 @@ final class FileArrangementExecutor {
         }.joined(separator: "\n        ")
         let writes = items.filter { $0.originalPosition != $0.targetPosition }.map {
             """
-            if ((current date) - writeStarted) > 15 then error "Finder write time budget exceeded." number 7210
+            if ((current date) - operationStarted) > 15 then error "Finder write time budget exceeded." number 7210
             \(viewCheck)
             \(checkURL($0))
             if desktop position of item \(quote($0.name)) of desktop is not equal to {\($0.originalPosition[0]), \($0.originalPosition[1])} then error "Finder position changed during arrangement." number 7204
@@ -763,6 +774,7 @@ final class FileArrangementExecutor {
         }.joined(separator: "\n        ")
         let checks = items.map {
             """
+            if ((current date) - operationStarted) > 15 then error "Finder verification time budget exceeded." number 7210
             \(checkURL($0))
             set observedPosition to desktop position of item \(quote($0.name)) of desktop
                     if observedPosition is not equal to {\($0.targetPosition[0]), \($0.targetPosition[1])} then error "Finder did not keep a planned desktop position." number 7201
@@ -772,17 +784,19 @@ final class FileArrangementExecutor {
         return """
         with timeout of 5 seconds
         tell application "Finder"
+            set operationStarted to current date
             set desktopArrangement to arrangement of icon view options of container window of desktop
             if desktopArrangement is not equal to (not arranged) then error "Disable Finder Sort By and Snap to Grid before arranging icons." number 7203
             \(viewCheck)
             \(preflight)
             \(viewCheck)
-            set writeStarted to current date
             \(writes)
+            if ((current date) - operationStarted) > 15 then error "Finder write time budget exceeded." number 7210
             delay 0.8
             \(viewCheck)
             set observedRows to {}
             \(checks)
+            if ((current date) - operationStarted) > 15 then error "Finder verification time budget exceeded." number 7210
             return observedRows
         end tell
         end timeout
@@ -797,7 +811,7 @@ final class FileArrangementExecutor {
     }
 
     static func decode(_ descriptor: NSAppleEventDescriptor) throws -> [FinderDesktopEntry] {
-        guard descriptor.descriptorType == typeAEList else {
+        guard descriptor.descriptorType == typeAEList, (0...4096).contains(descriptor.numberOfItems) else {
             throw FileOrganizationError.malformedFinderResult
         }
         var items: [FinderDesktopEntry] = []
