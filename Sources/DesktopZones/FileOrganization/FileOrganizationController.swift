@@ -120,7 +120,7 @@ final class FileOrganizationController {
             guard refreshed == preview else {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview."])
             }
-            let result = try executor.apply(refreshed, expectedIdentities: expected) { try self.ensureCurrent(zones) }
+            let result = try await executor.apply(refreshed, expectedIdentities: expected) { try self.ensureCurrent(zones) }
             showReport(title: L10n.text("Zone Arrangement Result"), text: result.report)
             onStateChanged?()
         }
@@ -216,7 +216,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
             }
             try ensureCurrent(zones)
-            let result = try executor.apply(refreshedPreview, expectedIdentities: expected) {
+            let result = try await executor.apply(refreshedPreview, expectedIdentities: expected) {
                 try self.ensureCurrent(zones)
                 try self.persistentGroups.requireBaseline(groupBaseline)
             }
@@ -262,7 +262,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
             }
             try ensureCurrent(zones)
-            let result = try executor.apply(refreshed, expectedIdentities: expected) {
+            let result = try await executor.apply(refreshed, expectedIdentities: expected) {
                 try self.ensureCurrent(zones)
                 try self.persistentGroups.requireBaseline(groupBaseline)
             }
@@ -320,7 +320,7 @@ final class FileOrganizationController {
                 $0.targetPosition.count == 2 && rect.contains(CGPoint(x: $0.targetPosition[0], y: $0.targetPosition[1]))
             }) else { throw PersistentMembershipError.invalidDocument }
             let groupChange = try persistentGroups.prepareExplicit(identities, targetID: targetID, expectedBaseline: groupBaseline)
-            _ = try executor.apply(refreshed, expectedIdentities: expected, groupChange: groupChange) {
+            _ = try await executor.apply(refreshed, expectedIdentities: expected, groupChange: groupChange) {
                 try self.ensureCurrent(zones)
                 try self.persistentGroups.requireBaseline(groupBaseline)
             }
@@ -342,7 +342,7 @@ final class FileOrganizationController {
         guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
         guard preview.moves.contains(where: { $0.originalPosition != $0.targetPosition }) else { return }
         try ensureCurrent(zones)
-        _ = try executor.apply(preview, expectedIdentities: expected) {
+        _ = try await executor.apply(preview, expectedIdentities: expected) {
             guard stillAllowed() else { throw CancellationError() }
             try self.ensureCurrent(zones)
             try self.persistentGroups.requireBaseline(groupBaseline)
@@ -443,7 +443,7 @@ final class FileOrganizationController {
                     finderItemCount: latest.finderItemCount, failures: latest.failures, iconMetrics: latest.iconMetrics)
                 let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
                 guard refreshedPreview == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
-                let result = try executor.apply(refreshedPreview, expectedIdentities: reflowIdentities) { try self.ensureCurrent(zones) }
+                let result = try await executor.apply(refreshedPreview, expectedIdentities: reflowIdentities) { try self.ensureCurrent(zones) }
                 resizeReflowSession = nil
                 reflowTopology = nil
                 reflowIdentities.removeAll()
@@ -469,13 +469,14 @@ final class FileOrganizationController {
             alert.addButton(withTitle: L10n.text("Archive"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
+            try checkOperationContext()
             try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: expectedUndo)
         }
         onStateChanged?()
     }
 
     func recoverInterruptedOperation() {
-        perform(allowDuringReflow: true, allowPendingRecovery: true) {
+        performAsync(allowDuringReflow: true, allowPendingRecovery: true) { [self] in
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
             let expected = try executor.pendingBaseline()
             let expectedUndo = try executor.undoStateForArchive()
@@ -490,7 +491,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Session or display configuration changed."])
             }
             try checkOperationContext()
-            let result = try executor.recoverPending(expected: expected, expectedUndo: expectedUndo) {
+            let result = try await executor.recoverPending(expected: expected, expectedUndo: expectedUndo) {
                 try self.checkOperationContext()
                 guard self.settings.isEnabled, self.canRecover?() == true,
                       self.currentTopology?() == baseline else {
@@ -503,8 +504,7 @@ final class FileOrganizationController {
     }
 
     func undo() {
-        defer { onStateChanged?() }
-        perform {
+        performAsync { [self] in
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
             let expected = try executor.undoBaseline()
             let alert = NSAlert()
@@ -517,7 +517,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Display configuration changed."])
             }
             try checkOperationContext()
-            let result = try executor.undo(expected: expected) {
+            let result = try await executor.undo(expected: expected) {
                 try self.checkOperationContext()
                 guard self.settings.isEnabled, self.currentTopology?() == baseline,
                       self.currentZones?() != nil else {
@@ -592,6 +592,8 @@ final class FileOrganizationController {
         defer { performingOperation = false; operationTopology = nil; operationGeneration = nil; onStateChanged?() }
         do {
             try operation()
+        } catch is CancellationError {
+            // Modal confirmation belonged to an obsolete context.
         } catch {
             NSAlert(error: error).runModal()
         }

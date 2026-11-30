@@ -134,12 +134,13 @@ final class FileArrangementExecutor {
     }
 
     func recoverPending(expected: Data, expectedUndo: Data? = nil,
-                        validateContext: () throws -> Void = {}) throws -> FileArrangementExecutionResult {
+                        validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
         guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
         let transaction = try JSONDecoder().decode(PendingFinderTransaction.self, from: expected)
         guard transaction.isValid else { throw FileOrganizationError.invalidUndoSnapshot }
+        try validateContext()
         try verifyActiveUndo(for: transaction)
         if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
         if let provider = topologyProvider {
@@ -148,7 +149,7 @@ final class FileArrangementExecutor {
             }
         }
         try verifyIdentities(transaction.document.items)
-        let snapshot = try FinderMembershipService().scan(zones: [])
+        let snapshot = try await FinderMembershipService().scanAsync(zones: [])
         guard snapshot.isComplete else { throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"]) }
         let affectedNames = Set(transaction.document.items.map(\.name))
         guard snapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem) else {
@@ -164,7 +165,7 @@ final class FileArrangementExecutor {
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
         if !moves.isEmpty {
-            _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics) {
+            _ = try await execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics) {
                 try validateContext()
                 try self.requireUndoBytes(expectedUndo)
                 guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
@@ -175,7 +176,7 @@ final class FileArrangementExecutor {
         // endpoints. A successful subset of writes is not proof of full recovery.
         try checkedTopology(transaction.document.topology)
         try verifyIdentities(transaction.document.items)
-        let finalSnapshot = try FinderMembershipService().scan(zones: [])
+        let finalSnapshot = try await FinderMembershipService().scanAsync(zones: [])
         guard finalSnapshot.isComplete, finalSnapshot.iconMetrics == metrics,
               finalSnapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem),
               try transaction.recoveryMoves(observed: finalSnapshot.outsideItems, metrics: metrics).isEmpty else {
@@ -223,8 +224,10 @@ final class FileArrangementExecutor {
 
     func apply(_ preview: FileArrangementPreview, expectedIdentities: [String: DesktopFileIdentity],
                groupChange: PersistentGroupTransition? = nil,
-               validateContext: () throws -> Void = {}) throws -> FileArrangementExecutionResult {
+               validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
         try requireNoPendingRecovery()
+        try validateContext()
+        let initialUndo = try ManagedStateFile.read(undoURL)
         let topology = topologyProvider?()
         guard topologyProvider == nil || topology != nil else { throw FileOrganizationError.invalidUndoSnapshot }
         guard preview.warnings.isEmpty else {
@@ -246,8 +249,10 @@ final class FileArrangementExecutor {
               items.allSatisfy({ !$0.name.isEmpty && $0.originalPosition.count == 2 && $0.targetPosition.count == 2 }) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
-        let verified = try preflight(items: items, topology: topology, action: "ARRANGE", expectedMetrics: preview.iconMetrics)
+        let verified = try await preflight(items: items, topology: topology, action: "ARRANGE", expectedMetrics: preview.iconMetrics)
         try validateContext()
+        try requireNoPendingRecovery()
+        try requireUndoBytes(initialUndo)
         if let groupChange {
             guard groupChange.isValid(for: Set(expectedIdentities.values)) else { throw FileOrganizationError.invalidUndoSnapshot }
             try groupStore.requireTransitionSource(groupChange)
@@ -261,7 +266,7 @@ final class FileArrangementExecutor {
         // Keep the preceding verified undo instead of silently replacing the
         // only recovery snapshot on the next attempted arrangement.
         var previousUndo: FileArrangementUndoDocument?
-        var expectedUndoBytes = try ManagedStateFile.read(undoURL)
+        var expectedUndoBytes = initialUndo
         if let bytes = expectedUndoBytes {
             if let previous = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes), previous.isValidForWrites {
                 previousUndo = previous
@@ -285,12 +290,13 @@ final class FileArrangementExecutor {
         let journal = try writePending(transaction)
         do {
             try requireUndoBytes(expectedUndoBytes)
-            let result = try execute(items: items, action: "ARRANGE", topology: topology, expectedMetrics: document.iconMetrics) {
+            let result = try await execute(items: items, action: "ARRANGE", topology: topology, expectedMetrics: document.iconMetrics) {
                 try validateContext()
                 try self.requireUndoBytes(expectedUndoBytes)
                 guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let groupChange { try self.groupStore.requireTransitionSource(groupChange) }
             }
+            try validateContext()
             try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if let groupChange { try groupStore.applyTransition(groupChange) }
@@ -304,12 +310,13 @@ final class FileArrangementExecutor {
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
     }
 
-    func undo(expected: Data? = nil, validateContext: () throws -> Void = {}) throws -> FileArrangementExecutionResult {
+    func undo(expected: Data? = nil, validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
         let baselineBytes = try undoBaseline()
         if let expected, baselineBytes != expected {
             throw PersistentMembershipError.conflict(["The Undo record changed after confirmation was opened."])
         }
         let document = try JSONDecoder().decode(FileArrangementUndoDocument.self, from: baselineBytes)
+        try validateContext()
         guard document.isValidForWrites else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
@@ -321,7 +328,7 @@ final class FileArrangementExecutor {
             }
         }
         try verifyIdentities(document.items)
-        let snapshot = try FinderMembershipService().scan(zones: [])
+        let snapshot = try await FinderMembershipService().scanAsync(zones: [])
         guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
@@ -332,6 +339,8 @@ final class FileArrangementExecutor {
               metrics.supportsCoordinateWrites || document.items.allSatisfy({ $0.originalPosition == $0.targetPosition }) else {
             throw PersistentMembershipError.conflict(["Restore the original Finder view options before Undo."])
         }
+        try validateContext()
+        try verifyIdentities(document.items)
         let issues = Self.undoStaleness(document: document, observed: snapshot.outsideItems)
         try checkedTopology(baseline)
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
@@ -347,7 +356,7 @@ final class FileArrangementExecutor {
             FileArrangementUndoItem(name: $0.name, originalPosition: $0.targetPosition,
                 targetPosition: $0.originalPosition, identity: $0.identity)
         }
-        let verified = try preflight(items: reversed, topology: baseline, action: "UNDO", expectedMetrics: document.iconMetrics)
+        let verified = try await preflight(items: reversed, topology: baseline, action: "UNDO", expectedMetrics: document.iconMetrics)
         try validateContext()
         let pending = FileArrangementUndoDocument(version: document.version,
             createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: baseline,
@@ -359,12 +368,13 @@ final class FileArrangementExecutor {
         let journal = try writePending(transaction)
         do {
             try requireUndoBytes(baselineBytes)
-            let result = try execute(items: reversed, action: "UNDO", topology: pending.topology, expectedMetrics: pending.iconMetrics) {
+            let result = try await execute(items: reversed, action: "UNDO", topology: pending.topology, expectedMetrics: pending.iconMetrics) {
                 try validateContext()
                 try self.requireUndoBytes(baselineBytes)
                 guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let change = pending.groupChange { try self.groupStore.requireTransitionSource(change) }
             }
+            try validateContext()
             try requireUndoBytes(baselineBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if let change = pending.groupChange { try groupStore.applyTransition(change) }
@@ -463,10 +473,10 @@ final class FileArrangementExecutor {
 
     @discardableResult
     private func preflight(items: [FileArrangementUndoItem], topology: LayoutTopology?, action: String,
-                           expectedMetrics: FinderIconMetrics? = nil) throws -> VerifiedPreflight {
+                           expectedMetrics: FinderIconMetrics? = nil) async throws -> VerifiedPreflight {
         try checkedTopology(topology)
         try verifyIdentities(items)
-        let snapshot = try FinderMembershipService().scan(zones: [])
+        let snapshot = try await FinderMembershipService().scanAsync(zones: [])
         guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
@@ -535,13 +545,47 @@ final class FileArrangementExecutor {
         action: String,
         topology: LayoutTopology?,
         expectedMetrics: FinderIconMetrics?,
-        authorizeWrite: () throws -> Void
-    ) throws -> FileArrangementExecutionResult {
+        authorizeWrite: @MainActor () throws -> Void
+    ) async throws -> FileArrangementExecutionResult {
         let finderPID = try FinderMembershipService.runningFinderPID()
-        let before = try preflight(items: items, topology: topology, action: action, expectedMetrics: expectedMetrics)
+        let before = try await preflight(items: items, topology: topology, action: action, expectedMetrics: expectedMetrics)
+        try authorizeWrite()
         guard try FinderMembershipService.runningFinderPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
         }
+        // Compile/execute in one synchronous authorization boundary. The
+        // background reader is idle; no other script or descriptor crosses it.
+        let observed = try executeAuthorizedScript(items: items, before: before, topology: topology,
+            finderPID: finderPID, authorizeWrite: authorizeWrite)
+        guard try FinderMembershipService.runningFinderPID() == finderPID else {
+            throw FileOrganizationError.finder(message: "Finder restarted during coordinate writes.", number: nil)
+        }
+        guard observed.count == items.count,
+              FileMembershipSnapshot.unambiguousNames(observed.map(\.name)) else {
+            throw FileOrganizationError.malformedFinderResult
+        }
+        let observedPositions = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
+        guard items.allSatisfy({ observedPositions[$0.name] == $0.targetPosition }) else {
+            throw FileOrganizationError.malformedFinderResult
+        }
+        let final = try await FinderMembershipService().scanAsync(zones: [])
+        guard final.isComplete, final.iconMetrics == before.metrics else { throw FileOrganizationError.malformedFinderResult }
+        let conflicts = Self.postflightConflicts(items: items, before: before.entries, after: final.outsideItems)
+        guard conflicts.isEmpty else { throw FileOrganizationError.unsafePreview(conflicts) }
+        guard try FinderMembershipService.runningFinderPID() == finderPID else {
+            throw FileOrganizationError.finder(message: "Finder restarted during verification.", number: nil)
+        }
+        try verifyIdentities(items)
+        try checkedTopology(topology)
+        try authorizeWrite()
+        let affected = Set(items.map(\.name))
+        return FileArrangementExecutionResult(action: action, items: final.outsideItems.filter { affected.contains($0.name) })
+    }
+
+    /// Detect collateral changes without silently moving unrelated icons back.
+    private func executeAuthorizedScript(items: [FileArrangementUndoItem], before: VerifiedPreflight,
+                                         topology: LayoutTopology?, finderPID: pid_t,
+                                         authorizeWrite: @MainActor () throws -> Void) throws -> [FinderDesktopEntry] {
         // Never automatically roll back by name inside AppleScript: a file may
         // have been replaced mid-operation. The journal allows verified recovery.
         let changesCoordinates = items.contains { $0.originalPosition != $0.targetPosition }
@@ -556,6 +600,7 @@ final class FileArrangementExecutor {
         try authorizeWrite()
         try checkedTopology(topology)
         try verifyIdentities(items)
+        try authorizeWrite()
         guard try FinderMembershipService.runningFinderPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
         }
@@ -571,32 +616,9 @@ final class FileArrangementExecutor {
             }
             observed = try Self.decode(descriptor)
         }
-        guard try FinderMembershipService.runningFinderPID() == finderPID else {
-            throw FileOrganizationError.finder(message: "Finder restarted during coordinate writes.", number: nil)
-        }
-        guard observed.count == items.count,
-              FileMembershipSnapshot.unambiguousNames(observed.map(\.name)) else {
-            throw FileOrganizationError.malformedFinderResult
-        }
-        let observedPositions = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
-        guard items.allSatisfy({ observedPositions[$0.name] == $0.targetPosition }) else {
-            throw FileOrganizationError.malformedFinderResult
-        }
-        let final = try FinderMembershipService().scan(zones: [])
-        guard final.isComplete, final.iconMetrics == before.metrics else { throw FileOrganizationError.malformedFinderResult }
-        let conflicts = Self.postflightConflicts(items: items, before: before.entries, after: final.outsideItems)
-        guard conflicts.isEmpty else { throw FileOrganizationError.unsafePreview(conflicts) }
-        guard try FinderMembershipService.runningFinderPID() == finderPID else {
-            throw FileOrganizationError.finder(message: "Finder restarted during verification.", number: nil)
-        }
-        try verifyIdentities(items)
-        try checkedTopology(topology)
-        try authorizeWrite()
-        let affected = Set(items.map(\.name))
-        return FileArrangementExecutionResult(action: action, items: final.outsideItems.filter { affected.contains($0.name) })
+        return observed
     }
 
-    /// Detect collateral changes without silently moving unrelated icons back.
     /// The caller retains the journal if the environment changes mid-operation.
     static func postflightConflicts(items: [FileArrangementUndoItem], before: [FinderDesktopEntry],
                                     after: [FinderDesktopEntry]) -> [String] {

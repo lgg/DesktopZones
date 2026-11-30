@@ -73,3 +73,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify asynchronous read-only/preview responsiveness, cancellation on Space/display/session changes, and disabling automatic organization while a scan runs. Confirm serial AppleScript behavior and Automation permission attribution on supported macOS versions. A cancelled read must drain before any new transaction starts. Native drag and executor write scans are still synchronous at this checkpoint.
 
 - Verify short native drags ending before baseline return do not save groups; longer drags remain responsive, and a second gesture, key, permission loss, or Space change discards the first scan. Check resize preview/rescan cancellation preserves the captured session. Verify no overlapping AppleScript reads after cancellation.
+
+- Verify cancellation during initial/preflight/postflight reads for Arrange, Undo and Recovery; ensure state is unchanged before journal publication, and pending recovery is retained after publication. Check CLI acceptance exit status and Automation permissions. Measure the remaining synchronous write-script interval separately.

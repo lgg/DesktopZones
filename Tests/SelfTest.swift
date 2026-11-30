@@ -6,7 +6,7 @@ import Darwin
 @main
 enum DesktopZonesSelfTest {
     @MainActor
-    static func main() throws {
+    static func main() async throws {
         var readGate = FinderReadGate()
         require(readGate.acquire() && readGate.isOccupied, "first Finder scan reserves slot")
         require(!readGate.acquire(), "overlapping Finder scan refused")
@@ -663,7 +663,7 @@ enum DesktopZonesSelfTest {
         try testExternalLayoutChange()
         try testLayoutBackupRestore()
         try testFinderDescriptorDecoding()
-        try testChangedRecoveryConfirmation()
+        try await testChangedRecoveryConfirmation()
         try testManagedStateSafety()
         testAppearancePersistence()
         testFileOrganizationCore()
@@ -723,8 +723,8 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
-    private static func testChangedRecoveryConfirmation() throws {
-        try withTemporaryLayout { url in
+    private static func testChangedRecoveryConfirmation() async throws {
+        try await withTemporaryLayoutAsync { url in
             let executor = FileArrangementExecutor(undoURL: url)
             let pending = url.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
             let first = Data("original".utf8)
@@ -735,23 +735,23 @@ enum DesktopZonesSelfTest {
             try Data("new Undo".utf8).write(to: url)
             do { try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: undoBefore); require(false, "stale Undo archive refused") }
             catch {}
-            do { _ = try executor.recoverPending(expected: expected, expectedUndo: undoBefore); require(false, "stale Undo recovery refused before Finder") }
+            do { _ = try await executor.recoverPending(expected: expected, expectedUndo: undoBefore); require(false, "stale Undo recovery refused before Finder") }
             catch {}
             try replacement.write(to: pending)
             do { try executor.archiveUnrecoverablePending(expected: expected); require(false, "stale archive refused") }
             catch {}
-            do { _ = try executor.recoverPending(expected: expected); require(false, "stale recovery refused before Finder") }
+            do { _ = try await executor.recoverPending(expected: expected); require(false, "stale recovery refused before Finder") }
             catch {}
             let persisted = try Data(contentsOf: pending)
             require(persisted == replacement, "changed journal preserved")
         }
-        try withTemporaryLayout { url in
+        try await withTemporaryLayoutAsync { url in
             let executor = FileArrangementExecutor(undoURL: url)
             try Data("original".utf8).write(to: url)
             let expected = try executor.undoBaseline()
             let replacement = Data("changed".utf8)
             try replacement.write(to: url)
-            do { _ = try executor.undo(expected: expected); require(false, "stale undo refused before Finder") }
+            do { _ = try await executor.undo(expected: expected); require(false, "stale undo refused before Finder") }
             catch {}
             let persisted = try Data(contentsOf: url)
             require(persisted == replacement, "changed undo preserved")
@@ -1665,6 +1665,15 @@ enum DesktopZonesSelfTest {
         require(preview.isEnabled, "Preview Finder integration opt-in persists")
         preview.groupByType = true
         require(preview.groupByType, "Preview type grouping preference persists")
+    }
+
+    @MainActor
+    private static func withTemporaryLayoutAsync(_ body: @MainActor (URL) async throws -> Void) async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await body(directory.appendingPathComponent("layout.json"))
     }
 
     private static func withTemporaryLayout(_ body: (URL) throws -> Void) throws {

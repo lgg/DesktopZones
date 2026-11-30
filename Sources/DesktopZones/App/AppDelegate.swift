@@ -1005,49 +1005,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return finishAcceptance(command: command, report: "BLOCKED: Finder coordinates require one identified display", status: 2)
         }
 
-        let report: String
-        var successful = true
-        do {
-            guard settings.isEnabled else {
-                throw FileOrganizationError.disabled
+        Task { @MainActor [self] in
+            let report: String
+            var successful = true
+            do {
+                guard settings.isEnabled else {
+                    throw FileOrganizationError.disabled
+                }
+                let executor = FileArrangementExecutor()
+                executor.topologyProvider = { DisplayIdentity.topology == baseline ? baseline : nil }
+                switch command {
+                case "--preview-scan-and-quit":
+                    let snapshot = try await FinderMembershipService().scanAsync(zones: zones)
+                    report = snapshot.report
+                    successful = snapshot.isComplete
+                case "--preview-plan-and-quit":
+                    let snapshot = try await FinderMembershipService().scanAsync(zones: zones)
+                    let preview = FileArrangementPlanner.plan(snapshot, groupByType: settings.groupByType)
+                    report = preview.report
+                    successful = preview.warnings.isEmpty
+                case "--preview-arrange-and-quit":
+                    let snapshot = try await FinderMembershipService().scanAsync(zones: zones)
+                    let preview = FileArrangementPlanner.plan(
+                        snapshot,
+                        groupByType: settings.groupByType
+                    )
+                    let identityStore = PersistentMembershipStore()
+                    let expected = try PersistentMembershipStore.identities(names: preview.moves.map(\.name), identify: identityStore.identity(for:))
+                    report = preview.report + "\n\n" + (try await executor.apply(preview, expectedIdentities: expected)).report
+                case "--preview-undo-and-quit":
+                    report = try await executor.undo().report
+                case "--preview-resize-matrix-and-quit":
+                    let matrix = try await resizeReflowMatrixReport(zones: zones, viewport: viewport, groupByType: settings.groupByType)
+                    report = matrix.report
+                    successful = matrix.successful
+                default:
+                    _ = finishAcceptance(command: command, report: "BLOCKED: unsupported command", status: 2)
+                    return
+                }
+                guard DisplayIdentity.topology == baseline else {
+                    throw PersistentMembershipError.conflict(["Display configuration changed during acceptance command."])
+                }
+                _ = finishAcceptance(command: command, report: report, status: successful ? 0 : 1)
+            } catch {
+                _ = finishAcceptance(command: command, report: "FAILED\n\n\(error.localizedDescription)", status: 1)
             }
-            let executor = FileArrangementExecutor()
-            executor.topologyProvider = { DisplayIdentity.topology == baseline ? baseline : nil }
-            switch command {
-            case "--preview-scan-and-quit":
-                let snapshot = try FinderMembershipService().scan(zones: zones)
-                report = snapshot.report
-                successful = snapshot.isComplete
-            case "--preview-plan-and-quit":
-                let snapshot = try FinderMembershipService().scan(zones: zones)
-                let preview = FileArrangementPlanner.plan(snapshot, groupByType: settings.groupByType)
-                report = preview.report
-                successful = preview.warnings.isEmpty
-            case "--preview-arrange-and-quit":
-                let snapshot = try FinderMembershipService().scan(zones: zones)
-                let preview = FileArrangementPlanner.plan(
-                    snapshot,
-                    groupByType: settings.groupByType
-                )
-                let identityStore = PersistentMembershipStore()
-                let expected = try PersistentMembershipStore.identities(names: preview.moves.map(\.name), identify: identityStore.identity(for:))
-                report = preview.report + "\n\n" + (try executor.apply(preview, expectedIdentities: expected)).report
-            case "--preview-undo-and-quit":
-                report = try executor.undo().report
-            case "--preview-resize-matrix-and-quit":
-                let matrix = try resizeReflowMatrixReport(zones: zones, viewport: viewport, groupByType: settings.groupByType)
-                report = matrix.report
-                successful = matrix.successful
-            default:
-                return false
-            }
-            guard DisplayIdentity.topology == baseline else {
-                throw PersistentMembershipError.conflict(["Display configuration changed during acceptance command."])
-            }
-            return finishAcceptance(command: command, report: report, status: successful ? 0 : 1)
-        } catch {
-            return finishAcceptance(command: command, report: "FAILED\n\n\(error.localizedDescription)", status: 1)
         }
+        return true
     }
 
     private func finishAcceptance(command: String, report: String, status: Int32) -> Bool {
@@ -1069,11 +1073,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         zones: [Zone],
         viewport: CGSize,
         groupByType: Bool
-    ) throws -> (report: String, successful: Bool) {
+    ) async throws -> (report: String, successful: Bool) {
         let service = FinderMembershipService()
-        let captured = try service.scan(zones: zones)
+        let captured = try await service.scanAsync(zones: zones)
         let session = try ResizeReflowSession(snapshot: captured)
-        let observed = try service.scan(zones: [])
+        let observed = try await service.scanAsync(zones: [])
         let observedItems = observed.outsideItems
 
         let variants: [(String, [Zone])] = [
