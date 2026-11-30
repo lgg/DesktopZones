@@ -18,7 +18,7 @@ final class LayoutStore {
     init(storageURL: URL = LayoutStore.defaultStorageURL, viewport: CGSize) {
         self.storageURL = storageURL
         self.viewport = viewport
-        self.zones = ZoneLayout.defaultZones(in: viewport)
+        self.zones = Self.freshDefaults(in: viewport)
         load()
     }
 
@@ -267,7 +267,7 @@ final class LayoutStore {
             NSLog("Desktop Zones could not load layout: \(error.localizedDescription)")
             writesBlocked = !backupInvalidLayout()
             if writesBlocked { lastPersistenceError = error.localizedDescription }
-            zones = ZoneLayout.defaultZones(in: viewport)
+            zones = Self.freshDefaults(in: viewport)
             save()
         }
     }
@@ -307,6 +307,14 @@ final class LayoutStore {
         } catch {
             NSLog("Desktop Zones could not back up invalid layout; writes disabled: \(error.localizedDescription)")
             return false
+        }
+    }
+
+    private static func freshDefaults(in viewport: CGSize) -> [Zone] {
+        ZoneLayout.defaultZones(in: viewport).map { original in
+            var zone = original
+            zone.id = "zone-" + UUID().uuidString.lowercased()
+            return zone
         }
     }
 

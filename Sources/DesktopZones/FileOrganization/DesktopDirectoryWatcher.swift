@@ -8,6 +8,7 @@ final class DesktopDirectoryWatcher {
     private var source: DispatchSourceFileSystemObject?
     private var pending: DispatchWorkItem?
     private var generation = 0
+    private var debounceGeneration = 0
     var onChange: (() -> Void)?
     var onInvalidated: (() -> Void)?
     var running: Bool { source != nil }
@@ -40,9 +41,11 @@ final class DesktopDirectoryWatcher {
 
     private func debounce(token: Int) {
         pending?.cancel()
+        debounceGeneration += 1
+        let debounceToken = debounceGeneration
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.generation == token else { return }
+                guard let self, self.generation == token, self.debounceGeneration == debounceToken else { return }
                 self.pending = nil
                 self.onChange?()
             }
@@ -53,6 +56,7 @@ final class DesktopDirectoryWatcher {
 
     func stop() {
         generation += 1
+        debounceGeneration += 1
         pending?.cancel()
         pending = nil
         source?.cancel()

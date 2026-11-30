@@ -1,0 +1,26 @@
+# Native validation checklist (frozen)
+
+**Do not run before explicit owner approval.** All checks are unexecuted.
+
+## Build and static review gate
+- [ ] Review entire changed Swift tree against Swift 6.1 and actual macOS SDK; AppKit, Carbon, AX, CoreGraphics and AppleScript API signatures and actor isolation.
+- [ ] Verify shell test source list and package/bundle configuration. Check source tests and build with the intended macOS runner only after approval.
+- [ ] Run self-tests and build; report actual results, fix errors, repeat only when needed.
+- [ ] Confirm licensing before packaging or distribution.
+
+## Real hardware
+- [ ] Fresh install, prior 0.7 migration, unsupported future layout, corrupt JSON, storage permission failure, import invalid profile, reset and restart.
+- [ ] Primary display; external display left/right/above/below; mixed Retina scales; mirrored displays; docking, disconnect/reconnect, change main display, screen rotation and resolution change.
+- [ ] Quick Hide: double-click empty desktop and restore on all screens; icon double-click, Finder window, other apps, menu bar, Dock, modified clicks, triple click, drag, edit mode, modal dialogs. Confirm no false triggers or lost input.
+- [ ] Accessibility denied/revoked, shortcut conflict/held key, solid fallback off/on, static JPG/PNG/HEIC, changing and dynamic wallpapers. Measure cover memory and latency; document actual visual limitations.
+- [ ] Spaces, Mission Control, full-screen apps, Stage Manager, lock/unlock, screen sleep, system sleep, fast user switching, Finder restart, application crash.
+- [ ] Collapse and expand zones, overlapping or clipped zones, drag/resize/rename, transparency, keyboard navigation, Russian and English layout.
+- [ ] Finder Automation permission denied/revoked; Stacks, sort and snap-to-grid; preview no writes; apply with unrelated files near targets; stale preview, duplicate names, renamed/replaced files, virtual drive icons; saved-group restore and native drag tracking.
+- [ ] Experimental multi-display Finder: verify global logical coordinate convention before applying writes, use harmless disposable test files; undo after topology change must refuse.
+- [ ] Kill app during a coordinate transaction; journal retained; recover known endpoints, refuse user-moved/occupied targets, archive only with explicit approval; verify no files moved/copied/deleted.
+- [ ] Auto-sort event bursts, cancellation, pause during edit/sleep/Quick Hide, invalid directory, no background CPU polling; verify prior Undo and backup retention.
+- [ ] Measure idle CPU/RAM, drag latency, multi-display cache size, repeated Quick Hide and lifecycle memory stability.
+- [ ] Check no private data in shared reports/screenshots or repository. Keep real file names and paths local.
+
+## Acceptance
+Record OS version, display geometry (no UUID), expected/observed behavior, pass/fail and reproducible steps. Do not label an unexecuted check passed.

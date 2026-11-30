@@ -103,15 +103,18 @@ final class FileArrangementExecutor {
         let snapshot = try FinderMembershipService().scan(zones: [])
         guard snapshot.failures.isEmpty else { throw FileOrganizationError.unsafePreview(snapshot.failures) }
         let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems)
-        let result = moves.isEmpty ? FileArrangementExecutionResult(action: "RECOVER", items: []) :
-            try execute(items: moves, action: "RECOVER", topology: transaction.document.topology)
+        let result: FileArrangementExecutionResult
+        if moves.isEmpty { result = FileArrangementExecutionResult(action: "RECOVER", items: []) }
+        else { result = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology) }
         // A crash after writing a new undo record but before clearing the pending
         // journal must not leave an active undo for an already rolled-back move.
         if transaction.action == "ARRANGE", fileManager.fileExists(atPath: undoURL.path),
            let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: Data(contentsOf: undoURL)),
            active == transaction.document {
             _ = try quarantineUndoSnapshot()
-            if let previous = transaction.previousUndo { try saveUndo(previous) }
+        }
+        if transaction.action == "ARRANGE", !fileManager.fileExists(atPath: undoURL.path), let previous = transaction.previousUndo {
+            try saveUndo(previous)
         }
         if transaction.action == "UNDO", !fileManager.fileExists(atPath: undoURL.path) {
             let restored = transaction.document.items.map {
@@ -147,6 +150,7 @@ final class FileArrangementExecutor {
               items.allSatisfy({ !$0.name.isEmpty && $0.originalPosition.count == 2 && $0.targetPosition.count == 2 }) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
+        try preflight(items: items, topology: topology, action: "ARRANGE")
         // Keep the preceding verified undo instead of silently replacing the
         // only recovery snapshot on the next attempted arrangement.
         var previousUndo: FileArrangementUndoDocument?
@@ -159,7 +163,6 @@ final class FileArrangementExecutor {
             version: FileArrangementUndoDocument.currentVersion,
             createdAt: ISO8601DateFormatter().string(from: Date()),
             items: items, topology: topology)
-        try preflight(items: items, topology: topology, action: "ARRANGE")
         try writePending(PendingFinderTransaction(version: 1, action: "ARRANGE", document: document, previousUndo: previousUndo))
         do {
             let result = try execute(items: items, action: "ARRANGE", topology: topology)

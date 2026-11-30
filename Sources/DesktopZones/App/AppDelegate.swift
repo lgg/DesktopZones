@@ -207,7 +207,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleQuickHideGesture() {
+        let requested = quickHide?.gestureEnabled != true
         quickHide?.toggleGesture()
+        if requested, quickHide?.gestureEnabled != true {
+            let alert = NSAlert()
+            alert.messageText = L10n.text("Grant Accessibility access and enable again.")
+            alert.runModal()
+        }
         refreshMenuState()
     }
 
@@ -621,6 +627,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleResizeReflow() {
+        if fileOrganizationController?.hasPendingResizeReflow == true {
+            fileOrganizationController?.cancelResizeReflow()
+            return
+        }
         guard let zones = organizationZones() else { return }
         fileOrganizationController?.toggleResizeReflow(zones: zones)
     }

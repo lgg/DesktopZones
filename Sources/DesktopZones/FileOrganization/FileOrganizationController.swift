@@ -247,22 +247,25 @@ final class FileOrganizationController {
         }
     }
 
+    func cancelResizeReflow() {
+        guard resizeReflowSession != nil, !performingOperation else { return }
+        let alert = NSAlert()
+        alert.messageText = L10n.text("Cancel pending Resize Reflow?")
+        alert.informativeText = L10n.text("The temporary member snapshot will be discarded. Finder icon coordinates and Zone geometry will not be changed.")
+        alert.addButton(withTitle: L10n.text("Cancel Reflow"))
+        alert.addButton(withTitle: L10n.text("Keep Session"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        resizeReflowSession = nil
+        reflowTopology = nil
+        onStateChanged?()
+    }
+
     func toggleResizeReflow(zones: [Zone]) {
         guard settings.isEnabled else {
             NSAlert(error: FileOrganizationError.disabled).runModal()
             return
         }
-        if resizeReflowSession != nil {
-            let alert = NSAlert()
-            alert.messageText = L10n.text("Cancel pending Resize Reflow?")
-            alert.informativeText = L10n.text("The temporary member snapshot will be discarded. Finder icon coordinates and Zone geometry will not be changed.")
-            alert.addButton(withTitle: L10n.text("Cancel Reflow"))
-            alert.addButton(withTitle: L10n.text("Keep Session"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-            resizeReflowSession = nil
-            onStateChanged?()
-            return
-        }
+        if resizeReflowSession != nil { cancelResizeReflow(); return }
 
         perform {
             let snapshot = try requireEnabledScan(zones: zones)
@@ -274,8 +277,9 @@ final class FileOrganizationController {
             alert.addButton(withTitle: L10n.text("Capture Members & Edit"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
+            try ensureCurrent(zones)
             resizeReflowSession = session
-            reflowTopology = currentTopology?()
+            reflowTopology = operationTopology
             onStateChanged?()
             onBeginResizeReflow?()
         }

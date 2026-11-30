@@ -118,3 +118,7 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 ## Twenty-second source pass — not built or tested
 - Conservative alternate desktop hit detection: if AXDesktop is missing, require a Finder-owned frontmost window at the exact public desktop-icon layer and a known layout/scroll area, with no ordinary-window ancestor. Never accept icon roles for Quick Hide. No screen pixels captured. Native layer/AX behavior remains unverified.
 - Local diagnostics menu reports state, display sizes/origins, permissions and recovery status without file names, paths, or display UUIDs; optional timed desktop hit probe for hardware debugging. Source-only fallback policy checks added.
+
+## Twenty-third source pass — static fixes and handoff docs
+- Retain previous undo across recovery retry, avoid throwing conditional expression, preflight before backing up undo, allow cancelling resize session without a valid display topology, avoid default zone ID reuse on fresh/corrupt layout, single shortcut trigger on release, debounce generation checks and permission failure message.
+- Added current status matrix, Russian guide and frozen native validation checklist. All runtime checks remain unexecuted. Upstream documentation in README explicitly separated from fork state.

@@ -13,7 +13,7 @@ final class QuickHideHotKey {
     func start(shortcut: QuickHideShortcut = .controlOptionH) -> Bool {
         guard registration == nil else { return true }
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed))
+            eventKind: UInt32(kEventHotKeyReleased))
         let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             guard let event, let context else { return OSStatus(eventNotHandledErr) }
             var key = EventHotKeyID()

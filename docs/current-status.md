@@ -1,0 +1,25 @@
+# Current fork status — source only
+
+The branch `develop/macos-fences` is an unreleased development branch. No build, test execution, CI or native manual validation has been authorized. No checklist item below claims runtime verification.
+
+| Area | Source status | Remaining acceptance |
+|---|---|---|
+| Multi-display visual zones | Implemented | Apple Silicon Mac, mixed DPI, hotplug, Spaces |
+| Quick Hide | Experimental wallpaper cover, optional solid fallback, mouse-up double-click, menu and configurable global shortcut | Real AX/layer hit behavior, stacking, performance. Native Finder visibility and unchanged dynamic wallpaper NOT implemented |
+| Zone settings / collapse | Implemented, collapse uses visual cover | Native rendering, icon footprint edges, dynamic wallpaper |
+| Native desktop drag | Finder normally moves icons; optional read-only membership tracking | Actual Finder AX roles, multi-select, mixed monitors; custom locked-mode drop destination NOT implemented |
+| Finder coordinate organization | Explicit rules, opt-in background rules, saved groups and edit-mode file URL drop | Permission and Finder scripting; Stacks off, automatic mode single-display only |
+| Multi-display Finder writes | Experimental session opt-in, defaults off | Validate actual Finder coordinate conventions before normal use |
+| Profiles | Named exact-topology profiles, optional session auto restore | Real docking and screen lifecycle |
+| Persistence | Atomic layout/backup, validated import, recovery journal | Interrupted process tests and migration |
+| General preferences / localization | Settings and Russian UI; some reports/dynamic text English | Layout/accessibility and remaining translations |
+| Tests | Source assertions added to existing self-test harness | NOT run; no coverage claim |
+
+## Before native CI
+- Review all changed Swift/AppleScript paths for SDK/actor isolation, resource lifetime, state/permission transitions, race windows and backwards compatibility.
+- Verify build inputs, tests and packaging instructions; no compilation/test execution in code-first phase.
+- Resolve upstream license before any distribution; do not attach a new license to upstream code without authority.
+- Explicit owner approval required to lift freeze. See [native acceptance](native-validation.md).
+
+## Intentional safety boundaries
+No Finder preference writes, no file moves/copies/deletes, no screen capture, no background file-content monitoring. Cover windows are transient visual masks, not a privacy feature. Folder-entry and drag tracking are optional session features. Unknown AX layouts and questionable writes fail closed. Finder coordinate updates are not atomic with the filesystem; a failed write may require explicit recovery or manual layout repair.

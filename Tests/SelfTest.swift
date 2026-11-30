@@ -400,7 +400,7 @@ enum DesktopZonesSelfTest {
                 storageURL: url,
                 viewport: CGSize(width: 1200, height: 800)
             )
-            require(store.zones.count == 1 && store.zones[0].id == "zone-1", "corrupt data fallback")
+            require(store.zones.count == 1 && store.zones[0].id.hasPrefix("zone-"), "corrupt data fallback")
             let backups = try FileManager.default.contentsOfDirectory(
                 at: url.deletingLastPathComponent(),
                 includingPropertiesForKeys: nil
