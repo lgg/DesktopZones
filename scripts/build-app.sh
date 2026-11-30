@@ -19,7 +19,8 @@ cleanup() {
     trap - EXIT
     if [[ $exit_code -ne 0 && -d "$stage/previous.app" ]]; then
         if [[ ! -e "$app_dir" && ! -L "$app_dir" ]] &&
-            mv "$stage/previous.app" "$app_dir"; then
+            mv -h "$stage/previous.app" "$app_dir" &&
+            [[ ! -L "$app_dir" && ! -e "$stage/previous.app" ]]; then
             :
         else
             echo "Previous build retained at: $stage/previous.app" >&2
@@ -30,6 +31,8 @@ cleanup() {
     exit "$exit_code"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources"
 cp "$project_dir/.build/release/DesktopZones" "$staged_app/Contents/MacOS/DesktopZones"
 cp "$project_dir/Resources/Info.plist" "$staged_app/Contents/Info.plist"
@@ -41,8 +44,15 @@ if [[ -L "$app_dir" || ( -e "$app_dir" && ! -d "$app_dir" ) ]]; then
     exit 1
 fi
 if [[ -d "$app_dir" ]]; then
-    mv "$app_dir" "$stage/previous.app"
+    previous_id=$(/usr/bin/stat -f '%d:%i' "$app_dir")
+    mv -h "$app_dir" "$stage/previous.app"
+    [[ ! -L "$stage/previous.app" && "$(/usr/bin/stat -f '%d:%i' "$stage/previous.app")" == "$previous_id" ]]
 fi
+staged_id=$(/usr/bin/stat -f '%d:%i' "$staged_app")
 [[ ! -e "$app_dir" && ! -L "$app_dir" ]]
-mv "$staged_app" "$app_dir"
+mv -h "$staged_app" "$app_dir"
+# mv can treat an unexpectedly existing directory as a container.
+# Verify the published directory itself, not just the command exit status.
+[[ ! -L "$app_dir" && "$(/usr/bin/stat -f '%d:%i' "$app_dir")" == "$staged_id" ]]
+codesign --verify --deep --strict "$app_dir"
 echo "$app_dir"

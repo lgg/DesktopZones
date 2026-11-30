@@ -38,7 +38,8 @@ cleanup() {
     trap - EXIT
     if [[ $exit_code -ne 0 && -n "$backup_dir" && -d "$backup_dir/Desktop Zones.app" ]]; then
         if [[ ! -e "$installed_app" && ! -L "$installed_app" ]] &&
-            mv "$backup_dir/Desktop Zones.app" "$installed_app"; then
+            mv -h "$backup_dir/Desktop Zones.app" "$installed_app" &&
+            [[ ! -L "$installed_app" && ! -e "$backup_dir/Desktop Zones.app" ]]; then
             rmdir "$backup_dir" 2>/dev/null || true
         else
             echo "Rollback retained at: $backup_dir/Desktop Zones.app" >&2
@@ -48,6 +49,8 @@ cleanup() {
     exit "$exit_code"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 ditto "$source_app" "$staged_app"
 codesign --verify --deep --strict "$staged_app"
 if pgrep -u "$(id -u)" -x DesktopZones >/dev/null; then
@@ -57,10 +60,16 @@ fi
 verify_destination
 if [[ -d "$installed_app" ]]; then
     backup_dir=$(mktemp -d "$install_root/.desktop-zones-rollback.XXXXXX")
-    mv "$installed_app" "$backup_dir/Desktop Zones.app"
+    previous_id=$(/usr/bin/stat -f '%d:%i' "$installed_app")
+    mv -h "$installed_app" "$backup_dir/Desktop Zones.app"
+    [[ ! -L "$backup_dir/Desktop Zones.app" && "$(/usr/bin/stat -f '%d:%i' "$backup_dir/Desktop Zones.app")" == "$previous_id" ]]
 fi
+staged_id=$(/usr/bin/stat -f '%d:%i' "$staged_app")
 [[ ! -e "$installed_app" && ! -L "$installed_app" ]]
-mv "$staged_app" "$installed_app"
+mv -h "$staged_app" "$installed_app"
+[[ ! -L "$installed_app" && "$(/usr/bin/stat -f '%d:%i' "$installed_app")" == "$staged_id" ]]
+verify_destination
+codesign --verify --deep --strict "$installed_app"
 if [[ -n "$backup_dir" ]]; then
     echo "Rollback: $backup_dir/Desktop Zones.app" >&2
 fi

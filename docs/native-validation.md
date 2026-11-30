@@ -83,3 +83,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Restart Finder between initial and execution preflight or during final verification; pre-publication restart must not publish a journal, post-publication restart retains recovery. Test competing executor calls, stale menu commands, and Quit during a read (first cancels; after drain, Quit works). Verify injected access refuses all coordinate writes.
 
 - Compare in-app per-display native-window evidence with the probe on actual hardware and manual System Settings changes. Verify candidate categories are not mistaken for actual visible state. Execute synthetic journal tests before considering any native adapter. No native settings writer has been enabled.
+
+- Exercise build/install success, interruption and an unexpected output directory or symlink on an approved macOS runner. Check rollback paths are retained on ambiguous publication. Verify icon/ZIP publication, instance lock permissions and duplicate instance refusal. No packaging script has run during the source freeze.

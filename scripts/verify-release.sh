@@ -22,8 +22,13 @@ mkdir -p "$project_dir/build"
 temporary_archive=$(mktemp "$project_dir/build/.Desktop-Zones-$version.XXXXXX")
 trap 'rm -f -- "$temporary_archive"' EXIT
 archive_path="$project_dir/build/Desktop-Zones-$version.zip"
+[[ ! -L "$archive_path" && ( ! -e "$archive_path" || -f "$archive_path" ) ]]
 ditto -c -k --keepParent "$app_path" "$temporary_archive"
-mv -f "$temporary_archive" "$archive_path"
+/usr/bin/unzip -tq "$temporary_archive" >/dev/null
+archive_id=$(/usr/bin/stat -f '%d:%i' "$temporary_archive")
+[[ ! -L "$archive_path" && ( ! -e "$archive_path" || -f "$archive_path" ) ]]
+mv -fh "$temporary_archive" "$archive_path"
+[[ -f "$archive_path" && ! -L "$archive_path" && "$(/usr/bin/stat -f '%d:%i' "$archive_path")" == "$archive_id" ]]
 
 echo "Desktop Zones $version release verification passed"
 echo "$archive_path"

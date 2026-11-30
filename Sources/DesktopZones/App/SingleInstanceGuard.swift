@@ -24,7 +24,19 @@ final class SingleInstanceGuard {
         guard fstat(descriptor, &info) == 0,
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               info.st_uid == geteuid(), info.st_nlink == 1,
+              info.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0,
               flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            Darwin.close(descriptor)
+            return nil
+        }
+        // A path replaced between open and acquisition cannot establish
+        // exclusivity for other instances opening the replacement.
+        var current = stat()
+        guard lstat(lockURL.path, &current) == 0,
+              current.st_dev == info.st_dev, current.st_ino == info.st_ino,
+              current.st_nlink == 1, current.st_uid == geteuid(),
+              (current.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            flock(descriptor, LOCK_UN)
             Darwin.close(descriptor)
             return nil
         }

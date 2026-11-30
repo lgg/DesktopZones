@@ -22,5 +22,15 @@ for size in 16 32 128 256 512; do
         --out "$iconset_dir/icon_${size}x${size}@2x.png" >/dev/null
 done
 
-iconutil -c icns "$iconset_dir" -o "$output_icns"
+# Stage the icon on the output filesystem, then verify the published file.
+icon_stage=$(mktemp -d "$project_dir/.build/app-bundle/.icon.XXXXXX")
+trap 'rm -rf -- "$temporary_dir" "$icon_stage"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+staged_icns="$icon_stage/AppIcon.icns"
+iconutil -c icns "$iconset_dir" -o "$staged_icns"
+[[ -s "$staged_icns" && ! -L "$output_icns" && ( ! -e "$output_icns" || -f "$output_icns" ) ]]
+icon_id=$(/usr/bin/stat -f '%d:%i' "$staged_icns")
+mv -fh "$staged_icns" "$output_icns"
+[[ -f "$output_icns" && ! -L "$output_icns" && "$(/usr/bin/stat -f '%d:%i' "$output_icns")" == "$icon_id" ]]
 echo "$output_icns"
