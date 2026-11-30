@@ -16,6 +16,9 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 | Tests | Source assertions added to existing self-test harness | NOT run; no coverage claim |
 
 ## Latest static audit
+- Full recovery rechecks every recorded item and prior Undo provenance; valid predecessor records retained and invalid legacy records archived before new operations.
+- Saved groups and profile catalog use best-effort byte baseline comparisons and profile backups. Unavailable saved zones leave icons untouched instead of blocking other available groups.
+- Quick Hide rejects conflicting Finder operations, overlong/invalid gestures and reports distinct failure causes. See [native hiding research](quick-hide-native-research.md) for the unresolved no-wallpaper-mask approach.
 - Optional locked-mode drop strips: explicit opt-in, no file moves, geometry/identity revalidation and preview. No full-panel mouse interception. Native delivery remains unverified.
 - Strict Finder descriptor decoding, import of validated layout backups and protection from reset/profile changes during pending coordinate recovery. Appearance sliders commit on release to avoid repeated crop generation.
 - No-op arrangements preserve prior Undo; every write checks its source position, with manual journal recovery on interruption.

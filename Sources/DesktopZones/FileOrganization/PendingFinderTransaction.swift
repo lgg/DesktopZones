@@ -7,8 +7,12 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
     var previousUndo: FileArrangementUndoDocument? = nil
 
     var isValid: Bool {
-        version == 1 && ["ARRANGE", "UNDO"].contains(action) &&
-        document.isValidForWrites && (previousUndo?.isValidForWrites ?? true)
+        guard version == 1, ["ARRANGE", "UNDO"].contains(action),
+              document.isValidForWrites, previousUndo?.isValidForWrites ?? true else { return false }
+        if action == "UNDO", let previousUndo {
+            return previousUndo.items == originalUndoItems && compatibleUndoTopology(previousUndo)
+        }
+        return true
     }
 
     /// An unrelated active Undo may have been restored or edited externally.
@@ -18,10 +22,14 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         switch action {
         case "ARRANGE": return active == document || active == previousUndo
         case "UNDO":
-            return active.isValidForWrites && active.items == originalUndoItems &&
-                (active.topology == document.topology || (active.topology == nil && document.topology?.screens.count == 1))
+            if let previousUndo { return active == previousUndo }
+            return active.isValidForWrites && active.items == originalUndoItems && compatibleUndoTopology(active)
         default: return false
         }
+    }
+
+    private func compatibleUndoTopology(_ undo: FileArrangementUndoDocument) -> Bool {
+        undo.topology == document.topology || (undo.topology == nil && document.topology?.screens.count == 1)
     }
 
     var originalUndoItems: [FileArrangementUndoItem] {

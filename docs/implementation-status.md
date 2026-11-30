@@ -173,3 +173,7 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Fortieth source pass — saved membership and profile state guards
 - Compare original file bytes before replacing saved groups/profile catalog; preserve previous valid catalog bytes in backups, reject stale profile removal/restore and changed group documents after preview. Ignore membership-only reordering; preserve unavailable group assignments while allowing other available groups to be restored. Desktop URL discovery fails closed rather than force-unwrapping. Source assertions added; not executed. Byte comparison is best-effort, not an interprocess lock.
+
+## Forty-first source pass — journal predecessor and native hiding decision
+- Interrupted Undo must contain a matching predecessor, and active Undo must match that exact document when available. Archive incompatible prior Undo before new arrangement, verify active provenance before and after coordinate operations, report all verified recovered items. Added source assertions, not executed.
+- Documented native Quick Hide alternatives and known limitations based on public Apple docs and independent QuietDesk experiments. No undocumented settings mutation added; live wallpaper preservation remains unresolved. Updated current status and acceptance checklist.

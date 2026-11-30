@@ -1,0 +1,20 @@
+# Native Quick Hide: feasibility and constraints
+
+Status: research only; not a new native implementation. No commands were run on macOS, no settings were changed, and no CI was started.
+
+## Candidate approaches
+- Finder CreateDesktop preference and Finder relaunch: commonly used by scripts, but restarting Finder is unsuitable for an ordinary double-click gesture. The persistent preference can also survive app termination.
+- WindowManager StandardHideDesktopIcons (Desktop & Dock / Show Items): an independent QuietDesk experiment reports live application without Finder restart on macOS 26.6.2, but also documents that Show Desktop temporarily reveals items again and that no reliable notification was observed for that transition. This is not a documented temporary-hiding API, and results are not a compatibility guarantee.
+- Private WindowServer/Dock interfaces and modifying Finder windows: not chosen. They are unsupported and can change across macOS updates.
+- Current app-owned cover windows: no persistent change to Finder or WindowManager, disappear with the app, but cannot reproduce arbitrary live/dynamic wallpaper and still need hardware verification.
+
+## Decision for the code-first phase
+Keep the current safe default. Do not silently write system settings or add a background helper merely to support an undocumented switch. If native hiding is later approved, require explicit opt-in, exact original-value journal (including absent keys), external-change detection, bounded restore/watchdog design, ownership validation, rollback on permission/verification failure and hardware tests for different OS versions, Spaces, Stage Manager and display topologies. A system preference write is not crash-atomic with its journal. The no-wallpaper-mask requirement is unresolved, not completed.
+
+## References
+- Apple NSWorkspace documentation: https://developer.apple.com/documentation/appkit/nsworkspace
+- Apple Desktop & Dock settings: https://support.apple.com/guide/mac-help/mchlp1119/mac
+- Independent experiments: https://github.com/AlexToumayan/quietdesk/blob/main/experiments/README.md
+- Finder preference reference: https://macos.readthedocs.io/en/latest/api.html
+
+The external experiments are evidence of possible behavior on one tested machine, not results from this project; no code was copied from them.

@@ -207,6 +207,9 @@ enum DesktopZonesSelfTest {
             previousUndo: transaction.document)
         require(undoTransaction.acceptsActiveUndo(transaction.document), "interrupted undo recognizes original record")
         require(!undoTransaction.acceptsActiveUndo(unrelatedUndo), "interrupted undo rejects unrelated record")
+        var corruptUndoTransaction = undoTransaction
+        corruptUndoTransaction.previousUndo = unrelatedUndo
+        require(!corruptUndoTransaction.isValid, "interrupted Undo rejects mismatched predecessor")
         require(transaction.document.hasChanges, "changed transaction recognized")
         let same = FileArrangementUndoItem(name: "original.txt", originalPosition: [100, 100], targetPosition: [100, 100], identity: identity)
         let unchanged = FileArrangementUndoDocument(version: 1, createdAt: "test", items: [same])
