@@ -9,7 +9,7 @@
 - [ ] Confirm licensing before packaging or distribution.
 
 ## Real hardware
-- [ ] Fresh install, prior 0.7 migration, unsupported future layout, corrupt JSON, storage permission failure, import invalid profile, reset and restart.
+- [ ] Fresh install, prior 0.7 migration, unsupported future layout, corrupt JSON, storage permission failure, import invalid profile, reset and restart; external file replacement while running must preserve external bytes, no-op arrangement must retain prior Undo, layout export must refuse managed state paths.
 - [ ] Primary display; external display left/right/above/below; mixed Retina scales; mirrored displays; docking, disconnect/reconnect, change main display, screen rotation and resolution change.
 - [ ] Quick Hide: double-click empty desktop and restore on all screens; icon double-click, Finder window, other apps, menu bar, Dock, modified clicks, triple click, drag, edit mode, modal dialogs. Confirm no false triggers or lost input.
 - [ ] Accessibility denied/revoked, shortcut conflict/held key, solid fallback off/on, static JPG/PNG/HEIC, changing and dynamic wallpapers. Measure cover memory and latency; document actual visual limitations.

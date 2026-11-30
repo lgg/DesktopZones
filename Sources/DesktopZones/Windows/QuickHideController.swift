@@ -49,7 +49,7 @@ final class QuickHideController {
     @discardableResult
     func toggle() -> Bool {
         if isHidden { restore(); return true }
-        guard canHide?() == true else { return false }
+        guard canHide?() == true, let baseline = DisplayIdentity.topology else { return false }
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return false }
         let pixels = screens.reduce(0.0) { total, screen in
@@ -59,12 +59,15 @@ final class QuickHideController {
         var snapshots: [(NSScreen, WallpaperSnapshot?)] = []
         for screen in screens {
             let snapshot: WallpaperSnapshot?
-            if let url = NSWorkspace.shared.desktopImageURL(for: screen), WallpaperProvider.isStaticImage(url) {
-                snapshot = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale))
+            if let url = NSWorkspace.shared.desktopImageURL(for: screen), WallpaperProvider.isStaticImage(url),
+               let loaded = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale)),
+               loaded.sourceURL == url, NSWorkspace.shared.desktopImageURL(for: screen) == url {
+                snapshot = loaded
             } else { snapshot = nil }
             guard snapshot != nil || fallback == .solid else { return false }
             snapshots.append((screen, snapshot))
         }
+        guard DisplayIdentity.topology == baseline, canHide?() == true else { return false }
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         for (screen, snapshot) in snapshots {
             let window = DesktopOverlayWindow(frame: screen.frame, level: level, interactive: true, keyable: false)

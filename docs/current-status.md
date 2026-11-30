@@ -5,15 +5,22 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 | Area | Source status | Remaining acceptance |
 |---|---|---|
 | Multi-display visual zones | Implemented | Apple Silicon Mac, mixed DPI, hotplug, Spaces |
-| Quick Hide | Experimental wallpaper cover, optional solid fallback, mouse-up double-click, menu and configurable global shortcut | Real AX/layer hit behavior, stacking, performance. Native Finder visibility and unchanged dynamic wallpaper NOT implemented |
+| Quick Hide | Experimental wallpaper cover, optional solid fallback, validated two-click gesture and timeout, menu and configurable global shortcut | Real AX/layer hit behavior, stacking, performance. Native Finder visibility and unchanged dynamic wallpaper NOT implemented |
 | Zone settings / collapse | Implemented, collapse uses visual cover | Native rendering, icon footprint edges, dynamic wallpaper |
 | Native desktop drag | Finder normally moves icons; optional read-only membership tracking | Actual Finder AX roles, multi-select, mixed monitors; custom locked-mode drop destination NOT implemented |
 | Finder coordinate organization | Explicit rules, opt-in background rules, saved groups and edit-mode file URL drop | Permission and Finder scripting; Stacks off, automatic mode single-display only |
 | Multi-display Finder writes | Experimental session opt-in, defaults off | Validate actual Finder coordinate conventions before normal use |
 | Profiles | Named exact-topology profiles, optional session auto restore | Real docking and screen lifecycle |
-| Persistence | Atomic layout/backup, validated import, recovery journal | Interrupted process tests and migration |
+| Persistence | Atomic layout/backup, external-change guard, protected state paths, validated import, identity-bound recovery journal | Interrupted process tests, concurrent edits and migration |
 | General preferences / localization | Settings and Russian UI; some reports/dynamic text English | Layout/accessibility and remaining translations |
 | Tests | Source assertions added to existing self-test harness | NOT run; no coverage claim |
+
+## Latest static audit
+- No-op arrangements preserve prior Undo; every write checks its source position, with manual journal recovery on interruption.
+- Preview rejects incomplete or ambiguous scans, occupied targets and overlapping zones, including newly created zones during reflow. Warnings leave no planned moves.
+- Layout writes stop on external file changes; explicit group capture backs up prior valid state and refuses unsupported formats.
+- Finder operations respect active session and resize state. Ambiguous screen topology blocks coordinate mapping; hidden locked windows release their crop images.
+- These are static source findings/fixes, not successful builds or tests. The audit is not declared complete; SDK compatibility, Finder scripting and native behavior remain unverified.
 
 ## Before native CI
 - Review all changed Swift/AppleScript paths for SDK/actor isolation, resource lifetime, state/permission transitions, race windows and backwards compatibility.

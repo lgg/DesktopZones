@@ -149,3 +149,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-second source pass — planner consistency audit
 - Ambiguous icon membership in intersecting zones is reported instead of silently assigning the first match. Reflow permits deletion of empty captured zones and includes newly created zones in conflict checks. Shared icon footprint predicate now validates preview, write preflight and journal recovery; warnings clear all planned moves, including otherwise valid zones. Added collision and new-zone regression sources; not executed.
+
+## Thirty-third source pass — overlay lifetime and audit status
+- Release locked/collapsed presentation windows and retained crop images whenever panels are hidden, Quick Hide is active, editing begins or the session becomes inactive. Refuse ambiguous display identities and verify Quick Hide topology/source wallpaper did not change during capture. Bound the decoded CGImage as well as advertised metadata. Update current status and native checklist; no compilation/test execution or claim of audit completion.

@@ -107,6 +107,7 @@ final class WallpaperProvider {
             return nil
         }
 
+        guard QuickHidePolicy.rasterCost(width: Double(sourceCGImage.width), height: Double(sourceCGImage.height), budget: 64_000_000) != nil else { return nil }
         let viewportSize = screen.frame.size
         let backingScale = screen.backingScaleFactor * min(max(scaleLimit, 0.05), 1)
         let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]

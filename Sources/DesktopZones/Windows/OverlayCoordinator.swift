@@ -39,7 +39,10 @@ final class OverlayCoordinator {
 
     func setMode(_ newMode: LayoutMode) {
         guard mode != newMode else { return }
-        if newMode == .editing, panelsHidden { setPanelsHidden(false) }
+        if newMode == .editing, panelsHidden {
+            panelsHidden = false
+            onPanelVisibilityChanged?(false)
+        }
         mode = newMode
         render()
         showCurrentMode()
@@ -108,6 +111,12 @@ final class OverlayCoordinator {
     }
 
     private func syncDisplays(forceWallpaper: Bool = false) {
+        guard DisplayIdentity.topology != nil else {
+            displays.values.forEach { $0.editor.orderOut(nil) }
+            displays.removeAll()
+            discardLockedPresentation()
+            return
+        }
         DisplayIdentity.refresh(store)
         var connected: Set<String> = []
         let screens = NSScreen.screens
@@ -269,6 +278,7 @@ final class OverlayCoordinator {
     private func render() {
         let renderer = GlassRenderer.resolved(saved: appearance.renderer)
         let renderLocked = mode == .locked && sessionVisible && !panelsHidden && !desktopCovered
+        if !renderLocked { discardLockedPresentation() }
         var editAppearance = appearance
         if renderer == .wallpaperGlass { editAppearance.renderer = .nativeMaterial }
         var currentIDs: Set<String> = []
@@ -372,25 +382,30 @@ final class OverlayCoordinator {
         }
     }
 
+    private func discardLockedPresentation() {
+        lockedWindows.values.forEach { $0.0.orderOut(nil) }
+        collapsedWindows.values.forEach { $0.orderOut(nil) }
+        lockedWindows.removeAll()
+        collapsedWindows.removeAll()
+    }
+
     private func showCurrentMode() {
         guard sessionVisible else {
-            lockedWindows.values.forEach { $0.0.orderOut(nil) }
-            collapsedWindows.values.forEach { $0.orderOut(nil) }
+            discardLockedPresentation()
             displays.values.forEach { $0.editor.orderOut(nil) }
             return
         }
         switch mode {
         case .locked:
             displays.values.forEach { $0.editor.orderOut(nil) }
-            lockedWindows.values.forEach {
-                if panelsHidden || desktopCovered { $0.0.orderOut(nil) } else { $0.0.orderFrontRegardless() }
-            }
-            collapsedWindows.values.forEach {
-                if panelsHidden || desktopCovered { $0.orderOut(nil) } else { $0.orderFrontRegardless() }
+            if panelsHidden || desktopCovered {
+                discardLockedPresentation()
+            } else {
+                lockedWindows.values.forEach { $0.0.orderFrontRegardless() }
+                collapsedWindows.values.forEach { $0.orderFrontRegardless() }
             }
         case .editing:
-            lockedWindows.values.forEach { $0.0.orderOut(nil) }
-            collapsedWindows.values.forEach { $0.orderOut(nil) }
+            discardLockedPresentation()
             NSApp.activate(ignoringOtherApps: true)
             displays.values.forEach { $0.editor.orderFrontRegardless() }
             if let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) {
