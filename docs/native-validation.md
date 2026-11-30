@@ -49,3 +49,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify icon sizes (small through largest supported), text sizes and item-info labels against the estimated footprint; side labels and non-free arrangement must fail closed. Changing view options after preview or before Undo must retain the journal and refuse incompatible writes. Check actual metrics AppleScript descriptors and native anchor calibration.
 
 - Confirm source-icon anchor matching and endpoint tolerance on real hardware, including mixed-scale/offset screens, quick mouse release, overlapping icon images, selection changes and Stacks. If the synchronous scan does not finish before release, drag tracking must skip membership persistence without interfering with Finder.
+
+- Verify automatic/manual rules leave saved members of disconnected/deleted zones untouched; conflicting members in a rule target block reflow. Expand populated collapsed zones before arranging. Confirm selected-icon displacements for multi-selection drags and refusal if layout/group data changes during preflight.

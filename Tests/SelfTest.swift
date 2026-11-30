@@ -167,6 +167,17 @@ enum DesktopZonesSelfTest {
         let rulesPreview = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
             eligible: { _ in true }, groupByType: false)
         require(rulesPreview.moves.map(\.name) == ["report.pdf"], "extension rule and exclusion")
+        let protectedRule = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
+            eligible: { _ in true }, groupByType: false, savedAssignments: ["report.pdf": "disconnected-zone"])
+        require(protectedRule.moves.isEmpty, "rules cannot override saved assignment on a disconnected display")
+        var collapsedRule = ruleZone
+        collapsedRule.collapsed = true
+        require(!OrganizationRules.snapshotMatchesZones(rulesSnapshot, zones: [collapsedRule]), "collapse changes invalidate stale snapshot")
+        let closedSnapshot = FileMembershipSnapshot(finderItemCount: 1,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: collapsedRule),
+                items: [FinderDesktopEntry(name: "closed.pdf", position: [10, 10])])], outsideItems: [], failures: [])
+        let closedPlan = FileArrangementPlanner.plan(closedSnapshot)
+        require(closedPlan.moves.isEmpty && !closedPlan.warnings.isEmpty, "collapsed populated zone refuses arrangement")
         let noEligible = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
             eligible: { _ in false }, groupByType: false)
         require(noEligible.moves.isEmpty, "unidentified item not organized")
@@ -295,6 +306,11 @@ enum DesktopZonesSelfTest {
         let unrelatedEndpoint = NativeDragEvidence(sourceName: fileStart.name, start: start, end: CGPoint(x: end.x + 200, y: end.y))
         require(!unrelatedEndpoint.matches(before: evidenceBefore, after: evidenceAfter, selectedNames: Set(ids.keys)),
             "drag endpoint must correspond to movement of clicked icon")
+        var divergent = dragSnapshot([], [fileEnd,
+            FinderDesktopEntry(name: folderEnd.name, position: [secondPoint[0]+30, secondPoint[1]+100], isFolder: true)])
+        divergent.iconMetrics = evidenceBefore.iconMetrics
+        require(!evidence.matches(before: evidenceBefore, after: divergent, selectedNames: Set(ids.keys)),
+            "independently moved selected icon rejects native drag")
         let multi = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
             zones: [defaultZone, secondZone], identities: ids, selectedNames: Set(ids.keys)) {
             guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }

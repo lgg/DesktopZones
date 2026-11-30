@@ -70,7 +70,8 @@ enum OrganizationRules {
     @MainActor
     static func preview(snapshot: FileMembershipSnapshot, zones: [Zone],
                         eligible: (FinderDesktopEntry) -> Bool,
-                        groupByType: Bool) throws -> FileArrangementPreview {
+                        groupByType: Bool,
+                        savedAssignments: [String: String] = [:]) throws -> FileArrangementPreview {
         guard snapshotMatchesZones(snapshot, zones: zones) else {
             throw PersistentMembershipError.conflict(snapshot.failures + ["Incomplete or mismatched zone snapshot."])
         }
@@ -90,7 +91,10 @@ enum OrganizationRules {
         var remaining: [FinderDesktopEntry] = []
         let excluded = Set(zones.flatMap { $0.excludedNames ?? [] }.map { $0.lowercased() })
         for item in snapshot.outsideItems.sorted(by: { $0.name < $1.name }) {
-            guard item.isDirectDesktopItem, !excluded.contains(item.name.lowercased()), eligible(item),
+            // Rule automation is subordinate to explicitly saved membership,
+            // including groups belonging to disconnected or deleted zones.
+            guard savedAssignments[item.name] == nil,
+                  item.isDirectDesktopItem, !excluded.contains(item.name.lowercased()), eligible(item),
                   let target = zones.first(where: { $0.collapsed != true && matches(item, zone: $0) }) else {
                 remaining.append(item)
                 continue
@@ -107,7 +111,10 @@ enum OrganizationRules {
             if geometry.contains(where: { $0.id != target.id && $0.rect.intersects(target.rect) }) {
                 issues.append("Rule target overlaps another zone: \(target.id)")
             }
-            if (buckets[target.id] ?? []).contains(where: { excluded.contains($0.name.lowercased()) || !eligible($0) }) {
+            if (buckets[target.id] ?? []).contains(where: {
+                !$0.isDirectDesktopItem || excluded.contains($0.name.lowercased()) || !eligible($0) ||
+                (savedAssignments[$0.name].map { $0 != target.id } ?? false)
+            }) {
                 issues.append("Rule target contains an excluded or unidentified item: \(target.id)")
             }
             for item in remaining where target.rect.insetBy(dx: -40, dy: -40)

@@ -97,7 +97,20 @@ struct NativeDragEvidence: Sendable {
         // The Finder may adjust an endpoint. Reject an independent movement
         // or a drop elsewhere; allow only a bounded icon-size tolerance.
         let tolerance = max(12, CGFloat(metrics.iconSize) / 2)
-        return abs(offsetX - actualX) <= tolerance && abs(offsetY - actualY) <= tolerance
+        guard abs(offsetX - actualX) <= tolerance && abs(offsetY - actualY) <= tolerance else { return false }
+        let old = Dictionary(uniqueKeysWithValues: before.allItems.map { ($0.name, $0) })
+        let latest = Dictionary(uniqueKeysWithValues: after.allItems.map { ($0.name, $0) })
+        guard Set(old.keys) == Set(latest.keys) else { return false }
+        // Finder drags a selection together. A selected item moving in an
+        // unrelated direction is not evidence that it participated in this drag.
+        for item in after.allItems {
+            guard let prior = old[item.name] else { return false }
+            if item.position == prior.position { continue }
+            guard selectedNames.contains(item.name), item.isDirectDesktopItem,
+                  abs(CGFloat(item.position[0]) - CGFloat(prior.position[0]) - actualX) <= tolerance,
+                  abs(CGFloat(item.position[1]) - CGFloat(prior.position[1]) - actualY) <= tolerance else { return false }
+        }
+        return true
     }
 }
 
@@ -195,6 +208,24 @@ final class PersistentMembershipStore {
         let baseline = try stateBytes()
         if let baseline { _ = try Self.decodeDocument(baseline) }
         return baseline
+    }
+
+    func requireBaseline(_ expected: Data?) throws {
+        guard try stateBytes() == expected else {
+            throw PersistentMembershipError.conflict(["Saved groups changed while planning the operation."])
+        }
+    }
+
+    /// Resolve explicit memberships by identity, not the current visual zone.
+    /// Ambiguous hard-linked aliases must not make an automatic rule act.
+    static func savedAssignments(document: PersistentZoneDocument, identities: [String: DesktopFileIdentity]) throws -> [String: String] {
+        guard valid(document), Set(identities.values).count == identities.count else {
+            throw PersistentMembershipError.invalidDocument
+        }
+        let byIdentity = Dictionary(uniqueKeysWithValues: document.members.map { ($0.identity, $0.zoneID) })
+        return identities.reduce(into: [:]) { result, pair in
+            if let zone = byIdentity[pair.value] { result[pair.key] = zone }
+        }
     }
 
     func capture(_ snapshot: FileMembershipSnapshot, expectedBaseline: Data?) throws -> Int {

@@ -94,3 +94,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Drag source/endpoint audit
 - Optional native drag memory now requires the original AX-confirmed mouse position to match exactly one selected, direct Finder icon image in the baseline scan. If the button was already released before the scan completes, the baseline is discarded. The post-drop scan must confirm that the clicked icon moved by approximately the observed gesture displacement. A stale selection or unrelated endpoint leaves groups unchanged. This is intentionally conservative pending native coordinate calibration.
+
+### Rule precedence and collapsed-zone audit
+- Rules do not implicitly relocate explicitly saved members outside their assigned zones; a conflicting saved member inside a target blocks that reflow. Saved membership baselines are checked before/after plan confirmation and around coordinate execution. All interactive arrangement paths revalidate live layout state at executor boundaries. Populated collapsed zones block generic arrangement and resize capture. Native multi-selection drag evidence rejects selected items moving independently. These are conservative safety decisions; source tests added, not run.

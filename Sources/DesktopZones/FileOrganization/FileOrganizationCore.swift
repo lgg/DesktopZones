@@ -5,10 +5,12 @@ import UniformTypeIdentifiers
 struct FileZoneGeometry: Equatable, Sendable {
     let id: String
     let rect: CGRect
+    let isCollapsed: Bool
 
     init(zone: Zone) {
         id = zone.id
         rect = CGRect(x: zone.x, y: zone.y, width: zone.width, height: zone.height)
+        isCollapsed = zone.collapsed == true
     }
 }
 
@@ -191,6 +193,9 @@ struct ResizeReflowSession: Equatable, Sendable {
 
     init(snapshot: FileMembershipSnapshot) throws {
         guard snapshot.isComplete else { throw FileOrganizationError.invalidResizeReflow(["Incomplete Finder snapshot"]) }
+        guard snapshot.memberships.allSatisfy({ $0.items.isEmpty || !$0.zone.isCollapsed }) else {
+            throw FileOrganizationError.invalidResizeReflow(["Expand populated zones before capturing resize members."])
+        }
         let memberCount = snapshot.memberships.reduce(0) { $0 + $1.items.count }
         guard memberCount > 0 else { throw FileOrganizationError.noResizeReflowMembers }
         capturedZones = snapshot.memberships.map(\.zone)
@@ -212,10 +217,10 @@ struct ResizeReflowSession: Equatable, Sendable {
         iconMetrics: FinderIconMetrics? = nil
     ) throws -> FileMembershipSnapshot {
         let geometries = zones.map(FileZoneGeometry.init)
-        guard failures.isEmpty, observedItems.count == finderItemCount,
+        guard LayoutValidation.valid(zones), failures.isEmpty, observedItems.count == finderItemCount,
               Set(geometries.map(\.id)).count == geometries.count,
               Set(observedItems.map(\.name)).count == observedItems.count,
-              observedItems.allSatisfy({ $0.position.count == 2 }) else {
+              observedItems.allSatisfy(\.hasValidPosition) else {
             throw FileOrganizationError.invalidResizeReflow(["Duplicate or malformed Finder entries"])
         }
         let geometryByID = Dictionary(uniqueKeysWithValues: geometries.map { ($0.id, $0) })
@@ -629,6 +634,12 @@ enum FileArrangementPlanner {
         }
         for (index, membership) in snapshot.memberships.enumerated() {
             let rect = membership.zone.rect
+            // A collapsed cover conceals the icon area. Never rearrange
+            // members behind it, including via saved groups or resize reflow.
+            if membership.zone.isCollapsed && !membership.items.isEmpty {
+                warnings.append("Expand the populated zone before arranging: \(membership.zone.id)")
+                continue
+            }
             if !membership.items.isEmpty && snapshot.memberships.enumerated().contains(where: { otherIndex, other in
                 otherIndex != index && rect.intersects(other.zone.rect)
             }) {

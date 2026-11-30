@@ -213,7 +213,8 @@ final class FileArrangementExecutor {
     }
 
     func apply(_ preview: FileArrangementPreview, expectedIdentities: [String: DesktopFileIdentity],
-               groupChange: PersistentGroupTransition? = nil) throws -> FileArrangementExecutionResult {
+               groupChange: PersistentGroupTransition? = nil,
+               validateContext: () throws -> Void = {}) throws -> FileArrangementExecutionResult {
         try requireNoPendingRecovery()
         let topology = topologyProvider?()
         guard topologyProvider == nil || topology != nil else { throw FileOrganizationError.invalidUndoSnapshot }
@@ -237,6 +238,7 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.invalidUndoSnapshot
         }
         let verified = try preflight(items: items, topology: topology, action: "ARRANGE", expectedMetrics: preview.iconMetrics)
+        try validateContext()
         if let groupChange {
             guard groupChange.isValid(for: Set(expectedIdentities.values)) else { throw FileOrganizationError.invalidUndoSnapshot }
             try groupStore.requireTransitionSource(groupChange)
@@ -268,12 +270,14 @@ final class FileArrangementExecutor {
             createdAt: ISO8601DateFormatter().string(from: Date()),
             items: items, topology: topology, groupChange: groupChange, iconMetrics: verified.metrics)
         let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE", document: document, previousUndo: previousUndo)
+        try validateContext()
         try requireUndoBytes(expectedUndoBytes)
         if let groupChange { try groupStore.requireTransitionSource(groupChange) }
         let journal = try writePending(transaction)
         do {
             try requireUndoBytes(expectedUndoBytes)
             let result = try execute(items: items, action: "ARRANGE", topology: topology, expectedMetrics: document.iconMetrics) {
+                try validateContext()
                 try self.requireUndoBytes(expectedUndoBytes)
                 guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let groupChange { try self.groupStore.requireTransitionSource(groupChange) }

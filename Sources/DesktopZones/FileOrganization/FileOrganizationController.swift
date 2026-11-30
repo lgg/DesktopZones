@@ -97,7 +97,7 @@ final class FileOrganizationController {
             guard refreshed == preview else {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview."])
             }
-            let result = try executor.apply(refreshed, expectedIdentities: expected)
+            let result = try executor.apply(refreshed, expectedIdentities: expected) { try self.ensureCurrent(zones) }
             showReport(title: L10n.text("Zone Arrangement Result"), text: result.report)
             onStateChanged?()
         }
@@ -164,7 +164,9 @@ final class FileOrganizationController {
     func arrangePersistentGroups(zones: [Zone]) {
         perform {
             let observed = try requireEnabledScan(zones: [])
-            let document = try persistentGroups.load()
+            let groupBaseline = try persistentGroups.captureBaseline()
+            guard let groupBaseline else { throw PersistentMembershipError.invalidDocument }
+            let document = try PersistentMembershipStore.decodeDocument(groupBaseline)
             let snapshot = try PersistentMembershipStore.retarget(document: document, observed: observed,
                 zones: zones, identify: persistentGroups.identity(for:))
             let preview = FileArrangementPlanner.plan(snapshot, groupByType: settings.groupByType)
@@ -179,9 +181,7 @@ final class FileOrganizationController {
             // Revalidate identities and geometry-derived plan after the modal
             // confirmation. A same-name replacement must not receive the old assignment.
             let latest = try requireEnabledScan(zones: [])
-            guard try persistentGroups.load() == document else {
-                throw PersistentMembershipError.conflict(["Saved groups changed after preview."])
-            }
+            try persistentGroups.requireBaseline(groupBaseline)
             let refreshed = try PersistentMembershipStore.retarget(document: document, observed: latest,
                 zones: zones, identify: persistentGroups.identity(for:))
             let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
@@ -189,39 +189,55 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
             }
             try ensureCurrent(zones)
-            let result = try executor.apply(refreshedPreview, expectedIdentities: expected)
+            let result = try executor.apply(refreshedPreview, expectedIdentities: expected) {
+                try self.ensureCurrent(zones)
+                try self.persistentGroups.requireBaseline(groupBaseline)
+            }
             showReport(title: L10n.text("Restored Groups"), text: result.report)
             onStateChanged?()
         }
     }
 
+    private func rulePlan(zones: [Zone], baseline: Data?) throws -> (FileArrangementPreview, [String: DesktopFileIdentity]) {
+        try persistentGroups.requireBaseline(baseline)
+        let document = try baseline.map(PersistentMembershipStore.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
+        let snapshot = try requireEnabledScan(zones: zones)
+        guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
+        var identities: [String: DesktopFileIdentity] = [:]
+        for item in snapshot.allItems where item.isDirectDesktopItem {
+            if let identity = try? persistentGroups.identity(for: item.name) { identities[item.name] = identity }
+        }
+        let assignments = try PersistentMembershipStore.savedAssignments(document: document, identities: identities)
+        let preview = try OrganizationRules.preview(snapshot: snapshot, zones: zones,
+            eligible: { identities[$0.name] != nil }, groupByType: settings.groupByType, savedAssignments: assignments)
+        try persistentGroups.requireBaseline(baseline)
+        return (preview, identities.filter { pair in preview.moves.contains { $0.name == pair.key } })
+    }
+
     func applyOrganizationRules(zones: [Zone]) {
         perform {
-            func plan() throws -> FileArrangementPreview {
-                let snapshot = try requireEnabledScan(zones: zones)
-                return try OrganizationRules.preview(snapshot: snapshot, zones: zones,
-                    eligible: { $0.isDirectDesktopItem && (try? persistentGroups.identity(for: $0.name)) != nil },
-                    groupByType: settings.groupByType)
-            }
-            let preview = try plan()
+            let groupBaseline = try persistentGroups.captureBaseline()
+            let (preview, expected) = try rulePlan(zones: zones, baseline: groupBaseline)
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
             guard !preview.moves.isEmpty else {
                 showReport(title: L10n.text("Organization Rules"), text: L10n.text("No eligible outside icons matched a configured zone."))
                 return
             }
-            let expected = try identities(for: preview)
             let alert = NSAlert()
             alert.messageText = L10n.text("Apply organization rules?")
             alert.informativeText = L10n.text("Only matching outside icons and existing members of their target zones will be arranged. No files are moved.\n\n") + String(preview.report.prefix(2800))
             alert.addButton(withTitle: L10n.text("Arrange Icons"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            let refreshed = try plan()
-            guard refreshed == preview else {
+            let (refreshed, latestIdentities) = try rulePlan(zones: zones, baseline: groupBaseline)
+            guard refreshed == preview, latestIdentities == expected else {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
             }
             try ensureCurrent(zones)
-            let result = try executor.apply(refreshed, expectedIdentities: expected)
+            let result = try executor.apply(refreshed, expectedIdentities: expected) {
+                try self.ensureCurrent(zones)
+                try self.persistentGroups.requireBaseline(groupBaseline)
+            }
             showReport(title: L10n.text("Organization Rules"), text: result.report)
             onStateChanged?()
         }
@@ -276,7 +292,10 @@ final class FileOrganizationController {
                 $0.targetPosition.count == 2 && rect.contains(CGPoint(x: $0.targetPosition[0], y: $0.targetPosition[1]))
             }) else { throw PersistentMembershipError.invalidDocument }
             let groupChange = try persistentGroups.prepareExplicit(identities, targetID: targetID, expectedBaseline: groupBaseline)
-            _ = try executor.apply(refreshed, expectedIdentities: expected, groupChange: groupChange)
+            _ = try executor.apply(refreshed, expectedIdentities: expected, groupChange: groupChange) {
+                try self.ensureCurrent(zones)
+                try self.persistentGroups.requireBaseline(groupBaseline)
+            }
             onStateChanged?()
         }
     }
@@ -288,14 +307,15 @@ final class FileOrganizationController {
         performingOperation = true
         operationTopology = currentTopology?()
         defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
-        let snapshot = try requireEnabledScan(zones: zones)
-        let preview = try OrganizationRules.preview(snapshot: snapshot, zones: zones,
-            eligible: { $0.isDirectDesktopItem && (try? persistentGroups.identity(for: $0.name)) != nil },
-            groupByType: settings.groupByType)
+        let groupBaseline = try persistentGroups.captureBaseline()
+        let (preview, expected) = try rulePlan(zones: zones, baseline: groupBaseline)
         guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
         guard preview.moves.contains(where: { $0.originalPosition != $0.targetPosition }) else { return }
         try ensureCurrent(zones)
-        _ = try executor.apply(preview, expectedIdentities: identities(for: preview))
+        _ = try executor.apply(preview, expectedIdentities: expected) {
+            try self.ensureCurrent(zones)
+            try self.persistentGroups.requireBaseline(groupBaseline)
+        }
     }
 
     private func ensureCurrent(_ zones: [Zone]) throws {
@@ -388,7 +408,7 @@ final class FileOrganizationController {
                 finderItemCount: latest.finderItemCount, failures: latest.failures, iconMetrics: latest.iconMetrics)
             let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
             guard refreshedPreview == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
-            let result = try executor.apply(refreshedPreview, expectedIdentities: reflowIdentities)
+            let result = try executor.apply(refreshedPreview, expectedIdentities: reflowIdentities) { try self.ensureCurrent(zones) }
             resizeReflowSession = nil
             reflowTopology = nil
             reflowIdentities.removeAll()
