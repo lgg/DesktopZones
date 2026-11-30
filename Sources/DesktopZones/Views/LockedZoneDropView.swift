@@ -4,7 +4,6 @@ import AppKit
 /// Advertising copy never requests Finder to move or delete the original.
 final class LockedZoneDropView: NSView {
     private let title: NSTextField
-    private var highlighted = false
     var onDrop: (([URL]) -> Bool)?
     var canAccept: (([URL]) -> Bool)?
 
@@ -21,7 +20,9 @@ final class LockedZoneDropView: NSView {
         title.autoresizingMask = [.width, .height]
         addSubview(title)
         toolTip = L10n.text("Drop existing Desktop items here to arrange them in this zone.")
-        setAccessibilityLabel(toolTip)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(L10n.text("Drop existing Desktop items here to arrange them in this zone."))
         registerForDraggedTypes([.fileURL])
         updateHighlight(false)
     }
@@ -36,7 +37,6 @@ final class LockedZoneDropView: NSView {
     }
 
     private func updateHighlight(_ value: Bool) {
-        highlighted = value
         layer?.backgroundColor = (value ? NSColor.controlAccentColor.withAlphaComponent(0.75) :
             NSColor.windowBackgroundColor.withAlphaComponent(0.90)).cgColor
     }

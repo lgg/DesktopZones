@@ -14,6 +14,13 @@ enum OrganizationRules {
         return rules.contains(key)
     }
 
+    static func snapshotMatchesZones(_ snapshot: FileMembershipSnapshot, zones: [Zone]) -> Bool {
+        guard snapshot.isComplete, LayoutValidation.valid(zones) else { return false }
+        let expected = Dictionary(uniqueKeysWithValues: zones.map { ($0.id, FileZoneGeometry(zone: $0)) })
+        let actual = Dictionary(uniqueKeysWithValues: snapshot.memberships.map { ($0.zone.id, $0.zone) })
+        return actual == expected
+    }
+
     /// Explicit drag assignment: keep all other groups where they are and
     /// reflow only the receiving zone. Never move or copy the actual file.
     @MainActor
@@ -21,8 +28,7 @@ enum OrganizationRules {
                             names: Set<String>, targetID: String,
                             eligible: (FinderDesktopEntry) -> Bool,
                             groupByType: Bool) throws -> FileArrangementPreview {
-        guard snapshot.failures.isEmpty, !names.isEmpty,
-              Set(zones.map(\.id)).count == zones.count,
+        guard snapshotMatchesZones(snapshot, zones: zones), !names.isEmpty,
               let target = zones.first(where: { $0.id == targetID }) else {
             throw PersistentMembershipError.invalidDocument
         }
@@ -64,7 +70,9 @@ enum OrganizationRules {
     static func preview(snapshot: FileMembershipSnapshot, zones: [Zone],
                         eligible: (FinderDesktopEntry) -> Bool,
                         groupByType: Bool) throws -> FileArrangementPreview {
-        guard snapshot.failures.isEmpty else { throw PersistentMembershipError.conflict(snapshot.failures) }
+        guard snapshotMatchesZones(snapshot, zones: zones) else {
+            throw PersistentMembershipError.conflict(snapshot.failures + ["Incomplete or mismatched zone snapshot."])
+        }
         let allItems = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
         guard allItems.allSatisfy({ $0.position.count == 2 }),
               Set(allItems.map(\.name)).count == allItems.count,

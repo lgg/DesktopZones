@@ -155,3 +155,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-fourth source pass — optional locked-mode drop targets
 - Explicit optional small drop strips above eligible non-overlapping zones, with normal zone bodies remaining click-through. Strips are removed when panels hide/edit/session inactive, and are not placed over other zones. Default off; requires Finder integration. Only direct existing Desktop file URLs accepted with copy drag semantics; file identities captured synchronously before queuing modal preview, then verified with unchanged mode/topology and layout. Native Finder drag delivery and icon interference still require hardware acceptance. Added preference source assertions; no builds/tests/CI.
+
+## Thirty-fifth source pass — deterministic drop placement and snapshot guards
+- Pure drop-strip geometry rejects offscreen rectangles, intersecting zones and other strips, capped at 64; independent of previous window frames. Accessibility label added. Rule/drop planners require complete snapshots matching exact supplied zone geometry rather than silently accepting missing or stale zones. Added source regressions; not executed.

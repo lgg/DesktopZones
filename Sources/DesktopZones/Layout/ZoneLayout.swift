@@ -97,6 +97,24 @@ enum ZoneLayout {
         return result
     }
 
+    /// Place small optional drop strips in unoccupied panel geometry, never
+    /// using the previous frame of a window as a placement input.
+    static func lockedDropRects(zones: [Zone], viewport: CGSize, limit: Int = 64) -> [String: CGRect] {
+        guard LayoutValidation.valid(zones), viewport.width.isFinite, viewport.height.isFinite,
+              viewport.width > 0, viewport.height > 0, limit > 0 else { return [:] }
+        let bounds = CGRect(origin: .zero, size: viewport)
+        let occupied = zones.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        var result: [String: CGRect] = [:]
+        for zone in zones.sorted(by: { $0.id < $1.id }) where zone.collapsed != true {
+            guard result.count < limit, zone.width >= 100, zone.y >= 28 else { continue }
+            let candidate = CGRect(x: zone.x, y: zone.y - 26, width: min(zone.width, 160), height: 24)
+            guard bounds.contains(candidate), !occupied.contains(where: { $0.intersects(candidate) }),
+                  !result.values.contains(where: { $0.intersects(candidate) }) else { continue }
+            result[zone.id] = candidate
+        }
+        return result
+    }
+
     private static func uniqueID(existing: [Zone]) -> String {
         let existingIDs = Set(existing.map(\.id))
         var id: String

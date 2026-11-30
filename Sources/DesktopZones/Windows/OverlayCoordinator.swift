@@ -321,13 +321,10 @@ final class OverlayCoordinator {
                 }
                 renderLockedWindows(zones: expanded, frame: state.frame, wallpaperImages: images)
                 if lockedDropTargets {
-                    for zone in expanded where zone.collapsed != true {
-                        guard dropIDs.count < 64, zone.width >= 100, zone.y >= 28 else { continue }
-                        let header = CGRect(x: zone.x, y: zone.y - 26, width: min(zone.width, 160), height: 24)
-                        guard !zones.contains(where: { other in
-                            header.intersects(CGRect(x: other.x, y: other.y, width: other.width, height: other.height))
-                        }), !dropWindows.values.contains(where: { $0.frame.intersects(NSRect(x: state.frame.minX + header.minX,
-                            y: state.frame.maxY - header.maxY, width: header.width, height: header.height)) && $0 !== dropWindows[zone.id] }) else { continue }
+                    let rects = ZoneLayout.lockedDropRects(zones: zones, viewport: state.frame.size,
+                        limit: 64 - dropIDs.count)
+                    for zone in expanded {
+                        guard let header = rects[zone.id] else { continue }
                         dropIDs.insert(zone.id)
                         renderDropTarget(zone: zone, rect: NSRect(x: state.frame.minX + header.minX,
                             y: state.frame.maxY - header.maxY, width: header.width, height: header.height))

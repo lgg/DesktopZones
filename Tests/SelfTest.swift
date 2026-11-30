@@ -123,6 +123,17 @@ enum DesktopZonesSelfTest {
         }
         let viewport = CGSize(width: 1440, height: 900)
         let defaultZone = ZoneLayout.defaultZones(in: viewport)[0]
+        let dropRects = ZoneLayout.lockedDropRects(zones: [defaultZone], viewport: viewport)
+        require(dropRects.count == 1, "eligible zone receives a drop strip")
+        require(dropRects[defaultZone.id]?.maxY ?? 0 < defaultZone.y, "drop strip is outside zone body")
+        var clippedDropZone = defaultZone
+        clippedDropZone.x = -20
+        require(ZoneLayout.lockedDropRects(zones: [clippedDropZone], viewport: viewport).isEmpty, "offscreen drop strip rejected")
+        var blockedDropZone = defaultZone
+        blockedDropZone.id = "blocker"
+        blockedDropZone.y -= 200
+        let blockedDropRects = ZoneLayout.lockedDropRects(zones: [defaultZone, blockedDropZone], viewport: viewport)
+        require(blockedDropRects[defaultZone.id] == nil, "drop strip avoids another panel")
         var ruleZone = defaultZone
         ruleZone.extensionRules = [" .PDF ", "<folder>"]
         ruleZone.excludedNames = ["private.pdf"]
@@ -131,6 +142,10 @@ enum DesktopZonesSelfTest {
         let rulesSnapshot = FileMembershipSnapshot(finderItemCount: 2,
             memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: ruleZone), items: [])],
             outsideItems: [pdf, excludedPDF], failures: [])
+        require(OrganizationRules.snapshotMatchesZones(rulesSnapshot, zones: [ruleZone]), "matching rule snapshot")
+        var staleRuleZone = ruleZone
+        staleRuleZone.x += 1
+        require(!OrganizationRules.snapshotMatchesZones(rulesSnapshot, zones: [staleRuleZone]), "stale rule geometry rejected")
         let rulesPreview = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
             eligible: { _ in true }, groupByType: false)
         require(rulesPreview.moves.map(\.name) == ["report.pdf"], "extension rule and exclusion")
