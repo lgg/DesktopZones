@@ -91,3 +91,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Follow-up cross-check
 - Legacy Undo records now bind the current Finder view options into the pending transaction before coordinate writes, while retaining the original legacy predecessor. Recovery checks one consistent metrics baseline across the full recovery scan. CLI resize matrix propagates metrics. Collapsed-zone title expansion requires two complete eligible clicks, and abandoned native drag state expires. Read-only Quick Hide probe now distinguishes WindowManager desktop windows and Dock reveal candidates from Finder's still-present desktop windows.
+
+### Drag source/endpoint audit
+- Optional native drag memory now requires the original AX-confirmed mouse position to match exactly one selected, direct Finder icon image in the baseline scan. If the button was already released before the scan completes, the baseline is discarded. The post-drop scan must confirm that the clicked icon moved by approximately the observed gesture displacement. A stale selection or unrelated endpoint leaves groups unchanged. This is intentionally conservative pending native coordinate calibration.

@@ -282,6 +282,19 @@ enum DesktopZonesSelfTest {
         let multiBefore = dragSnapshot([fileStart, folderStart], [])
         let multiAfter = dragSnapshot([], [fileEnd, folderEnd])
         let ids = [fileStart.name: identity, folderStart.name: unrelatedIdentity]
+        var evidenceBefore = multiBefore
+        var evidenceAfter = multiAfter
+        evidenceBefore.iconMetrics = FinderIconMetrics(iconSize: 16, textSize: 12, labelsBelow: true, showsInfo: false, freeArrangement: true)
+        evidenceAfter.iconMetrics = evidenceBefore.iconMetrics
+        let start = CGPoint(x: firstPoint[0], y: firstPoint[1])
+        let end = CGPoint(x: secondPoint[0], y: secondPoint[1])
+        let evidence = NativeDragEvidence(sourceName: fileStart.name, start: start, end: end)
+        require(evidence.matches(before: evidenceBefore, after: evidenceAfter, selectedNames: Set(ids.keys)), "drag matches selected source and endpoint")
+        require(NativeDragEvidence.matchSource(at: start, in: evidenceBefore, selectedNames: [folderStart.name]) == nil,
+            "stale selection that excludes clicked item rejected")
+        let unrelatedEndpoint = NativeDragEvidence(sourceName: fileStart.name, start: start, end: CGPoint(x: end.x + 200, y: end.y))
+        require(!unrelatedEndpoint.matches(before: evidenceBefore, after: evidenceAfter, selectedNames: Set(ids.keys)),
+            "drag endpoint must correspond to movement of clicked icon")
         let multi = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
             zones: [defaultZone, secondZone], identities: ids, selectedNames: Set(ids.keys)) {
             guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }

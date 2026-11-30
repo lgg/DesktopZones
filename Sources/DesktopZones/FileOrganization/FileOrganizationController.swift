@@ -126,7 +126,7 @@ final class FileOrganizationController {
             identities: identities, selectedNames: selected, state: state)
     }
 
-    func synchronizeDraggedGroups(_ baseline: NativeDragBaseline, zones: [Zone]) throws {
+    func synchronizeDraggedGroups(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence, zones: [Zone]) throws {
         guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery,
               zones == baseline.zones, currentTopology?() == baseline.topology else { return }
         performingOperation = true
@@ -134,7 +134,7 @@ final class FileOrganizationController {
         defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
         let snapshot = try requireEnabledScan(zones: zones)
         try ensureCurrent(zones)
-        try persistentGroups.synchronizeDrag(baseline, after: snapshot)
+        try persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot)
     }
 
     func capturePersistentGroups(zones: [Zone]) {

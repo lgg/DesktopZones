@@ -142,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         dragObserver.canObserve = { [weak self] in self?.canTrackNativeDrag == true }
         dragObserver.onBeginDesktopDrag = { [weak self] in self?.beginNativeDrag() }
-        dragObserver.onDesktopDrag = { [weak self] baseline in self?.synchronizeNativeDrag(baseline) }
+        dragObserver.onDesktopDrag = { [weak self] baseline, evidence in self?.synchronizeNativeDrag(baseline, evidence: evidence) }
         dragObserver.onInvalidated = { [weak self] in self?.refreshMenuState() }
         lastTopology = DisplayIdentity.topology
         observeLifecycle()
@@ -592,9 +592,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func synchronizeNativeDrag(_ baseline: NativeDragBaseline) {
+    private func synchronizeNativeDrag(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence) {
         guard canTrackNativeDrag, let zones = currentOrganizationZones() else { return }
-        do { try fileOrganizationController?.synchronizeDraggedGroups(baseline, zones: zones) }
+        do { try fileOrganizationController?.synchronizeDraggedGroups(baseline, evidence: evidence, zones: zones) }
         catch {
             dragObserver.stop()
             NSLog("Desktop Zones native drag tracking stopped: %@", error.localizedDescription)

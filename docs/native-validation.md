@@ -47,3 +47,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify group-only changes when no coordinate write is needed; test a concurrent external icon move/add/remove during an arrangement and ensure the journal is retained, no automatic unrelated rollback occurs, and recovery reports the conflict. Test symlink and mounted-volume icons as unmovable obstacles.
 
 - Verify icon sizes (small through largest supported), text sizes and item-info labels against the estimated footprint; side labels and non-free arrangement must fail closed. Changing view options after preview or before Undo must retain the journal and refuse incompatible writes. Check actual metrics AppleScript descriptors and native anchor calibration.
+
+- Confirm source-icon anchor matching and endpoint tolerance on real hardware, including mixed-scale/offset screens, quick mouse release, overlapping icon images, selection changes and Stacks. If the synchronous scan does not finish before release, drag tracking must skip membership persistence without interfering with Finder.

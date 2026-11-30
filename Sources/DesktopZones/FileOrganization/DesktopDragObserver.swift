@@ -13,11 +13,12 @@ final class DesktopDragObserver {
     private var checkedSource = false
     private var sourceWasDesktopIcon = false
     private var baseline: NativeDragBaseline?
+    private var sourceName: String?
     private var pending: DispatchWorkItem?
     private var generation = 0
     var canObserve: (() -> Bool)?
     var onBeginDesktopDrag: (() -> NativeDragBaseline?)?
-    var onDesktopDrag: ((NativeDragBaseline) -> Void)?
+    var onDesktopDrag: ((NativeDragBaseline, NativeDragEvidence) -> Void)?
     var isTracking: Bool {
         if pending != nil { return true }
         guard startPoint != nil, let startTimestamp else { return false }
@@ -74,6 +75,7 @@ final class DesktopDragObserver {
         checkedSource = false
         sourceWasDesktopIcon = false
         baseline = nil
+        sourceName = nil
     }
 
     private func handle(_ event: NSEvent) {
@@ -117,12 +119,19 @@ final class DesktopDragObserver {
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
             guard sourceWasDesktopIcon,
                   event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
-            baseline = onBeginDesktopDrag?()
+            guard let captured = onBeginDesktopDrag?(),
+                  NSEvent.pressedMouseButtons == 1,
+                  let matched = NativeDragEvidence.matchSource(at: startPoint, in: captured.snapshot,
+                    selectedNames: captured.selectedNames) else { return }
+            baseline = captured
+            sourceName = matched
         case .leftMouseUp:
             defer { reset() }
-            guard let baseline, event.modifierFlags.intersection([.option, .control]).isEmpty,
+            guard let baseline, let sourceName, let startPoint,
+                  event.modifierFlags.intersection([.option, .control]).isEmpty,
                   NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder",
                   let hit = FinderDesktopHit.at(point), hit.isEmptyDesktop || hit.isDesktopIcon else { return }
+            let evidence = NativeDragEvidence(sourceName: sourceName, start: startPoint, end: point)
             pending?.cancel()
             generation += 1
             let token = generation
@@ -134,7 +143,7 @@ final class DesktopDragObserver {
                     guard self.canObserve?() == true,
                           NSEvent.pressedMouseButtons == 0,
                           NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
-                    self.onDesktopDrag?(baseline)
+                    self.onDesktopDrag?(baseline, evidence)
                 }
             }
             pending = work

@@ -58,6 +58,49 @@ struct PersistentGroupTransition: Codable, Equatable, Sendable {
     func accepts(_ value: Data?) -> Bool { value == before || value == after }
 }
 
+/// Coordinates are in the same logical top-left desktop space as Finder.
+struct NativeDragEvidence: Sendable {
+    let sourceName: String
+    let start: CGPoint
+    let end: CGPoint
+
+    static func matchSource(at point: CGPoint, in snapshot: FileMembershipSnapshot,
+                            selectedNames: Set<String>) -> String? {
+        guard snapshot.isComplete, let metrics = snapshot.iconMetrics,
+              metrics.supportsCoordinateWrites, point.x.isFinite, point.y.isFinite else { return nil }
+        // Match the icon image, not its estimated label. If images overlap
+        // or the actual clicked icon is absent from selection, refuse.
+        let half = CGFloat(metrics.iconSize) / 2 + 4
+        let matches = snapshot.allItems.filter { item in
+            item.hasValidPosition &&
+            abs(point.x - CGFloat(item.position[0])) <= half &&
+            abs(point.y - CGFloat(item.position[1])) <= half
+        }
+        guard matches.count == 1, let item = matches.first, item.isDirectDesktopItem,
+              selectedNames.contains(item.name) else { return nil }
+        return item.name
+    }
+
+    func matches(before: FileMembershipSnapshot, after: FileMembershipSnapshot,
+                 selectedNames: Set<String>) -> Bool {
+        guard Self.matchSource(at: start, in: before, selectedNames: selectedNames) == sourceName,
+              before.iconMetrics == after.iconMetrics, after.isComplete,
+              let metrics = before.iconMetrics,
+              let original = before.allItems.first(where: { $0.name == sourceName }),
+              let moved = after.allItems.first(where: { $0.name == sourceName }),
+              moved.isDirectDesktopItem, moved.position != original.position,
+              end.x.isFinite, end.y.isFinite else { return false }
+        let offsetX = end.x - start.x
+        let offsetY = end.y - start.y
+        let actualX = CGFloat(moved.position[0]) - CGFloat(original.position[0])
+        let actualY = CGFloat(moved.position[1]) - CGFloat(original.position[1])
+        // The Finder may adjust an endpoint. Reject an independent movement
+        // or a drop elsewhere; allow only a bounded icon-size tolerance.
+        let tolerance = max(12, CGFloat(metrics.iconSize) / 2)
+        return abs(offsetX - actualX) <= tolerance && abs(offsetY - actualY) <= tolerance
+    }
+}
+
 /// Immutable evidence captured before a native Finder drag completes.
 struct NativeDragBaseline {
     let zones: [Zone]
@@ -228,7 +271,9 @@ final class PersistentMembershipStore {
         return document
     }
 
-    func synchronizeDrag(_ baseline: NativeDragBaseline, after: FileMembershipSnapshot) throws {
+    func synchronizeDrag(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence,
+                         after: FileMembershipSnapshot) throws {
+        guard evidence.matches(before: baseline.snapshot, after: after, selectedNames: baseline.selectedNames) else { return }
         guard try stateBytes() == baseline.state else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the drag."])
         }
