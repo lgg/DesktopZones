@@ -271,9 +271,12 @@ final class FinderMembershipService {
         set viewOptions to icon view options of container window of desktop
         set metricsBefore to {icon size of viewOptions, text size of viewOptions, (label position of viewOptions is equal to bottom), shows item info of viewOptions, (arrangement of viewOptions is equal to (not arranged))}
         set itemNames to name of every item of desktop
+        if (count of itemNames) > 4096 then error "Desktop item limit exceeded." number 7209
+        set scanStarted to current date
         set resultRows to {}
         set failureRows to {}
         repeat with itemNameReference in itemNames
+            if ((current date) - scanStarted) > 15 then error "Desktop scan time budget exceeded." number 7210
             set itemName to itemNameReference as text
             try
                 set desktopItem to item itemName of desktop
@@ -299,6 +302,9 @@ final class FinderMembershipService {
                 set end of failureRows to {itemName, errorNumber, errorMessage}
             end try
         end repeat
+        if ((current date) - scanStarted) > 15 then error "Desktop scan time budget exceeded." number 7210
+        set itemNamesAfter to name of every item of desktop
+        if itemNamesAfter is not equal to itemNames then error "Desktop contents changed during scan." number 7211
         set viewOptions to icon view options of container window of desktop
         set metricsAfter to {icon size of viewOptions, text size of viewOptions, (label position of viewOptions is equal to bottom), shows item info of viewOptions, (arrangement of viewOptions is equal to (not arranged))}
         if metricsBefore is not equal to metricsAfter then error "Finder desktop view options changed during scan." number 7208
@@ -327,6 +333,9 @@ final class FinderMembershipService {
         """
         return scanScript.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)
             .replacingOccurrences(of: "return {count of itemNames, resultRows, failureRows, metricsBefore}", with: selectionAfter)
+            .replacingOccurrences(of: "with timeout of 5 seconds", with: "with timeout of 1 seconds")
+            .replacingOccurrences(of: "(count of itemNames) > 4096", with: "(count of itemNames) > 256")
+            .replacingOccurrences(of: "scanStarted) > 15", with: "scanStarted) > 1")
     }
 
     static func runningFinderPID() throws -> pid_t {
@@ -400,7 +409,7 @@ final class FinderMembershipService {
               let countDescriptor = descriptor.atIndex(1),
               let rowsDescriptor = descriptor.atIndex(2),
               let failuresDescriptor = descriptor.atIndex(3),
-              let total = integer(countDescriptor), total >= 0,
+              let total = integer(countDescriptor), (0...4096).contains(total),
               rowsDescriptor.descriptorType == typeAEList, failuresDescriptor.descriptorType == typeAEList,
               rowsDescriptor.numberOfItems + failuresDescriptor.numberOfItems == total else {
             throw FileOrganizationError.malformedFinderResult

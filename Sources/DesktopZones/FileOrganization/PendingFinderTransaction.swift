@@ -26,7 +26,8 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         case "ARRANGE": return active == document || active == previousUndo
         case "UNDO":
             if let previousUndo { return active == previousUndo }
-            return active.isValidForWrites && active.groupChange == nil && active.items == originalUndoItems && compatibleUndoTopology(active)
+            return active.isValidForWrites && active.groupChange == nil && active.items == originalUndoItems &&
+                compatibleUndoTopology(active) && (active.iconMetrics == nil || active.iconMetrics == document.iconMetrics)
         default: return false
         }
     }
@@ -53,14 +54,15 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         guard effectiveMetrics.isValid, document.iconMetrics == nil || document.iconMetrics == effectiveMetrics else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
-        let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
+        let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0) })
         let affected = Set(document.items.map(\.name))
         var moves: [FileArrangementUndoItem] = []
         for item in document.items {
-            guard let actual = byName[item.name],
-                  actual == item.originalPosition || actual == item.targetPosition else {
+            guard let entry = byName[item.name], entry.isDirectDesktopItem,
+                  entry.position == item.originalPosition || entry.position == item.targetPosition else {
                 throw PersistentMembershipError.conflict(["Missing or changed icon: \(item.name)"])
             }
+            let actual = entry.position
             if actual != item.originalPosition {
                 guard !observed.contains(where: {
                     !affected.contains($0.name) && FileArrangementPlanner.positionsOverlap($0.position, item.originalPosition, metrics: effectiveMetrics)

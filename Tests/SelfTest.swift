@@ -237,6 +237,10 @@ enum DesktopZonesSelfTest {
         let alreadyRestored = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [100, 100])])
         require(alreadyRestored.isEmpty, "already recovered is idempotent")
         do {
+            _ = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [200, 200], isDirectDesktopItem: false)])
+            require(false, "virtual object cannot be used for recovery")
+        } catch {}
+        do {
             _ = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [300, 300])])
             require(false, "user-moved icon must block recovery")
         } catch {}
@@ -1115,6 +1119,11 @@ enum DesktopZonesSelfTest {
         require(!FinderMembershipService.scanScriptWithSelection.contains("set desktop position"), "selection scan is read only")
         require(!FinderMembershipService.scanScript.contains("set desktop position"), "membership scan is read only")
         require(FinderMembershipService.scanScript.contains("with timeout of 5 seconds"), "Finder scan bounds each AppleEvent wait")
+        require(FinderMembershipService.scanScriptWithSelection.contains("with timeout of 1 seconds") &&
+            FinderMembershipService.scanScriptWithSelection.contains("(count of itemNames) > 256"),
+            "native drag uses tighter read budget")
+        require(FinderMembershipService.scanScript.contains("itemNamesAfter is not equal to itemNames"),
+            "scan rejects concurrent desktop entry changes")
         require(FinderMembershipService.scanScript.contains("errorNumber is -1712"), "Finder timeout aborts scan")
         require(FinderMembershipService.scanScript.contains("name extension"), "membership scan reads public type metadata")
         require(FinderMembershipService.scanScript.contains("class of desktopItem is folder"), "membership scan identifies folders")

@@ -10,6 +10,11 @@ struct DesktopFileIdentity: Codable, Hashable, Sendable {
     let volume: String
     let inode: UInt64
     let created: Date
+
+    var isValid: Bool {
+        !volume.isEmpty && volume.utf8.count <= 256 && inode > 0 &&
+            created.timeIntervalSinceReferenceDate.isFinite
+    }
 }
 
 struct PersistentZoneMember: Codable, Hashable, Sendable {
@@ -455,7 +460,7 @@ final class PersistentMembershipStore {
         document.version == 1
             && Set(document.members.map(\.identity)).count == document.members.count
             && document.members.allSatisfy { !$0.zoneID.isEmpty && $0.zoneID.count <= 256 &&
-                !$0.identity.volume.isEmpty && $0.identity.created.timeIntervalSinceReferenceDate.isFinite }
+                $0.identity.isValid }
     }
 
     static func makeDocument(snapshot: FileMembershipSnapshot,

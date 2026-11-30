@@ -53,3 +53,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify automatic/manual rules leave saved members of disconnected/deleted zones untouched; conflicting members in a rule target block reflow. Expand populated collapsed zones before arranging. Confirm selected-icon displacements for multi-selection drags and refusal if layout/group data changes during preflight.
 
 - Verify resize from partially offscreen positions without oscillation, interrupted editing during screen/Space changes, stale context menu actions, and external file drops showing a prohibited cursor. Check VoiceOver labels on rename/delete controls and profile/reset confirmation after an independent layout change.
+
+- Verify exact Undo archival, temporary Finder view changes preserving Undo, and scans interrupted by directory-entry changes. Exercise 256+ items with drag tracking and large/slow desktop scans; ensure refused scans never write coordinates. Measure end-to-end UI responsiveness rather than interpreting AppleEvent timeouts as a total bound.

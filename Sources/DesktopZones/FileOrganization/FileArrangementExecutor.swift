@@ -22,7 +22,8 @@ struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
         let identities = items.compactMap(\.identity)
         return version == Self.currentVersion && !items.isEmpty &&
             Set(items.map(\.name)).count == items.count && identities.count == items.count &&
-            Set(identities).count == identities.count && (topology?.isValid ?? true) &&
+            Set(identities).count == identities.count && identities.allSatisfy(\.isValid) &&
+            (topology?.isValid ?? true) &&
             (groupChange?.isValid(for: Set(identities)) ?? true) &&
             (iconMetrics?.isValid ?? true) &&
             items.allSatisfy { PersistentMembershipStore.isSafeName($0.name) &&
@@ -101,12 +102,15 @@ final class FileArrangementExecutor {
         return bytes
     }
 
-    private func archivePending(reason: String = "resolved", expected: Data? = nil) throws {
-        if let expected, try pendingBaseline() != expected {
+    private func archivePending(reason: String = "resolved", expected: Data) throws {
+        guard try pendingBaseline() == expected else {
             throw PersistentMembershipError.conflict(["The pending journal changed; it was not archived."])
         }
         let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
         try fileManager.moveItem(at: pendingURL, to: archive)
+        guard try ManagedStateFile.read(archive) == expected, !hasPendingRecovery else {
+            throw PersistentMembershipError.conflict(["Could not verify journal archival. Review recovery files before continuing."])
+        }
     }
 
     func undoStateForArchive() throws -> Data? { try ManagedStateFile.read(undoURL) }
@@ -117,6 +121,7 @@ final class FileArrangementExecutor {
         }
         // Do not trust an active undo after an unresolved coordinate transaction.
         if let expectedUndo { _ = try quarantineUndoSnapshot(expected: expectedUndo) }
+        try requireUndoBytes(nil)
         try archivePending(reason: "abandoned", expected: expected)
     }
 
@@ -185,28 +190,28 @@ final class FileArrangementExecutor {
         // Restore the preceding Undo, never silently accept an unrelated one.
         let active = try expectedUndo.map { try JSONDecoder().decode(FileArrangementUndoDocument.self, from: $0) }
         var finalUndo = active
+        var finalUndoBytes = expectedUndo
         if transaction.action == "ARRANGE" {
             if let bytes = expectedUndo, active != transaction.previousUndo {
                 _ = try quarantineUndoSnapshot(expected: bytes)
                 finalUndo = nil
+                finalUndoBytes = nil
             }
             if finalUndo == nil, let previous = transaction.previousUndo {
-                try saveUndo(previous)
+                finalUndoBytes = try saveUndo(previous)
                 finalUndo = previous
             }
         } else if finalUndo == nil {
             let previous = transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
                 createdAt: transaction.document.createdAt, items: transaction.originalUndoItems,
                 topology: transaction.document.topology, iconMetrics: transaction.document.iconMetrics)
-            try saveUndo(previous)
+            finalUndoBytes = try saveUndo(previous)
             finalUndo = previous
         }
-        let restoredUndo = try ManagedStateFile.read(undoURL).map {
-            try JSONDecoder().decode(FileArrangementUndoDocument.self, from: $0)
-        }
-        guard restoredUndo == finalUndo else { throw FileOrganizationError.invalidUndoSnapshot }
+        try requireUndoBytes(finalUndoBytes)
         try checkedTopology(transaction.document.topology)
         if let change = transaction.document.groupChange { try groupStore.requireTransitionSource(change) }
+        try requireUndoBytes(finalUndoBytes)
         try archivePending(expected: expected)
         let affected = Set(transaction.document.items.map(\.name))
         return FileArrangementExecutionResult(action: "RECOVER", items: finalSnapshot.outsideItems.filter { affected.contains($0.name) })
@@ -287,8 +292,9 @@ final class FileArrangementExecutor {
             if let groupChange { try groupStore.applyTransition(groupChange) }
             try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            try saveUndo(document, expected: expectedUndoBytes)
+            let committedUndo = try saveUndo(document, expected: expectedUndoBytes)
             if let groupChange { try groupStore.requireTransitionSource(groupChange.reversed) }
+            try requireUndoBytes(committedUndo)
             try archivePending(expected: journal)
             return result
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
@@ -312,13 +318,17 @@ final class FileArrangementExecutor {
         }
         try verifyIdentities(document.items)
         let snapshot = try FinderMembershipService().scan(zones: [])
-        let issues = Self.undoStaleness(
-            document: document,
-            observed: snapshot.outsideItems
-        )
         guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
+        // A temporary view change is not stale Undo. Preserve the active
+        // record until the user can restore the recorded Finder settings.
+        guard let metrics = snapshot.iconMetrics,
+              document.iconMetrics == nil || document.iconMetrics == metrics,
+              metrics.supportsCoordinateWrites || document.items.allSatisfy({ $0.originalPosition == $0.targetPosition }) else {
+            throw PersistentMembershipError.conflict(["Restore the original Finder view options before Undo."])
+        }
+        let issues = Self.undoStaleness(document: document, observed: snapshot.outsideItems)
         try checkedTopology(baseline)
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         guard issues.isEmpty else {
@@ -356,6 +366,7 @@ final class FileArrangementExecutor {
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             _ = try quarantineUndoSnapshot(expected: baselineBytes)
             if let change = pending.groupChange { try groupStore.requireTransitionSource(change.reversed) }
+            try requireUndoBytes(nil)
             try archivePending(expected: journal)
             return result
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
@@ -395,7 +406,8 @@ final class FileArrangementExecutor {
         }
     }
 
-    private func saveUndo(_ document: FileArrangementUndoDocument, expected: Data? = nil) throws {
+    @discardableResult
+    private func saveUndo(_ document: FileArrangementUndoDocument, expected: Data? = nil) throws -> Data {
         guard document.isValidForWrites else { throw FileOrganizationError.invalidUndoSnapshot }
         try fileManager.createDirectory(
             at: undoURL.deletingLastPathComponent(),
@@ -405,6 +417,8 @@ final class FileArrangementExecutor {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let bytes = try encoder.encode(document)
         try ManagedStateFile.replace(bytes, at: undoURL, expected: expected)
+        try requireUndoBytes(bytes)
+        return bytes
     }
 
     private func quarantineUndoSnapshot(expected: Data) throws -> URL {
@@ -416,6 +430,10 @@ final class FileArrangementExecutor {
             "file-organization-undo.stale-\(formatter.string(from: Date()))-\(UUID().uuidString).json"
         )
         try fileManager.moveItem(at: undoURL, to: archiveURL)
+        guard try ManagedStateFile.read(archiveURL) == expected else {
+            throw PersistentMembershipError.conflict(["Could not verify archived Undo."])
+        }
+        try requireUndoBytes(nil)
         return archiveURL
     }
 
