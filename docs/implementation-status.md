@@ -64,3 +64,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Named topology-specific profiles with save, restore, remove and optional default per exact display UUID/geometry/scale configuration. Disconnected-display zones preserved, atomic replacement with pre-restore backup.
 - Optional session-only automatic profile restore on topology change; skip unsafe lifecycle/modal/editing states, stop on error. No implicit profile save or startup restore.
 - Added source-only profile persistence and disconnected-zone preservation checks.
+
+## Eleventh source pass — not built or tested
+- Finder coordinate mapping from AppKit screen-local top-left to primary-screen top-left, including negative display coordinates and clipping to display bounds. Session-only opt-in experimental multi-display writes; no background sorting on multiple displays. Actual Finder coordinate convention must be verified on a real Mac.
+- Validate observed coordinates and topology before arrangement; undo snapshots record topology and refuse incompatible display configurations. Legacy undo allowed only on one display.
+- Added source-only coordinate tests. The release acceptance gate still requires native validation.

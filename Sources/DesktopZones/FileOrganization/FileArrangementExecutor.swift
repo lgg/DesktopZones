@@ -13,6 +13,7 @@ struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
     let version: Int
     let createdAt: String
     let items: [FileArrangementUndoItem]
+    var topology: LayoutTopology? = nil
 }
 
 struct FileArrangementExecutionResult: Equatable, Sendable {
@@ -31,6 +32,7 @@ struct FileArrangementExecutionResult: Equatable, Sendable {
 final class FileArrangementExecutor {
     private let fileManager: FileManager
     private let undoURL: URL
+    var topologyProvider: (() -> LayoutTopology?)?
 
     init(
         fileManager: FileManager = .default,
@@ -52,6 +54,8 @@ final class FileArrangementExecutor {
     var canUndo: Bool { fileManager.fileExists(atPath: undoURL.path) }
 
     func apply(_ preview: FileArrangementPreview) throws -> FileArrangementExecutionResult {
+        let topology = topologyProvider?()
+        guard topologyProvider == nil || topology != nil else { throw FileOrganizationError.invalidUndoSnapshot }
         guard preview.warnings.isEmpty else {
             throw FileOrganizationError.unsafePreview(preview.warnings)
         }
@@ -76,7 +80,8 @@ final class FileArrangementExecutor {
         try saveUndo(FileArrangementUndoDocument(
             version: FileArrangementUndoDocument.currentVersion,
             createdAt: ISO8601DateFormatter().string(from: Date()),
-            items: items
+            items: items,
+            topology: topology
         ))
         return try execute(items: items, action: "ARRANGE")
     }
@@ -95,6 +100,12 @@ final class FileArrangementExecutor {
                       && $0.targetPosition.count == 2
         }) else {
             throw FileOrganizationError.invalidUndoSnapshot
+        }
+        if let provider = topologyProvider {
+            guard let topology = provider(),
+                  document.topology == topology || (document.topology == nil && topology.screens.count == 1) else {
+                throw PersistentMembershipError.conflict(["Undo belongs to another display configuration."])
+            }
         }
         let snapshot = try FinderMembershipService().scan(zones: [])
         let issues = Self.undoStaleness(

@@ -37,6 +37,15 @@ enum DesktopZonesSelfTest {
             let topology = LayoutTopology(primaryID: "main", screens: [
                 .init(id: "main", x: 0, y: 0, width: 1440, height: 900, scale: 2)
             ])
+            let otherTopology = LayoutTopology(primaryID: "main", screens: [
+                .init(id: "main", x: 0, y: 0, width: 1440, height: 900, scale: 2),
+                .init(id: "external", x: -800, y: 900, width: 800, height: 600, scale: 1)
+            ])
+            let mapped = FinderCoordinateMapper.map(zones: loaded.zones(on: "external"), topology: otherTopology)!
+            require(mapped[0].x == loaded.zones(on: "external")[0].x - 800, "negative display x")
+            require(mapped[0].y == loaded.zones(on: "external")[0].y - 600, "top display y conversion")
+            require(FinderCoordinateMapper.accepts(position: [-10, -10], topology: otherTopology), "negative Finder coordinates")
+            require(!FinderCoordinateMapper.accepts(position: [3000, 0], topology: otherTopology), "outside display rejected")
             let profiles = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("profiles.json"))
             try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
             let profile = try profiles.automatic(for: topology)!

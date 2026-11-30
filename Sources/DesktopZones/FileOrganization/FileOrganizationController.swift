@@ -10,6 +10,11 @@ final class FileOrganizationController {
     private var resizeReflowSession: ResizeReflowSession?
     private var performingOperation = false
     var currentZones: (() -> [Zone]?)?
+    var currentTopology: (() -> LayoutTopology?)? {
+        didSet { executor.topologyProvider = currentTopology }
+    }
+    private var operationTopology: LayoutTopology?
+    private var reflowTopology: LayoutTopology?
 
     var onStateChanged: (() -> Void)?
     var onBeginResizeReflow: (() -> Void)?
@@ -207,7 +212,8 @@ final class FileOrganizationController {
     func autoOrganize(zones: [Zone]) throws {
         guard settings.isEnabled, !isBusy else { return }
         performingOperation = true
-        defer { performingOperation = false; onStateChanged?() }
+        operationTopology = currentTopology?()
+        defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
         let snapshot = try requireEnabledScan(zones: zones)
         let preview = try OrganizationRules.preview(snapshot: snapshot, zones: zones,
             eligible: { (try? persistentGroups.identity(for: $0.name)) != nil },
@@ -219,7 +225,8 @@ final class FileOrganizationController {
     }
 
     private func ensureCurrent(_ zones: [Zone]) throws {
-        guard settings.isEnabled, let actual = currentZones?(), actual == zones else {
+        guard settings.isEnabled, let baseline = operationTopology,
+              currentTopology?() == baseline, let actual = currentZones?(), actual == zones else {
             throw PersistentMembershipError.conflict(["Display configuration or zone layout changed."])
         }
     }
@@ -252,17 +259,21 @@ final class FileOrganizationController {
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             resizeReflowSession = session
+            reflowTopology = currentTopology?()
             onStateChanged?()
             onBeginResizeReflow?()
         }
     }
 
     func completeResizeReflow(zones: [Zone]) {
-        guard let session = resizeReflowSession else { return }
-        defer { onStateChanged?() }
+        guard let session = resizeReflowSession, !performingOperation else { return }
+        performingOperation = true
+        operationTopology = reflowTopology
+        defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
         do {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
-            let observed = try membershipService.scan(zones: [])
+            try ensureCurrent(zones)
+            let observed = try requireEnabledScan(zones: [])
             let snapshot = try session.retarget(
                 zones: zones,
                 observedItems: observed.outsideItems,
@@ -305,7 +316,7 @@ final class FileOrganizationController {
             alert.addButton(withTitle: "Restore Positions")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            guard settings.isEnabled, currentZones?() != nil else {
+            guard settings.isEnabled, let baseline = operationTopology, currentTopology?() == baseline, currentZones?() != nil else {
                 throw PersistentMembershipError.conflict(["Display configuration changed."])
             }
             let result = try executor.undo()
@@ -315,13 +326,21 @@ final class FileOrganizationController {
 
     private func requireEnabledScan(zones: [Zone]) throws -> FileMembershipSnapshot {
         guard settings.isEnabled else { throw FileOrganizationError.disabled }
-        return try membershipService.scan(zones: zones)
+        let snapshot = try membershipService.scan(zones: zones)
+        if let topology = currentTopology?(), topology.screens.count > 1 {
+            let items = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
+            guard items.allSatisfy({ FinderCoordinateMapper.accepts(position: $0.position, topology: topology) }) else {
+                throw PersistentMembershipError.conflict(["Finder returned positions outside the connected display geometry."])
+            }
+        }
+        return snapshot
     }
 
     private func perform(_ operation: () throws -> Void) {
         guard !performingOperation else { return }
         performingOperation = true
-        defer { performingOperation = false }
+        operationTopology = currentTopology?()
+        defer { performingOperation = false; operationTopology = nil }
         do {
             try operation()
         } catch {

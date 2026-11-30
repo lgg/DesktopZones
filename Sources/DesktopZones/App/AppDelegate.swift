@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let profiles = LayoutProfileStore()
     private var lastTopology: LayoutTopology?
     private var autoProfilesEnabled = false
+    private var multiDisplayFinderEnabled = false
     private let loginItemManager = LoginItemManager()
     private lazy var loginItemAvailable = Bundle.main.object(
         forInfoDictionaryKey: "DesktopZonesDisableLaunchAtLogin"
@@ -101,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
         fileOrganizationController?.currentZones = { [weak self] in self?.currentOrganizationZones() }
+        fileOrganizationController?.currentTopology = { DisplayIdentity.topology }
         desktopWatcher.onChange = { [weak self] in self?.handleDesktopDirectoryChange() }
         desktopWatcher.onInvalidated = { [weak self] in
             self?.autoSortError = "Desktop folder changed or became inaccessible."
@@ -123,12 +125,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         coordinator.setPanelsHidden(!coordinator.panelsHidden)
     }
 
-    // Finder coordinates are not yet normalized across displays. Do not write a
-    // potentially incorrect layout while more than one display is connected.
+    // Multi-display coordinates are implemented but deliberately opt-in.
     private func currentOrganizationZones() -> [Zone]? {
-        guard NSScreen.screens.count == 1, let screen = DisplayIdentity.primary,
-              let id = DisplayIdentity.id(for: screen), let store else { return nil }
-        return store.zones(on: id)
+        guard let topology = DisplayIdentity.topology, let store,
+              topology.screens.count == 1 || multiDisplayFinderEnabled else { return nil }
+        let zones = topology.screens.flatMap { store.zones(on: $0.id) }
+        return FinderCoordinateMapper.map(zones: zones, topology: topology)
+    }
+
+    @objc func toggleMultiDisplayFinder() {
+        if multiDisplayFinderEnabled {
+            multiDisplayFinderEnabled = false
+        } else {
+            let alert = NSAlert()
+            alert.messageText = "Enable experimental multi-display Finder organization?"
+            alert.informativeText = "Coordinate mapping has not yet been verified on real multi-monitor hardware. The app changes icon positions only, verifies results and keeps undo snapshots. Keep Stacks off and Sort By None. This option resets when you quit."
+            alert.addButton(withTitle: "Enable for This Session")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            multiDisplayFinderEnabled = true
+        }
+        refreshMenuState()
     }
 
     private func organizationZones(showAlert: Bool = true) -> [Zone]? {
@@ -136,8 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let zones = currentOrganizationZones() else {
             if showAlert {
                 let alert = NSAlert()
-                alert.messageText = "Finder organization requires one connected display for now."
-                alert.informativeText = "Visual zones support multiple displays; Finder coordinate writes are disabled until validated."
+                alert.messageText = "Finder organization is unavailable for this layout."
+                alert.informativeText = "Use one display, or explicitly enable experimental multi-display Finder organization. Every zone must have a valid visible area."
                 alert.runModal()
             }
             return nil
@@ -325,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshMenuState()
             return
         }
-        guard fileOrganizationController?.isEnabled == true,
+        guard fileOrganizationController?.isEnabled == true, NSScreen.screens.count == 1,
               let zones = currentOrganizationZones(),
               zones.contains(where: { !($0.extensionRules ?? []).isEmpty }),
               let directory = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return }
@@ -350,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               controller.isEnabled, !controller.isBusy,
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
               quickHide?.isHidden != true, NSApp.modalWindow == nil,
-              let zones = currentOrganizationZones() else { return }
+              NSScreen.screens.count == 1, let zones = currentOrganizationZones() else { return }
         do { try controller.autoOrganize(zones: zones) }
         catch {
             desktopWatcher.stop()
@@ -520,11 +537,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable
         )
+        menuBarManager?.update(multiDisplayFinder: multiDisplayFinderEnabled)
         menuBarManager?.update(autoOrganization: desktopWatcher.running,
             available: fileOrganizationController?.isEnabled == true && NSScreen.screens.count == 1,
             error: autoSortError)
         menuBarManager?.update(savedGroups: fileOrganizationController?.hasSavedGroups ?? false,
-            enabled: fileOrganizationController?.isEnabled == true && NSScreen.screens.count == 1)
+            enabled: fileOrganizationController?.isEnabled == true && currentOrganizationZones() != nil)
         menuBarManager?.update(
             fileOrganizationEnabled: fileOrganizationController?.isEnabled ?? false,
             groupByType: fileOrganizationController?.groupsByType ?? false,
@@ -581,6 +599,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 throw FileOrganizationError.disabled
             }
             let executor = FileArrangementExecutor()
+            executor.topologyProvider = { DisplayIdentity.topology }
             switch command {
             case "--preview-scan-and-quit":
                 report = try FinderMembershipService().scan(zones: zones).report

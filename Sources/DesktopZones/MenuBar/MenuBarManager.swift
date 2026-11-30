@@ -22,6 +22,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private var applyRulesItem: NSMenuItem?
     private var autoRulesItem: NSMenuItem?
     private var automaticProfilesItem: NSMenuItem?
+    private var multiFinderItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
@@ -219,6 +220,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             auto.isEnabled = false
             submenu.addItem(auto)
             autoRulesItem = auto
+            let multi = NSMenuItem(title: "Experimental Multi-display Finder", action: #selector(AppDelegate.toggleMultiDisplayFinder), keyEquivalent: "")
+            multi.target = target
+            submenu.addItem(multi)
+            multiFinderItem = multi
             captureGroupsItem = capture
             restoreGroupsItem = restore
             submenu.insertItem(.separator(), at: 1)
@@ -259,6 +264,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
     }
+
+    func update(multiDisplayFinder: Bool) { multiFinderItem?.state = multiDisplayFinder ? .on : .off }
 
     func update(automaticProfiles: Bool) {
         automaticProfilesItem?.state = automaticProfiles ? .on : .off
