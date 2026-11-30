@@ -10,8 +10,7 @@ final class OverlayCoordinator {
         var frame: NSRect
         var backingScale: CGFloat
         var snapshotScale: CGFloat
-        var wallpaperURL: URL?
-        var wallpaperModified: Date?
+        var wallpaperSource: WallpaperSourceState?
         var wallpaper: WallpaperSnapshot?
         let editor: DesktopOverlayWindow
         let canvas: OverlayCanvasView
@@ -47,14 +46,17 @@ final class OverlayCoordinator {
     }
 
     func setMode(_ newMode: LayoutMode) {
-        guard mode != newMode else { return }
+        guard mode != newMode else {
+            if newMode == .editing { showCurrentMode(activateEditor: true) }
+            return
+        }
         if newMode == .editing, panelsHidden {
             panelsHidden = false
             onPanelVisibilityChanged?(false)
         }
         mode = newMode
         render()
-        showCurrentMode()
+        showCurrentMode(activateEditor: newMode == .editing)
         onModeChanged?(newMode)
     }
 
@@ -137,17 +139,16 @@ final class OverlayCoordinator {
         for screen in screens {
             guard let id = DisplayIdentity.id(for: screen) else { continue }
             connected.insert(id)
-            let url = NSWorkspace.shared.desktopImageURL(for: screen)
-            let modified = try? url?.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let source = WallpaperSourceState.read(for: screen)
             if var state = displays[id] {
                 if forceWallpaper || state.frame.size != screen.frame.size || state.backingScale != screen.backingScaleFactor ||
-                    state.snapshotScale != snapshotScale || state.wallpaperURL != url || state.wallpaperModified != modified {
+                    state.snapshotScale != snapshotScale || state.wallpaperSource != source ||
+                    (state.wallpaper == nil && source != nil) {
                     // A stale crop from a different geometry or source is not safe to reuse.
                     state.wallpaper = snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil
                 }
                 state.snapshotScale = snapshotScale
-                state.wallpaperURL = url
-                state.wallpaperModified = modified
+                state.wallpaperSource = source
                 if state.frame != screen.frame {
                     state.editor.setFrame(screen.frame, display: true)
                     state.canvas.frame = NSRect(origin: .zero, size: screen.frame.size)
@@ -165,7 +166,7 @@ final class OverlayCoordinator {
                 configureEditCallbacks(canvas)
                 editor.contentView = canvas
                 displays[id] = DisplayState(frame: screen.frame, backingScale: screen.backingScaleFactor,
-                    snapshotScale: snapshotScale, wallpaperURL: url, wallpaperModified: modified,
+                    snapshotScale: snapshotScale, wallpaperSource: source,
                     wallpaper: snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil,
                     editor: editor, canvas: canvas)
             }
@@ -306,6 +307,7 @@ final class OverlayCoordinator {
         var collapsedIDs: Set<String> = []
         var dropIDs: Set<String> = []
         var cropBudget = 16_000_000
+        var collapseBudget = 16_000_000
         for id in displays.keys.sorted() {
             guard let state = displays[id] else { continue }
             let zones = store.zones(on: id)
@@ -325,7 +327,9 @@ final class OverlayCoordinator {
                            other.id != zone.id && CGRect(x: other.x, y: other.y, width: other.width, height: other.height)
                                .intersects(CGRect(x: zone.x, y: zone.y, width: zone.width, height: zone.height))
                        }),
-                       let crop = wallpaperProvider.coverCrop(snapshot: wallpaper, zone: zone) {
+                       let crop = wallpaperProvider.coverCrop(snapshot: wallpaper, zone: zone),
+                       let cost = QuickHidePolicy.rasterCost(width: Double(crop.width), height: Double(crop.height), budget: collapseBudget) {
+                        collapseBudget -= cost
                         collapsedIDs.insert(zone.id)
                         renderCollapsed(zone: zone, frame: state.frame, image: crop)
                         lockedWindows.removeValue(forKey: zone.id)?.0.orderOut(nil)
@@ -440,7 +444,7 @@ final class OverlayCoordinator {
         dropWindows.removeAll()
     }
 
-    private func showCurrentMode() {
+    private func showCurrentMode(activateEditor: Bool = false) {
         guard sessionVisible else {
             discardLockedPresentation()
             displays.values.forEach { $0.editor.orderOut(nil) }
@@ -457,9 +461,9 @@ final class OverlayCoordinator {
             }
         case .editing:
             discardLockedPresentation()
-            NSApp.activate(ignoringOtherApps: true)
             displays.values.forEach { $0.editor.orderFrontRegardless() }
-            if let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) {
+            if activateEditor { NSApp.activate(ignoringOtherApps: true) }
+            if activateEditor, let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) {
                 displays[id]?.editor.makeKeyAndOrderFront(nil)
             }
         }

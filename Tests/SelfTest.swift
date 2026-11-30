@@ -857,6 +857,15 @@ enum DesktopZonesSelfTest {
     private static func testWallpaperLayout() {
         let image = CGSize(width: 400, height: 300)
         let viewport = CGSize(width: 1600, height: 900)
+        let source = WallpaperSourceState(url: URL(fileURLWithPath: "/tmp/wallpaper.png"),
+            modified: Date(timeIntervalSince1970: 1), fileSize: 10,
+            scaling: .scaleProportionallyUpOrDown, allowsClipping: true, fillColor: .black)
+        let changed = WallpaperSourceState(url: source.url, modified: source.modified, fileSize: source.fileSize,
+            scaling: source.scaling, allowsClipping: false, fillColor: source.fillColor)
+        require(source != changed, "wallpaper cache invalidates when clipping changes")
+        let recolored = WallpaperSourceState(url: source.url, modified: source.modified, fileSize: source.fileSize,
+            scaling: source.scaling, allowsClipping: source.allowsClipping, fillColor: .white)
+        require(source != recolored, "wallpaper cache invalidates when fill color changes")
         let fill = WallpaperLayout.destinationRect(
             imageSize: image,
             viewportSize: viewport,

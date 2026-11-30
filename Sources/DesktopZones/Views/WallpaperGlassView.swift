@@ -129,7 +129,15 @@ final class WallpaperGlassView: NSView {
 
         // A bounded lower-resolution edge mask is sufficient for a subtle highlight.
         let pixels = Double(bounds.width * bounds.height * backingScale * backingScale)
-        guard let factor = QuickHidePolicy.snapshotScale(totalPixels: pixels, budget: 1_000_000) else { return }
+        // The highlight mask never needs more pixels than the retained crop.
+        // This ties total mask memory to the coordinator's aggregate crop budget.
+        guard let wallpaperImage, let representation = wallpaperImage.representations.first,
+              let factor = QuickHidePolicy.snapshotScale(totalPixels: pixels,
+                budget: min(1_000_000, Double(representation.pixelsWide) * Double(representation.pixelsHigh))) else {
+            innerHighlightMask.contents = nil
+            edgeMaskKey = nil
+            return
+        }
         let maskScale = backingScale * CGFloat(factor)
         let pixelWidth = max(1, (bounds.width * maskScale).rounded(.down))
         let pixelHeight = max(1, (bounds.height * maskScale).rounded(.down))
@@ -141,13 +149,14 @@ final class WallpaperGlassView: NSView {
         let key = EdgeMaskKey(pixelWidth: Int(pixelWidth), pixelHeight: Int(pixelHeight),
             radiusInPixels: max(0, Int((borderRadius * maskScale).rounded())))
         if key != edgeMaskKey {
-            innerHighlightMask.contents = makeEdgeDistanceMask(
+            let mask = makeEdgeDistanceMask(
                 pixelWidth: key.pixelWidth,
                 pixelHeight: key.pixelHeight,
                 radiusInPixels: key.radiusInPixels,
                 backingScale: maskScale
             )
-            edgeMaskKey = key
+            innerHighlightMask.contents = mask
+            edgeMaskKey = mask == nil ? nil : key
         }
     }
 

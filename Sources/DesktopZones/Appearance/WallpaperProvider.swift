@@ -2,11 +2,36 @@ import AppKit
 import CoreImage
 import ImageIO
 
+/// Cache identity includes presentation options, not just the image path.
+struct WallpaperSourceState: Equatable {
+    let url: URL
+    let modified: Date
+    let fileSize: Int
+    let scaling: NSImageScaling
+    let allowsClipping: Bool
+    let fillColor: NSColor
+
+    @MainActor
+    static func read(for screen: NSScreen) -> Self? {
+        guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
+              let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+              let modified = values.contentModificationDate, let fileSize = values.fileSize else { return nil }
+        let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
+        let raw = (options[.imageScaling] as? NSNumber)?.uintValue
+            ?? NSImageScaling.scaleProportionallyUpOrDown.rawValue
+        return Self(url: url, modified: modified, fileSize: fileSize,
+            scaling: NSImageScaling(rawValue: raw) ?? .scaleProportionallyUpOrDown,
+            allowsClipping: (options[.allowClipping] as? NSNumber)?.boolValue ?? true,
+            fillColor: options[.fillColor] as? NSColor ?? .black)
+    }
+}
+
 struct WallpaperSnapshot {
     let image: CGImage
     let viewportSize: CGSize
     let backingScale: CGFloat
     let sourceURL: URL
+    var sourceState: WallpaperSourceState? = nil
 }
 
 enum WallpaperLayout {
@@ -16,10 +41,10 @@ enum WallpaperLayout {
         scaling: NSImageScaling,
         allowsClipping: Bool
     ) -> CGRect {
-        guard imageSize.width > 0,
-              imageSize.height > 0,
-              viewportSize.width > 0,
-              viewportSize.height > 0 else {
+        guard imageSize.width.isFinite, imageSize.height.isFinite,
+              viewportSize.width.isFinite, viewportSize.height.isFinite,
+              imageSize.width > 0, imageSize.height > 0,
+              viewportSize.width > 0, viewportSize.height > 0 else {
             return CGRect(origin: .zero, size: viewportSize)
         }
 
@@ -81,11 +106,12 @@ final class WallpaperProvider {
     }
 
     func load(for screen: NSScreen, scaleLimit: CGFloat = 1) -> WallpaperSnapshot? {
-        guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
-              FileManager.default.isReadableFile(atPath: url.path) else {
+        guard let state = WallpaperSourceState.read(for: screen),
+              FileManager.default.isReadableFile(atPath: state.url.path) else {
             NSLog("Desktop Zones could not access the current wallpaper file")
             return nil
         }
+        let url = state.url
         // Inspect dimensions before asking AppKit to decode an arbitrarily large wallpaper.
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
@@ -110,12 +136,9 @@ final class WallpaperProvider {
         guard QuickHidePolicy.rasterCost(width: Double(sourceCGImage.width), height: Double(sourceCGImage.height), budget: 64_000_000) != nil else { return nil }
         let viewportSize = screen.frame.size
         let backingScale = screen.backingScaleFactor * min(max(scaleLimit, 0.05), 1)
-        let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
-        let scalingRaw = (options[.imageScaling] as? NSNumber)?.uintValue
-            ?? NSImageScaling.scaleProportionallyUpOrDown.rawValue
-        let scaling = NSImageScaling(rawValue: scalingRaw) ?? .scaleProportionallyUpOrDown
-        let allowsClipping = (options[.allowClipping] as? NSNumber)?.boolValue ?? true
-        let fillColor = options[.fillColor] as? NSColor ?? .black
+        let scaling = state.scaling
+        let allowsClipping = state.allowsClipping
+        let fillColor = state.fillColor
         let imageSize = CGSize(width: sourceCGImage.width, height: sourceCGImage.height)
         let destinationRect = WallpaperLayout.destinationRect(
             imageSize: imageSize,
@@ -135,11 +158,12 @@ final class WallpaperProvider {
             return nil
         }
 
+        guard WallpaperSourceState.read(for: screen) == state else { return nil }
         return WallpaperSnapshot(
             image: rendered,
             viewportSize: viewportSize,
             backingScale: backingScale,
-            sourceURL: url
+            sourceURL: url, sourceState: state
         )
     }
 
@@ -228,7 +252,10 @@ final class WallpaperProvider {
             return nil
         }
 
-        cgContext.scaleBy(x: backingScale, y: backingScale)
+        // Match the exact rounded raster dimensions; otherwise an edge pixel
+        // can be unfilled on fractional-scale displays.
+        cgContext.scaleBy(x: CGFloat(pixelWidth) / viewportSize.width,
+                          y: CGFloat(pixelHeight) / viewportSize.height)
         cgContext.setFillColor(fillColor.cgColor)
         cgContext.fill(CGRect(origin: .zero, size: viewportSize))
         cgContext.interpolationQuality = .high

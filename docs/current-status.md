@@ -53,3 +53,7 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 - Added source regressions for protected export destinations and instance-lock symlinks. No builds or tests executed.
 
 - Capture the original desktop icon hit at mouse-down (before the drag image can change); require Finder to remain frontmost at deferred completion. This is source-level gating; actual AX/event delivery and latency are still unverified.
+
+### Rendering audit follow-up
+- Snapshot caching tracks wallpaper file metadata and scaling/clipping/fill options; failed loads can retry at the next refresh. Quick Hide revalidates every captured display's source before presenting covers. Raster scaling uses rounded pixel dimensions. Per-zone masks and collapse crops have bounded budgets, and failed mask generation can retry.
+- Passive lifecycle refresh no longer activates or makes the editor key; explicit Edit Layout does. All of these changes remain source-only.

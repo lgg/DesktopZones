@@ -69,13 +69,20 @@ final class QuickHideController {
             let snapshot: WallpaperSnapshot?
             if let url = NSWorkspace.shared.desktopImageURL(for: screen), WallpaperProvider.isStaticImage(url),
                let loaded = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale)),
-               loaded.sourceURL == url, NSWorkspace.shared.desktopImageURL(for: screen) == url {
+               loaded.sourceURL == url, let source = loaded.sourceState,
+               WallpaperSourceState.read(for: screen) == source {
                 snapshot = loaded
             } else { snapshot = nil }
             guard snapshot != nil || fallback == .solid else { lastFailure = .wallpaperUnavailable; return false }
             snapshots.append((screen, snapshot))
         }
         guard DisplayIdentity.topology == baseline else { lastFailure = .displayChanged; return false }
+        // Earlier displays can change while subsequent snapshots are rendered.
+        guard snapshots.allSatisfy({ screen, snapshot in
+            guard let snapshot else { return true }
+            guard let source = snapshot.sourceState else { return false }
+            return WallpaperSourceState.read(for: screen) == source
+        }) else { lastFailure = .wallpaperUnavailable; return false }
         guard canHide?() == true else { lastFailure = .unavailable; return false }
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         for (screen, snapshot) in snapshots {
