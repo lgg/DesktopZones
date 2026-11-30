@@ -45,12 +45,14 @@ final class OverlayCoordinator {
     func setPanelsHidden(_ hidden: Bool) {
         guard mode == .locked, panelsHidden != hidden else { return }
         panelsHidden = hidden
+        if !hidden { render() }
         showCurrentMode()
         onPanelVisibilityChanged?(hidden)
     }
 
     func setDesktopCovered(_ covered: Bool) {
         desktopCovered = covered
+        if !covered { render() }
         showCurrentMode()
     }
 
@@ -234,6 +236,7 @@ final class OverlayCoordinator {
 
     private func render() {
         let renderer = GlassRenderer.resolved(saved: appearance.renderer)
+        let renderLocked = mode == .locked && sessionVisible && !panelsHidden && !desktopCovered
         var editAppearance = appearance
         if renderer == .wallpaperGlass { editAppearance.renderer = .nativeMaterial }
         var currentIDs: Set<String> = []
@@ -241,12 +244,12 @@ final class OverlayCoordinator {
             let zones = store.zones(on: id)
             currentIDs.formUnion(zones.map(\.id))
             let images: [String: CGImage]
-            if renderer == .wallpaperGlass, let wallpaper = state.wallpaper {
+            if renderLocked, renderer == .wallpaperGlass, let wallpaper = state.wallpaper {
                 images = wallpaperProvider.renderZones(snapshot: wallpaper, zones: zones, settings: appearance)
             } else {
                 images = [:]
             }
-            renderLockedWindows(zones: zones, frame: state.frame, wallpaperImages: images)
+            if renderLocked { renderLockedWindows(zones: zones, frame: state.frame, wallpaperImages: images) }
             state.canvas.render(zones: zones, editing: true, appearance: editAppearance, wallpaperImages: [:])
         }
         for id in Array(lockedWindows.keys) where !currentIDs.contains(id) {

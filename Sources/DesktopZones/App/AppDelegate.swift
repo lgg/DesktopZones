@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var fileOrganizationController: FileOrganizationController?
     private var singleInstanceGuard: SingleInstanceGuard?
     private var quickHide: QuickHideController?
+    private let quickHotKey = QuickHideHotKey()
     private let desktopWatcher = DesktopDirectoryWatcher()
     private var autoSortError: String?
     private let profiles = LayoutProfileStore()
@@ -85,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let quickHide = QuickHideController()
         quickHide.canHide = { [weak overlayCoordinator] in
-            overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true
+            overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
         quickHide.onVisibilityChanged = { [weak overlayCoordinator, weak menuBarManager] hidden in
             // Preserve a user's independent panel-only toggle.
@@ -94,6 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         self.quickHide = quickHide
         quickHide.restoreGesturePreference()
+        quickHotKey.onPressed = { [weak self] in
+            guard let self, NSApp.modalWindow == nil else { return }
+            self.toggleQuickHide()
+        }
         self.overlayCoordinator = overlayCoordinator
         self.menuBarManager = menuBarManager
         self.appearanceStore = appearanceStore
@@ -115,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         desktopWatcher.stop()
+        quickHotKey.stop()
         quickHide?.stop()
         overlayCoordinator?.saveNow()
         removeObservers()
@@ -170,6 +176,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = "Lock the layout and use a readable static image wallpaper on every display. Dynamic wallpapers are not supported by this experimental mode."
             alert.runModal()
         }
+    }
+
+    @objc func toggleQuickHideHotKey() {
+        if quickHotKey.enabled {
+            quickHotKey.stop()
+        } else if !quickHotKey.start() {
+            let alert = NSAlert()
+            alert.messageText = "Could not register Control–Option–H"
+            alert.informativeText = "The shortcut may already be used by another app. Menu and double-click controls remain available."
+            alert.runModal()
+        }
+        refreshMenuState()
     }
 
     @objc func toggleQuickHideGesture() {
@@ -533,6 +551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DisplayIdentity.id(for: screen).map { (id: $0, name: screen.localizedName) }
         })
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
+        menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled)
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable

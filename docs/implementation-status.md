@@ -69,3 +69,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Finder coordinate mapping from AppKit screen-local top-left to primary-screen top-left, including negative display coordinates and clipping to display bounds. Session-only opt-in experimental multi-display writes; no background sorting on multiple displays. Actual Finder coordinate convention must be verified on a real Mac.
 - Validate observed coordinates and topology before arrangement; undo snapshots record topology and refuse incompatible display configurations. Legacy undo allowed only on one display.
 - Added source-only coordinate tests. The release acceptance gate still requires native validation.
+
+## Twelfth source pass — not built or tested
+- Optional registered global Control–Option–H shortcut (Carbon hotkey, no keyboard monitoring), menu fallback and conflict handling; session-only.
+- Quick Hide covers bounded by total pixel budget, support single-frame static HEIC/HEIF, no persistent Finder changes. Dynamic wallpaper remains unsupported; no security/privacy guarantee.
+- Skip expensive locked wallpaper crops during edit/hidden/session-inactive states; disable Core Image intermediate caching and bound wallpaper allocation dimensions. Native memory/latency still unmeasured.

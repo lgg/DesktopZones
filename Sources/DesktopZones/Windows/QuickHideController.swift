@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import ImageIO
 
 /// A temporary visual cover, not a Finder preference change. Windows disappear
 /// automatically if the process exits, so no recovery of user settings is needed.
@@ -28,6 +29,7 @@ final class QuickHideController {
 
     func toggleGesture() {
         if gestureEnabled {
+            restore()
             stopMonitor()
             defaults.set(false, forKey: enabledKey)
             return
@@ -48,10 +50,16 @@ final class QuickHideController {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return false }
         var snapshots: [(NSScreen, WallpaperSnapshot)] = []
+        var pixels: Double = 0
         for screen in screens {
-            // Fail closed on missing, dynamic/video, or non-image wallpaper.
+            // Accept only a single-frame readable image; no dynamic/video snapshot.
             guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
-                  ["jpg", "jpeg", "png", "tiff", "tif", "bmp"].contains(url.pathExtension.lowercased()),
+                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  CGImageSourceGetCount(source) == 1,
+                  ["jpg", "jpeg", "png", "tiff", "tif", "bmp", "heic", "heif"].contains(url.pathExtension.lowercased()) else { return false }
+            pixels += Double(screen.frame.width * screen.frame.height * screen.backingScaleFactor * screen.backingScaleFactor)
+            // Bound transient cover memory to about 128 MiB of RGBA pixels.
+            guard pixels.isFinite, pixels <= 32_000_000,
                   let snapshot = wallpaperProvider.load(for: screen) else { return false }
             snapshots.append((screen, snapshot))
         }
@@ -62,6 +70,8 @@ final class QuickHideController {
             cover.image = NSImage(cgImage: snapshot.image, size: screen.frame.size)
             cover.imageScaling = .scaleAxesIndependently
             cover.onDoubleClick = { [weak self] in self?.restore() }
+            window.backgroundColor = .black
+            window.isOpaque = true
             window.contentView = cover
             coverWindows.append(window)
         }

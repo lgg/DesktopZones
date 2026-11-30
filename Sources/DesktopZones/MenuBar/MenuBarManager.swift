@@ -9,6 +9,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let panelsItem: NSMenuItem
     private let quickItem: NSMenuItem
     private let gestureItem: NSMenuItem
+    private let hotKeyItem: NSMenuItem
     private let displayMenu = NSMenu(title: "Add Zone on Display")
     private weak var menuTarget: AnyObject?
     private let fileOrganizationToggleItem: NSMenuItem?
@@ -40,6 +41,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         panelsItem = NSMenuItem(title: "Hide Zone Panels", action: #selector(AppDelegate.togglePanelsHidden), keyEquivalent: "")
         quickItem = NSMenuItem(title: "Quick Hide Desktop (Experimental)", action: #selector(AppDelegate.toggleQuickHide), keyEquivalent: "")
         gestureItem = NSMenuItem(title: "Enable Double-click Quick Hide", action: #selector(AppDelegate.toggleQuickHideGesture), keyEquivalent: "")
+        hotKeyItem = NSMenuItem(title: "Enable Quick Hide Shortcut (Control–Option–H)", action: #selector(AppDelegate.toggleQuickHideHotKey), keyEquivalent: "")
         loginItem = NSMenuItem(
             title: "Launch at Login",
             action: #selector(AppDelegate.toggleLaunchAtLogin),
@@ -118,6 +120,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         gestureItem.target = target
         menu.addItem(quickItem)
         menu.addItem(gestureItem)
+        hotKeyItem.target = target
+        menu.addItem(hotKeyItem)
         menu.addItem(.separator())
 
         let addItem = NSMenuItem(
@@ -299,6 +303,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         quickItem.title = quickHidden ? "Restore Desktop" : "Quick Hide Desktop (Experimental)"
         quickItem.state = quickHidden ? .on : .off
     }
+
+    func update(quickHotKeyEnabled: Bool) { hotKeyItem.state = quickHotKeyEnabled ? .on : .off }
 
     func update(quickGestureEnabled: Bool) {
         gestureItem.state = quickGestureEnabled ? .on : .off

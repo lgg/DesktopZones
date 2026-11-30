@@ -56,7 +56,7 @@ enum WallpaperLayout {
 
 @MainActor
 final class WallpaperProvider {
-    private let ciContext = CIContext(options: [.cacheIntermediates: true])
+    private let ciContext = CIContext(options: [.cacheIntermediates: false])
 
     func load(for screen: NSScreen) -> WallpaperSnapshot? {
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
@@ -172,8 +172,12 @@ final class WallpaperProvider {
         destinationRect: CGRect,
         fillColor: NSColor
     ) -> CGImage? {
-        let pixelWidth = max(1, Int((viewportSize.width * backingScale).rounded()))
-        let pixelHeight = max(1, Int((viewportSize.height * backingScale).rounded()))
+        let width = (viewportSize.width * backingScale).rounded()
+        let height = (viewportSize.height * backingScale).rounded()
+        guard width.isFinite, height.isFinite, width > 0, height > 0,
+              width <= 16_384, height <= 16_384, width * height <= 32_000_000 else { return nil }
+        let pixelWidth = Int(width)
+        let pixelHeight = Int(height)
         let sourceColorSpace = sourceImage.colorSpace
         let colorSpace = sourceColorSpace?.model == .rgb
             ? sourceColorSpace!
