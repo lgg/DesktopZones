@@ -57,7 +57,7 @@ final class QuickHideController {
         }
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         for (screen, snapshot) in snapshots {
-            let window = DesktopOverlayWindow(frame: screen.frame, level: level, interactive: true)
+            let window = DesktopOverlayWindow(frame: screen.frame, level: level, interactive: true, keyable: false)
             let cover = QuickHideCoverView(frame: NSRect(origin: .zero, size: screen.frame.size))
             cover.image = NSImage(cgImage: snapshot.image, size: screen.frame.size)
             cover.imageScaling = .scaleAxesIndependently

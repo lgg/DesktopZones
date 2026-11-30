@@ -19,6 +19,7 @@ final class OverlayCoordinator {
     private(set) var panelsHidden = false
     private var desktopCovered = false
     private var sessionVisible = true
+    var isSessionVisible: Bool { sessionVisible }
     private var appearance: AppearanceSettings
 
     var onModeChanged: ((LayoutMode) -> Void)?
@@ -55,6 +56,12 @@ final class OverlayCoordinator {
     func addZone() {
         guard let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) else { return }
         store.addZone(on: id)
+        render()
+    }
+
+    func addZone(on displayID: String) {
+        guard displays[displayID] != nil else { return }
+        store.addZone(on: displayID)
         render()
     }
 
@@ -155,6 +162,29 @@ final class OverlayCoordinator {
             alert.addButton(withTitle: "Cancel")
             if alert.runModal() == .alertFirstButtonReturn {
                 self.store.rename(id: id, name: input.stringValue)
+                self.store.flushSave()
+                self.render()
+            }
+        }
+        canvas.onTransfer = { [weak self] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
+            let candidates: [(id: String, name: String)] = NSScreen.screens.compactMap { screen in
+                guard let display = DisplayIdentity.id(for: screen), display != zone.displayID else { return nil }
+                return (display, screen.localizedName)
+            }
+            guard !candidates.isEmpty else { return }
+            let alert = NSAlert()
+            alert.messageText = "Move Zone to Display"
+            let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
+            for (index, candidate) in candidates.enumerated() {
+                choices.addItem(withTitle: "\(index + 1). \(candidate.name)")
+            }
+            alert.accessoryView = choices
+            alert.addButton(withTitle: "Move")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn,
+               candidates.indices.contains(choices.indexOfSelectedItem),
+               self.store.transfer(id: id, to: candidates[choices.indexOfSelectedItem].id) {
                 self.store.flushSave()
                 self.render()
             }

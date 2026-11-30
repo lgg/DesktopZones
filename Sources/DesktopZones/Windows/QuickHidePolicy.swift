@@ -5,7 +5,7 @@ enum QuickHidePolicy {
     // unidentified backgrounds must not trigger the gesture.
     static func acceptsDesktopHit(role: String, hasDesktopAncestor: Bool) -> Bool {
         if role == "AXDesktop" { return true }
-        return hasDesktopAncestor && ["AXLayoutArea", "AXScrollArea", "AXGroup"].contains(role)
+        return hasDesktopAncestor && ["AXLayoutArea", "AXScrollArea"].contains(role)
     }
 
     static func acceptsClick(count: Int, modified: Bool) -> Bool {

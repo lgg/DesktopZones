@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -78,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let quickHide = QuickHideController()
         quickHide.canHide = { [weak overlayCoordinator] in
-            overlayCoordinator?.mode == .locked
+            overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true
         }
         quickHide.onVisibilityChanged = { [weak overlayCoordinator, weak menuBarManager] hidden in
             // Preserve a user's independent panel-only toggle.
@@ -155,8 +156,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlayCoordinator?.addZone()
     }
 
+    @objc func addZoneOnDisplay(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        overlayCoordinator?.addZone(on: id)
+    }
+
     @objc func resetLayout() {
+        let alert = NSAlert()
+        alert.messageText = "Reset all zone layouts?"
+        alert.informativeText = "This also removes zones belonging to disconnected displays. Files remain unchanged."
+        alert.addButton(withTitle: "Reset")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
         overlayCoordinator?.resetLayout()
+    }
+
+    @objc func exportLayout() {
+        guard let store else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "DesktopZones-layout.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try store.exportLayout(to: url) }
+        catch { NSAlert(error: error).runModal() }
+    }
+
+    @objc func importLayout() {
+        guard let store else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let confirmation = NSAlert()
+        confirmation.messageText = "Replace the current zone layout?"
+        confirmation.informativeText = "A backup of the current layout is saved before importing. Files remain unchanged."
+        confirmation.addButton(withTitle: "Import")
+        confirmation.addButton(withTitle: "Cancel")
+        guard confirmation.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            try store.importLayout(from: url)
+            overlayCoordinator?.refreshScreen()
+        } catch { NSAlert(error: error).runModal() }
     }
 
     @objc func showAppearance() {
@@ -288,6 +329,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshMenuState() {
+        menuBarManager?.update(displays: NSScreen.screens.compactMap { screen in
+            DisplayIdentity.id(for: screen).map { (id: $0, name: screen.localizedName) }
+        })
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable

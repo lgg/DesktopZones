@@ -20,3 +20,10 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Zone naming UI and persistence.
 - Test source for gesture policy, display assignment, disconnect/reconnect and name storage; not executed.
 - All native behavior remains unverified. Multi-display Finder arrangement, permanent membership, drag/drop, profiles, and recovery/polish remain pending.
+
+## Third source pass — not built or tested
+- Explicit display selection for new zones and context-menu transfer between connected displays.
+- Portable JSON layout export/import, full pre-import backup, validation and atomic replacement; user can maintain named snapshots as files. Automatic per-topology profile switching remains pending.
+- Reset confirmation protects disconnected-display layouts; failed corruption backup now blocks writes to preserve original data.
+- Quick Hide cover cannot become key; ambiguous accessibility groups are rejected.
+- Expanded unexecuted self-tests for display transfer and layout import/export.

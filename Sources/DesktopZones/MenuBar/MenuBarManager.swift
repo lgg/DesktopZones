@@ -9,6 +9,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let panelsItem: NSMenuItem
     private let quickItem: NSMenuItem
     private let gestureItem: NSMenuItem
+    private let displayMenu = NSMenu(title: "Add Zone on Display")
+    private weak var menuTarget: AnyObject?
     private let fileOrganizationToggleItem: NSMenuItem?
     private let typeGroupingItem: NSMenuItem?
     private let fileMembershipItem: NSMenuItem?
@@ -78,6 +80,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         }
 
         super.init()
+        menuTarget = target
 
         if let button = statusItem.button {
             button.image = NSImage(
@@ -90,6 +93,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         }
 
         let menu = NSMenu()
+        menu.autoenablesItems = false
         let title = NSMenuItem(title: "Desktop Zones", action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
@@ -118,6 +122,16 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         addItem.target = target
         addItem.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(addItem)
+        let displayRoot = NSMenuItem(title: "Add Zone on Display", action: nil, keyEquivalent: "")
+        displayRoot.submenu = displayMenu
+        menu.addItem(displayRoot)
+
+        for (title, action) in [("Export Layout…", #selector(AppDelegate.exportLayout)),
+                                ("Import Layout…", #selector(AppDelegate.importLayout))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = target
+            menu.addItem(item)
+        }
 
         let resetItem = NSMenuItem(
             title: "Reset Layout",
@@ -159,6 +173,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
                 keyEquivalent: ""
             )
             let submenu = NSMenu(title: "File Organization (Experimental)")
+            submenu.autoenablesItems = false
             for item in [
                 fileOrganizationToggleItem,
                 typeGroupingItem,
@@ -207,6 +222,17 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         editItem.state = mode == .editing ? .on : .off
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(displays: [(id: String, name: String)]) {
+        displayMenu.removeAllItems()
+        for (index, display) in displays.enumerated() {
+            let item = NSMenuItem(title: "\(index + 1). \(display.name)",
+                action: #selector(AppDelegate.addZoneOnDisplay(_:)), keyEquivalent: "")
+            item.representedObject = display.id
+            item.target = menuTarget
+            displayMenu.addItem(item)
+        }
     }
 
     func update(quickHidden: Bool) {

@@ -2,9 +2,11 @@ import AppKit
 
 final class DesktopOverlayWindow: NSWindow {
     private let interactive: Bool
+    private let keyable: Bool
 
-    init(frame: NSRect, level: NSWindow.Level, interactive: Bool) {
+    init(frame: NSRect, level: NSWindow.Level, interactive: Bool, keyable: Bool? = nil) {
         self.interactive = interactive
+        self.keyable = keyable ?? interactive
         super.init(
             contentRect: frame,
             styleMask: [.borderless],
@@ -26,6 +28,6 @@ final class DesktopOverlayWindow: NSWindow {
         isExcludedFromWindowsMenu = true
     }
 
-    override var canBecomeKey: Bool { interactive }
+    override var canBecomeKey: Bool { keyable }
     override var canBecomeMain: Bool { false }
 }

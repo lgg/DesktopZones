@@ -13,6 +13,7 @@ final class ZoneView: NSView {
     var onResize: ((String, CGFloat, CGFloat) -> Void)?
     var onDelete: ((String) -> Void)?
     var onRename: ((String) -> Void)?
+    var onTransfer: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
     private let effectView = MouseTransparentVisualEffectView()
@@ -205,6 +206,20 @@ final class ZoneView: NSView {
         }
         addSubview(resizeHandle)
     }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard editing else { return nil }
+        let menu = NSMenu()
+        let rename = NSMenuItem(title: "Rename Zone…", action: #selector(renameZone), keyEquivalent: "")
+        rename.target = self
+        menu.addItem(rename)
+        let move = NSMenuItem(title: "Move Zone to Display…", action: #selector(transferZone), keyEquivalent: "")
+        move.target = self
+        menu.addItem(move)
+        return menu
+    }
+
+    @objc private func transferZone() { onTransfer?(zone.id) }
 
     @objc private func renameZone() { onRename?(zone.id) }
 

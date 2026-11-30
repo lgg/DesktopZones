@@ -13,6 +13,7 @@ enum DesktopZonesSelfTest {
         require(QuickHidePolicy.acceptsDesktopHit(role: "AXLayoutArea", hasDesktopAncestor: true), "desktop layout area")
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXLayoutArea", hasDesktopAncestor: false), "ordinary Finder window rejected")
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXImage", hasDesktopAncestor: true), "icon rejected")
+        require(!QuickHidePolicy.acceptsDesktopHit(role: "AXGroup", hasDesktopAncestor: true), "ambiguous group rejected")
         try withTemporaryLayout { url in
             let large = CGSize(width: 1440, height: 900)
             let small = CGSize(width: 800, height: 600)
@@ -30,6 +31,21 @@ enum DesktopZonesSelfTest {
             loaded.updateDisplays(["main": large, "external": small], primary: "main")
             require(loaded.zones(on: "external").first?.name == "Work", "name and display persisted")
             require(loaded.zones(on: "external").first?.id == added.id, "reconnected zone retains identity")
+            let snapshot = url.deletingLastPathComponent().appendingPathComponent("snapshot.json")
+            try loaded.exportLayout(to: snapshot)
+            require(loaded.transfer(id: added.id, to: "main"), "transfer to connected display")
+            require(loaded.zones(on: "external").isEmpty, "old display no longer owns transferred zone")
+            require(!loaded.transfer(id: added.id, to: "unavailable"), "unknown display rejected")
+            try loaded.importLayout(from: snapshot)
+            require(loaded.zones(on: "external").first?.id == added.id, "snapshot restores display assignment")
+            let bad = url.deletingLastPathComponent().appendingPathComponent("bad.json")
+            try Data("invalid".utf8).write(to: bad)
+            do {
+                try loaded.importLayout(from: bad)
+                require(false, "bad snapshot rejected")
+            } catch {
+                require(loaded.zones(on: "external").first?.id == added.id, "invalid import preserves state")
+            }
         }
         let viewport = CGSize(width: 1440, height: 900)
         let defaultZone = ZoneLayout.defaultZones(in: viewport)[0]

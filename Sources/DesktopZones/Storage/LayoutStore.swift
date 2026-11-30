@@ -11,6 +11,7 @@ final class LayoutStore {
     private var displayViewports: [String: CGSize] = [:]
     private var primaryDisplayID: String?
     private var saveTimer: Timer?
+    private var writesBlocked = false
 
     init(storageURL: URL = LayoutStore.defaultStorageURL, viewport: CGSize) {
         self.storageURL = storageURL
@@ -98,6 +99,56 @@ final class LayoutStore {
         scheduleSave()
     }
 
+    @discardableResult
+    func transfer(id: String, to displayID: String) -> Bool {
+        guard let size = displayViewports[displayID],
+              let index = zones.firstIndex(where: { $0.id == id }) else { return false }
+        var zone = zones[index]
+        zone.displayID = displayID
+        zones[index] = ZoneLayout.clamp(zone, to: size)
+        scheduleSave()
+        return true
+    }
+
+    /// The same portable document is used for named snapshots and import/export.
+    func exportLayout(to url: URL) throws {
+        guard url.standardizedFileURL != storageURL.standardizedFileURL else {
+            throw LayoutError.invalidDocument
+        }
+        try encodedLayout(zones).write(to: url, options: .atomic)
+    }
+
+    func importLayout(from url: URL) throws {
+        guard !writesBlocked, url.standardizedFileURL != storageURL.standardizedFileURL else {
+            throw LayoutError.invalidDocument
+        }
+        let document = try JSONDecoder().decode(LayoutDocument.self, from: Data(contentsOf: url))
+        guard document.version == LayoutDocument.currentVersion, Self.isValid(document.zones) else {
+            throw LayoutError.invalidDocument
+        }
+        var imported = document.zones
+        for index in imported.indices where imported[index].displayID == nil {
+            imported[index].displayID = primaryDisplayID
+        }
+        let backupURL = storageURL.deletingLastPathComponent()
+            .appendingPathComponent("layout.before-import-\(UUID().uuidString).json")
+        try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
+        try encodedLayout(zones).write(to: backupURL, options: .atomic)
+        // Do not change in-memory state before the complete imported document is saved.
+        try encodedLayout(imported).write(to: storageURL, options: .atomic)
+        saveTimer?.invalidate()
+        saveTimer = nil
+        zones = imported
+        nextOffset = 0
+    }
+
+    private func encodedLayout(_ zones: [Zone]) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(LayoutDocument(version: LayoutDocument.currentVersion, zones: zones))
+    }
+
     private func viewportFor(_ zone: Zone) -> CGSize {
         zone.displayID.flatMap { displayViewports[$0] } ?? viewport
     }
@@ -146,32 +197,27 @@ final class LayoutStore {
             save()
         } catch {
             NSLog("Desktop Zones could not load layout: \(error.localizedDescription)")
-            backupInvalidLayout()
+            writesBlocked = !backupInvalidLayout()
             zones = ZoneLayout.defaultZones(in: viewport)
             save()
         }
     }
 
     private func save() {
+        guard !writesBlocked else { return }
         do {
             let directory = storageURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(
                 at: directory,
                 withIntermediateDirectories: true
             )
-            let document = LayoutDocument(
-                version: LayoutDocument.currentVersion,
-                zones: zones
-            )
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(document).write(to: storageURL, options: .atomic)
+            try encodedLayout(zones).write(to: storageURL, options: .atomic)
         } catch {
             NSLog("Desktop Zones could not save layout: \(error.localizedDescription)")
         }
     }
 
-    private func backupInvalidLayout() {
+    private func backupInvalidLayout() -> Bool {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
@@ -182,8 +228,10 @@ final class LayoutStore {
         do {
             try FileManager.default.copyItem(at: storageURL, to: backupURL)
             NSLog("Desktop Zones backed up invalid layout to \(backupURL.path)")
+            return true
         } catch {
-            NSLog("Desktop Zones could not back up invalid layout: \(error.localizedDescription)")
+            NSLog("Desktop Zones could not back up invalid layout; writes disabled: \(error.localizedDescription)")
+            return false
         }
     }
 
