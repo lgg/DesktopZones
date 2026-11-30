@@ -23,5 +23,10 @@
 - [ ] Measure idle CPU/RAM, drag latency, multi-display cache size, repeated Quick Hide and lifecycle memory stability.
 - [ ] Check no private data in shared reports/screenshots or repository. Keep real file names and paths local.
 
+## Additional acceptance cases
+- [ ] Replace the saved group, Undo or pending journal externally while confirmation is open; reject the stale confirmation without changing the new record. Explicit capture preserves disconnected/missing assignments.
+- [ ] Start a drag or switch Spaces while a background rescan is queued; stale work is canceled, not replayed. Verify Finder restart, timeout and denied Automation abort safely; no total latency claim until measured.
+- [ ] Invoke acceptance CLI directly as an executable: exit 0 only for successful commands, 1 on execution/report failure, 2 on blocked preconditions. Verify a busy instance and incomplete Finder responses return nonzero. Reports contain local file names; do not publish them without review.
+
 ## Acceptance
 Record OS version, display geometry (no UUID), expected/observed behavior, pass/fail and reproducible steps. Do not label an unexecuted check passed.

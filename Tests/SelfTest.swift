@@ -817,6 +817,8 @@ enum DesktopZonesSelfTest {
             .compileAndReturnError(&scanCompileError) == true
         require(scanCompiles, "Finder membership scan compiles")
         require(!FinderMembershipService.scanScript.contains("set desktop position"), "membership scan is read only")
+        require(FinderMembershipService.scanScript.contains("with timeout of 5 seconds"), "Finder scan bounds each AppleEvent wait")
+        require(FinderMembershipService.scanScript.contains("errorNumber is -1712"), "Finder timeout aborts scan")
         require(FinderMembershipService.scanScript.contains("name extension"), "membership scan reads public type metadata")
         require(FinderMembershipService.scanScript.contains("class of desktopItem is folder"), "membership scan identifies folders")
 
@@ -914,6 +916,7 @@ enum DesktopZonesSelfTest {
         require(applyScript.contains("number 7202"), "arrangement script preflights all source positions")
         require(applyScript.contains("number 7203"), "arrangement refuses active Finder sorting")
         require(applyScript.contains("number 7204"), "each write checks current source position")
+        require(applyScript.contains("with timeout of 5 seconds"), "Finder writes bound each AppleEvent wait")
         require(
             applyScript.range(of: "number 7202")!.lowerBound
                 < applyScript.range(of: "set desktop position")!.lowerBound,

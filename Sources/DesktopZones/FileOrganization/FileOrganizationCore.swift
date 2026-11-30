@@ -225,6 +225,7 @@ struct ResizeReflowSession: Equatable, Sendable {
 @MainActor
 final class FinderMembershipService {
     static let scanScript = """
+    with timeout of 5 seconds
     tell application "Finder"
         set itemNames to name of every item of desktop
         set resultRows to {}
@@ -238,24 +239,41 @@ final class FinderMembershipService {
                 try
                     set rawExtension to name extension of desktopItem
                     if rawExtension is not missing value then set extensionText to rawExtension as text
+                on error errorMessage number errorNumber
+                    if errorNumber is -1712 or errorNumber is -1743 then error errorMessage number errorNumber
                 end try
                 set folderItem to class of desktopItem is folder
                 set end of resultRows to {itemName, itemPosition, extensionText, folderItem}
             on error errorMessage number errorNumber
+                if errorNumber is -1712 or errorNumber is -1743 then error errorMessage number errorNumber
                 set end of failureRows to {itemName, errorNumber, errorMessage}
             end try
         end repeat
         return {count of itemNames, resultRows, failureRows}
     end tell
+    end timeout
     """
 
+    static func runningFinderPID() throws -> pid_t {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
+            .filter { !$0.isTerminated }
+        guard running.count == 1, let finder = running.first else {
+            throw FileOrganizationError.finder(message: "Finder is not running or its identity is ambiguous.", number: nil)
+        }
+        return finder.processIdentifier
+    }
+
     func scan(zones: [Zone]) throws -> FileMembershipSnapshot {
+        let finderPID = try Self.runningFinderPID()
         let script = NSAppleScript(source: Self.scanScript)
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
             let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
             let number = errorInfo?[NSAppleScript.errorNumber] as? Int
             throw FileOrganizationError.finder(message: message, number: number)
+        }
+        guard try Self.runningFinderPID() == finderPID else {
+            throw FileOrganizationError.finder(message: "Finder restarted during the scan.", number: nil)
         }
         let decoded = try Self.decode(descriptor)
         return Self.assign(

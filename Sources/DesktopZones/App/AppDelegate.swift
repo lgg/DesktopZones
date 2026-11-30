@@ -1,6 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 import ApplicationServices
+import Darwin
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -37,6 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let instanceGuard = SingleInstanceGuard.acquire(
             identifier: "com.steven.DesktopZones"
         ) else {
+            if Self.acceptanceCommand(arguments: ProcessInfo.processInfo.arguments) != nil {
+                FileHandle.standardError.write(Data("BLOCKED: another Desktop Zones instance is running\n".utf8))
+                Darwin.exit(2)
+            }
             NSApp.terminate(nil)
             return
         }
@@ -883,38 +888,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let command = Self.acceptanceCommand(arguments: arguments) else { return false }
         let selected = Self.acceptanceCommands.filter(arguments.contains)
         guard settings.isAvailable, selected.count == 1 else {
-            try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: unsupported or ambiguous acceptance command")
-            DispatchQueue.main.async { NSApp.terminate(nil) }
-            return true
+            return finishAcceptance(command: command, report: "BLOCKED: unsupported or ambiguous acceptance command", status: 2)
         }
         let writes = command == "--preview-arrange-and-quit" || command == "--preview-undo-and-quit"
         guard !writes || (arguments.contains("--allow-finder-coordinate-writes") && store?.loadedValidDocument == true) else {
-            try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: explicit --allow-finder-coordinate-writes and a valid persisted layout are required")
-            DispatchQueue.main.async { NSApp.terminate(nil) }
-            return true
+            return finishAcceptance(command: command, report: "BLOCKED: explicit --allow-finder-coordinate-writes and a valid persisted layout are required", status: 2)
         }
-        guard NSScreen.screens.count == 1 else {
-            try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: Finder coordinates require one display")
-            DispatchQueue.main.async { NSApp.terminate(nil) }
-            return true
+        guard let baseline = DisplayIdentity.topology, baseline.screens.count == 1 else {
+            return finishAcceptance(command: command, report: "BLOCKED: Finder coordinates require one identified display", status: 2)
         }
 
         let report: String
+        var successful = true
         do {
             guard settings.isEnabled else {
                 throw FileOrganizationError.disabled
             }
             let executor = FileArrangementExecutor()
-            executor.topologyProvider = { DisplayIdentity.topology }
+            executor.topologyProvider = { DisplayIdentity.topology == baseline ? baseline : nil }
             switch command {
             case "--preview-scan-and-quit":
-                report = try FinderMembershipService().scan(zones: zones).report
+                let snapshot = try FinderMembershipService().scan(zones: zones)
+                report = snapshot.report
+                successful = snapshot.isComplete
             case "--preview-plan-and-quit":
                 let snapshot = try FinderMembershipService().scan(zones: zones)
-                report = FileArrangementPlanner.plan(
-                    snapshot,
-                    groupByType: settings.groupByType
-                ).report
+                let preview = FileArrangementPlanner.plan(snapshot, groupByType: settings.groupByType)
+                report = preview.report
+                successful = preview.warnings.isEmpty
             case "--preview-arrange-and-quit":
                 let snapshot = try FinderMembershipService().scan(zones: zones)
                 let preview = FileArrangementPlanner.plan(
@@ -927,23 +928,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case "--preview-undo-and-quit":
                 report = try executor.undo().report
             case "--preview-resize-matrix-and-quit":
-                report = try resizeReflowMatrixReport(
-                    zones: zones,
-                    viewport: viewport,
-                    groupByType: settings.groupByType
-                )
+                let matrix = try resizeReflowMatrixReport(zones: zones, viewport: viewport, groupByType: settings.groupByType)
+                report = matrix.report
+                successful = matrix.successful
             default:
                 return false
             }
+            guard DisplayIdentity.topology == baseline else {
+                throw PersistentMembershipError.conflict(["Display configuration changed during acceptance command."])
+            }
+            return finishAcceptance(command: command, report: report, status: successful ? 0 : 1)
+        } catch {
+            return finishAcceptance(command: command, report: "FAILED\n\n\(error.localizedDescription)", status: 1)
+        }
+    }
+
+    private func finishAcceptance(command: String, report: String, status: Int32) -> Bool {
+        var exitCode = status
+        do {
             try writePreviewAcceptanceReport(command: command, text: report)
         } catch {
-            let message = "FAILED\n\n\(error.localizedDescription)"
-            try? writePreviewAcceptanceReport(command: command, text: message)
+            FileHandle.standardError.write(Data(("Could not write acceptance report: " + error.localizedDescription + "\n").utf8))
+            exitCode = 1
         }
-
-        DispatchQueue.main.async {
-            NSApp.terminate(nil)
-        }
+        let code = exitCode
+        // Acceptance commands never create the normal UI or watchers. A process
+        // exit communicates the real status and releases the OS-owned lock.
+        DispatchQueue.main.async { Darwin.exit(code) }
         return true
     }
 
@@ -951,7 +962,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         zones: [Zone],
         viewport: CGSize,
         groupByType: Bool
-    ) throws -> String {
+    ) throws -> (report: String, successful: Bool) {
         let service = FinderMembershipService()
         let captured = try service.scan(zones: zones)
         let session = try ResizeReflowSession(snapshot: captured)
@@ -974,6 +985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Finder writes: 0",
             "Layout writes: 0",
         ]
+        var successful = true
         for (name, variantZones) in variants {
             let retargeted = try session.retarget(
                 zones: variantZones,
@@ -998,6 +1010,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 state = "BLOCKED SAFELY — zero planned writes"
             } else {
                 state = "FAIL — unexpected partial plan"
+                successful = false
             }
             var detail = [
                 name,
@@ -1010,7 +1023,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             sections.append(detail.joined(separator: "\n"))
         }
-        return sections.joined(separator: "\n\n")
+        return (sections.joined(separator: "\n\n"), successful)
     }
 
     private func resizedZones(
@@ -1034,11 +1047,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func writePreviewAcceptanceReport(command: String, text: String) throws {
-        let directory = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first!
-            .appendingPathComponent("DesktopZonesPreviewAcceptance", isDirectory: true)
+        guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            throw PersistentMembershipError.conflict(["Application Support is unavailable."])
+        }
+        let directory = support.appendingPathComponent("DesktopZonesPreviewAcceptance", isDirectory: true)
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true

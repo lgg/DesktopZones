@@ -186,3 +186,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Forty-fourth source pass — bind recovery confirmation to exact records
 - Capture the exact pending/Undo bytes before modal confirmation. Refuse recovery, archive or Undo when the underlying record changes; recheck journal before coordinate writes and before final archive. Added temporary-file source tests that reject stale confirmations before contacting Finder. No test execution. Byte comparisons reduce race windows but do not make unrelated external writers atomic.
+
+## Forty-fifth source pass — acceptance exit status and Finder event boundaries
+- Acceptance CLI reports actual process status (0 success, 1 failure, 2 blocked), rejects unidentified display geometry and topology changes; incomplete scan/unsafe plan return failure. Report writing errors fail the command. Finder scan/write paths check a running Finder PID and detect restart around AppleScript execution; five-second per-AppleEvent timeout, abort scan on timeout or denied Automation. This is not a total script deadline. Updated status, user guide and acceptance checklist. Source assertions only, no build/test/CI.

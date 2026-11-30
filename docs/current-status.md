@@ -16,6 +16,8 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 | Tests | Source assertions added to existing self-test harness | NOT run; no coverage claim |
 
 ## Latest static audit
+- Group capture preserves unavailable assignments and validates the exact prior state across confirmation. Undo/recovery/archive likewise bind confirmation to the exact record bytes. Deferred background organization is canceled on input and lifecycle transitions; discarded events are not replayed.
+- Acceptance CLI returns nonzero on blocked/error/incomplete scan or plan; Finder queries and writes check the running Finder PID and bound individual AppleEvent waits. Scripts remain synchronous; this is not a total wall-clock deadline or measured responsiveness guarantee.
 - Full recovery rechecks every recorded item and prior Undo provenance; valid predecessor records retained and invalid legacy records archived before new operations.
 - Saved groups and profile catalog use best-effort byte baseline comparisons and profile backups. Unavailable saved zones leave icons untouched instead of blocking other available groups.
 - Quick Hide rejects conflicting Finder operations, overlong/invalid gestures and reports distinct failure causes. See [native hiding research](quick-hide-native-research.md) for the unresolved no-wallpaper-mask approach.

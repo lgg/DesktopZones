@@ -391,7 +391,11 @@ final class FileArrangementExecutor {
         action: String,
         topology: LayoutTopology?
     ) throws -> FileArrangementExecutionResult {
+        let finderPID = try FinderMembershipService.runningFinderPID()
         try preflight(items: items, topology: topology, action: action)
+        guard try FinderMembershipService.runningFinderPID() == finderPID else {
+            throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
+        }
         // Never automatically roll back by name inside AppleScript: a file may
         // have been replaced mid-operation. The journal allows verified recovery.
         let script = NSAppleScript(source: Self.appleScript(items: items))
@@ -400,6 +404,9 @@ final class FileArrangementExecutor {
             let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
             let number = errorInfo?[NSAppleScript.errorNumber] as? Int
             throw FileOrganizationError.finder(message: message, number: number)
+        }
+        guard try FinderMembershipService.runningFinderPID() == finderPID else {
+            throw FileOrganizationError.finder(message: "Finder restarted during coordinate writes.", number: nil)
         }
         let observed = try Self.decode(descriptor)
         guard observed.count == items.count,
@@ -433,6 +440,7 @@ final class FileArrangementExecutor {
             """
         }.joined(separator: "\n        ")
         return """
+        with timeout of 5 seconds
         tell application "Finder"
             set desktopArrangement to arrangement of icon view options of container window of desktop
             if desktopArrangement is not equal to (not arranged) then error "Disable Finder Sort By and Snap to Grid before arranging icons." number 7203
@@ -443,6 +451,7 @@ final class FileArrangementExecutor {
             \(checks)
             return observedRows
         end tell
+        end timeout
         """
     }
 
