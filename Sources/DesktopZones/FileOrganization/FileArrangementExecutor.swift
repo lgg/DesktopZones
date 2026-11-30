@@ -329,6 +329,8 @@ final class FileArrangementExecutor {
         topology: LayoutTopology?
     ) throws -> FileArrangementExecutionResult {
         try preflight(items: items, topology: topology, action: action)
+        // Never automatically roll back by name inside AppleScript: a file may
+        // have been replaced mid-operation. The journal allows verified recovery.
         let script = NSAppleScript(source: Self.appleScript(items: items))
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
@@ -364,31 +366,15 @@ final class FileArrangementExecutor {
                     set end of observedRows to {\(quote($0.name)), observedPosition}
             """
         }.joined(separator: "\n        ")
-        let rollback = items.reversed().map {
-            """
-            try
-                if desktop position of item \(quote($0.name)) of desktop is equal to {\($0.targetPosition[0]), \($0.targetPosition[1])} then
-                    set desktop position of item \(quote($0.name)) of desktop to {\($0.originalPosition[0]), \($0.originalPosition[1])}
-                end if
-            end try
-            """
-        }.joined(separator: "\n            ")
         return """
         tell application "Finder"
             set desktopArrangement to arrangement of icon view options of container window of desktop
             if desktopArrangement is not equal to (not arranged) then error "Disable Finder Sort By and Snap to Grid before arranging icons." number 7203
             \(preflight)
-            try
-                \(writes)
-                delay 0.8
-                set observedRows to {}
-                \(checks)
-            on error errorMessage number errorNumber
-                try
-                    \(rollback)
-                end try
-                error errorMessage number errorNumber
-            end try
+            \(writes)
+            delay 0.8
+            set observedRows to {}
+            \(checks)
             return observedRows
         end tell
         """

@@ -134,3 +134,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Twenty-seventh source pass — gesture and raster allocation audit
 - Require two complete eligible desktop clicks, no drag, and nearby press/release positions; cover view handles mouse down/up explicitly. Added deterministic gesture state tests. Bounded source image dimensions, shared crop pixel budget, and per-zone edge mask budget; hidden/no-image glass views release mask and skip layout generation. Locked mode no longer renders invisible editor views. Actual memory and gesture behavior still requires macOS validation.
+
+## Twenty-eighth source pass — test API parity and recovery safety
+- Updated wallpaper self-test calls for shared crop budget, added budget exhaustion assertion, removed direct stderr access for Swift 6 concurrency. Reject control characters in Finder-write names. Removed automatic name-only AppleScript rollback: interrupted operations retain the journal and require explicit identity-checked recovery; errors no longer universally claim zero coordinate changes. All tests remain unexecuted.

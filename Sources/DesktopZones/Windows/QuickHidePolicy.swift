@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum QuickHidePolicy {
     // The AX desktop role/subrole is required: generic Finder windows and

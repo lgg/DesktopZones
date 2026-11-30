@@ -30,7 +30,7 @@ enum PersistentMembershipError: LocalizedError {
         switch self {
         case .unavailable(let name): return "Cannot safely identify Desktop item: \(name)"
         case .invalidDocument: return "The saved group membership is invalid."
-        case .conflict(let issues): return "No icon positions were changed: " + issues.joined(separator: "; ")
+        case .conflict(let issues): return issues.joined(separator: "; ")
         }
     }
 }
@@ -52,8 +52,13 @@ final class PersistentMembershipStore {
 
     var hasSavedGroups: Bool { fileManager.fileExists(atPath: url.path) }
 
+    static func isSafeName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") &&
+        name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
     func identity(for name: String) throws -> DesktopFileIdentity {
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
+        guard Self.isSafeName(name) else {
             throw PersistentMembershipError.unavailable(name)
         }
         let item = desktop.appendingPathComponent(name, isDirectory: false)
