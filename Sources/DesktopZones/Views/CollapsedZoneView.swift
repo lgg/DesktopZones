@@ -3,14 +3,15 @@ import AppKit
 /// Temporary static-wallpaper cover with a small interactive title bar.
 /// It does not change Finder visibility or move files.
 final class CollapsedZoneView: NSView {
-    private let wallpaper: NSImage
-    private let title: String
-    var onExpand: (() -> Void)?
+    private var wallpaper: NSImage
+    private var zone: Zone
+    private var title: String { zone.name ?? L10n.text("Zone") }
+    var onExpand: (() -> Bool)?
     private var gesture = DesktopDoubleClickState()
 
-    init(frame: NSRect, image: CGImage, title: String) {
+    init(frame: NSRect, image: CGImage, zone: Zone) {
         self.wallpaper = NSImage(cgImage: image, size: frame.size)
-        self.title = title
+        self.zone = zone
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
@@ -19,6 +20,19 @@ final class CollapsedZoneView: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func update(image: CGImage, zone: Zone, geometryChanged: Bool) {
+        if self.zone != zone || geometryChanged { gesture.reset() }
+        self.zone = zone
+        wallpaper = NSImage(cgImage: image, size: bounds.size)
+        setAccessibilityLabel(L10n.text("Expand ") + title)
+        needsDisplay = true
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { gesture.reset() }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override var isFlipped: Bool { true }
     override var isOpaque: Bool { true }
@@ -56,12 +70,10 @@ final class CollapsedZoneView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         if gesture.up(count: event.clickCount, point: event.locationInWindow,
-            eligible: eligible(event), timestamp: event.timestamp) { onExpand?() }
+            eligible: eligible(event), timestamp: event.timestamp) { _ = onExpand?() }
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard let onExpand else { return false }
-        onExpand()
-        return true
+        onExpand?() == true
     }
 }

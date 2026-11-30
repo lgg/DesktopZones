@@ -30,6 +30,13 @@ final class LockedZoneDropView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    func update(name: String, geometryChanged: Bool) {
+        if title.stringValue != name {
+            title.stringValue = name
+            updateHighlight(false)
+        } else if geometryChanged { updateHighlight(false) }
+    }
+
     private func urls(_ sender: NSDraggingInfo) -> [URL] {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         return sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: options)?

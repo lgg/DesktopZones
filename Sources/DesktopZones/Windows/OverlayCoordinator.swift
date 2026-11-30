@@ -16,6 +16,7 @@ final class OverlayCoordinator {
         let canvas: OverlayCanvasView
     }
     private var displays: [String: DisplayState] = [:]
+    private var renderedTopology: LayoutTopology?
     private var lockedWindows: [String: (DesktopOverlayWindow, ZoneView)] = [:]
     private var collapsedWindows: [String: DesktopOverlayWindow] = [:]
     private var dropWindows: [String: DesktopOverlayWindow] = [:]
@@ -108,7 +109,6 @@ final class OverlayCoordinator {
     }
 
     func refreshScreen() {
-        cancelEditInteractions()
         syncDisplays()
         render()
         showCurrentMode()
@@ -132,7 +132,13 @@ final class OverlayCoordinator {
     }
 
     private func syncDisplays(forceWallpaper: Bool = false) {
-        guard DisplayIdentity.topology != nil else {
+        let topology = DisplayIdentity.topology
+        if topology != renderedTopology {
+            cancelEditInteractions()
+            discardLockedPresentation()
+            renderedTopology = topology
+        }
+        guard topology != nil else {
             displays.values.forEach { $0.editor.orderOut(nil) }
             displays.removeAll()
             discardLockedPresentation()
@@ -397,14 +403,21 @@ final class OverlayCoordinator {
         let window = dropWindows[zone.id] ?? DesktopOverlayWindow(frame: rect,
             level: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1),
             interactive: true, keyable: false)
-        window.setFrame(rect, display: true)
-        let view = LockedZoneDropView(frame: NSRect(origin: .zero, size: rect.size),
-            name: "↓ " + (zone.name ?? L10n.text("Zone")))
+        let changedFrame = window.frame != rect
+        if changedFrame { window.setFrame(rect, display: true) }
+        let name = "↓ " + (zone.name ?? L10n.text("Zone"))
+        let view: LockedZoneDropView
+        if let existing = window.contentView as? LockedZoneDropView {
+            view = existing
+            view.update(name: name, geometryChanged: changedFrame)
+        } else {
+            view = LockedZoneDropView(frame: NSRect(origin: .zero, size: rect.size), name: name)
+            window.contentView = view
+        }
         view.canAccept = { [weak self] in self?.canAcceptDrop?(zone.id, $0) == true }
         view.onDrop = { [weak self] in self?.onDropFiles?(zone.id, $0) == true }
-        window.contentView = view
         dropWindows[zone.id] = window
-        window.orderFrontRegardless()
+        if !window.isVisible { window.orderFrontRegardless() }
     }
 
     private func renderCollapsed(zone: Zone, frame: NSRect, image: CGImage) {
@@ -419,20 +432,27 @@ final class OverlayCoordinator {
             window.isOpaque = true
             collapsedWindows[zone.id] = window
         }
-        window.setFrame(rect, display: true)
-        let view = CollapsedZoneView(frame: NSRect(origin: .zero, size: rect.size), image: image,
-            title: zone.name ?? L10n.text("Zone"))
+        let changedFrame = window.frame != rect
+        if changedFrame { window.setFrame(rect, display: true) }
+        let view: CollapsedZoneView
+        if let existing = window.contentView as? CollapsedZoneView {
+            view = existing
+            view.update(image: image, zone: zone, geometryChanged: changedFrame)
+        } else {
+            view = CollapsedZoneView(frame: NSRect(origin: .zero, size: rect.size), image: image, zone: zone)
+            window.contentView = view
+        }
         view.onExpand = { [weak self] in
             guard let self, self.mode == .locked, self.sessionVisible,
                   !self.panelsHidden, !self.desktopCovered, self.canMutateLayout?() != false,
                   self.store.confirmDiskBaseline(),
-                  self.store.zones(on: zone.displayID ?? "").contains(zone) else { return }
+                  self.store.zones(on: zone.displayID ?? "").contains(zone) else { return false }
             self.store.setCollapsed(id: zone.id, collapsed: false)
             self.store.flushSave()
             self.render()
+            return self.store.lastPersistenceError == nil
         }
-        window.contentView = view
-        window.orderFrontRegardless()
+        if !window.isVisible { window.orderFrontRegardless() }
     }
 
     private func renderLockedWindows(zones: [Zone], frame: NSRect, wallpaperImages: [String: CGImage]) {
@@ -456,8 +476,10 @@ final class OverlayCoordinator {
             let windowFrame = NSRect(x: frame.minX + zone.x - inset,
                 y: frame.maxY - zone.y - zone.height - inset,
                 width: zone.width + inset * 2, height: zone.height + inset * 2)
-            window.setFrame(windowFrame, display: true)
-            window.contentView?.frame = NSRect(origin: .zero, size: windowFrame.size)
+            if window.frame != windowFrame {
+                window.setFrame(windowFrame, display: true)
+                window.contentView?.frame = NSRect(origin: .zero, size: windowFrame.size)
+            }
             var localZone = zone
             localZone.x = inset
             localZone.y = inset
@@ -492,6 +514,7 @@ final class OverlayCoordinator {
             } else {
                 lockedWindows.values.forEach { $0.0.orderFrontRegardless() }
                 collapsedWindows.values.forEach { $0.orderFrontRegardless() }
+                dropWindows.values.forEach { $0.orderFrontRegardless() }
             }
         case .editing:
             discardLockedPresentation()

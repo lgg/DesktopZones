@@ -148,3 +148,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Packaging and process-lock audit
 - Build/install publication verifies the destination directory inode against the staged bundle and verifies its signature again; scripts retain rollback copies on ambiguous publication, refuse symlink destinations and trap ordinary INT/TERM. Icon and ZIP publication now stage on the destination filesystem, check file identity, and test ZIP integrity before publishing. The instance guard checks private permissions and verifies the path still names its locked inode. These checks reduce common races but do not constitute an OS-level atomic directory swap or protection against hostile same-user path edits. Scripts have not been executed.
+
+### Overlay and queued-drop lifecycle review
+- Passive refresh preserves active edit gestures when the actual display topology has not changed. Topology changes discard old presentation and cancel interactions. Collapsed/title and locked drop views are reused instead of replaced on every refresh; accessibility expansion reports its actual result. Deferred file drops carry a generation so a Space/session/mode change cannot resurrect an old queued action. Locked drop targets disappear while a Finder operation is active. No native run.

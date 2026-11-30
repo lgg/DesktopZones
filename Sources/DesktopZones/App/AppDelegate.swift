@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let dragObserver = DesktopDragObserver()
     private var autoSortError: String?
     private var dropQueued = false
+    private var dropGeneration: UInt64 = 0
     private let profiles = LayoutProfileStore()
     private var lastTopology: LayoutTopology?
     private var autoProfilesEnabled = false
@@ -202,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func organizationZones(showAlert: Bool = true) -> [Zone]? {
-        guard fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return nil }
+        guard !dropQueued, fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return nil }
         cancelDeferredOrganization()
         quickHide?.restore()
         guard let zones = currentOrganizationZones() else {
@@ -264,11 +265,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func editLayout() {
+        guard !dropQueued, fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
         quickHide?.restore()
         overlayCoordinator?.setMode(.editing)
     }
 
     @objc func lockLayout() {
+        guard !dropQueued, fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
         overlayCoordinator?.setMode(.locked)
         if fileOrganizationController?.hasPendingResizeReflow != true { handleTopologyChange() }
         guard fileOrganizationController?.hasPendingResizeReflow == true,
@@ -605,7 +608,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func cancelDeferredOrganization(invalidateOperation: Bool = true) {
         desktopWatcher.cancelPending()
         dragObserver.cancelPending()
-        if invalidateOperation { fileOrganizationController?.invalidateOperationContext() }
+        if invalidateOperation {
+            dropGeneration &+= 1
+            dropQueued = false
+            fileOrganizationController?.invalidateOperationContext()
+        }
     }
 
     private var canTrackNativeDrag: Bool {
@@ -807,10 +814,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             identify: identityStore.identity(for:)) else { return false }
         cancelDeferredOrganization()
         dropQueued = true
+        let token = dropGeneration
         // End the native drag before presenting the coordinate-change preview.
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.dropGeneration == token, self.dropQueued else { return }
                 self.dropQueued = false
                 guard let current = self.dropContext(id: id, urls: urls),
                       current.mode == context.mode, current.topology == context.topology,
@@ -955,7 +963,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DisplayIdentity.id(for: screen).map { (id: $0, name: screen.localizedName) }
         })
         overlayCoordinator?.setLockedDropTargets(general.lockedDropTargets && fileOrganizationController?.isEnabled == true &&
-            currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true)
+            currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true &&
+            fileOrganizationController?.isBusy != true && !dropQueued)
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
         menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled, shortcut: general.shortcut.displayName)
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)

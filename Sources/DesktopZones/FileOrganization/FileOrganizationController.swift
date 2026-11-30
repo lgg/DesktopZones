@@ -291,7 +291,8 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Drag items that already exist directly on the Desktop. External files are never copied."])
             }
             let names = Set(urls.map(\.lastPathComponent))
-            guard names.count == urls.count else { throw PersistentMembershipError.invalidDocument }
+            guard names.count == urls.count, FileMembershipSnapshot.unambiguousNames(Array(names)),
+                  urls.count <= 512 else { throw PersistentMembershipError.invalidDocument }
             guard Set(expectedDrop.keys) == names else { throw PersistentMembershipError.invalidDocument }
             try PersistentMembershipStore.verify(expectedDrop, identify: persistentGroups.identity(for:))
             let identities = expectedDrop
