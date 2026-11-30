@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import UniformTypeIdentifiers
+import Dispatch
 
 struct FileZoneGeometry: Equatable, Sendable {
     let id: String
@@ -284,12 +285,26 @@ struct ResizeReflowSession: Equatable, Sendable {
     }
 }
 
+/// Main-actor-owned single-flight gate. A cancelled caller must still wait
+/// for the reserved AppleScript call to finish before releasing the slot.
+struct FinderReadGate {
+    private(set) var isOccupied = false
+
+    mutating func acquire() -> Bool {
+        guard !isOccupied else { return false }
+        isOccupied = true
+        return true
+    }
+
+    mutating func release() { isOccupied = false }
+}
+
 @MainActor
 final class FinderMembershipService {
     // All background AppleScript work is serialized. Never pass an Apple
     // event descriptor or NSAppleScript instance across isolation boundaries.
     private nonisolated static let readQueue = DispatchQueue(label: "com.steven.DesktopZones.finder-read", qos: .userInitiated)
-    private static var asynchronousReadInFlight = false
+    private static var readGate = FinderReadGate()
 
     nonisolated static let scanScript = """
     with timeout of 5 seconds
@@ -378,9 +393,10 @@ final class FinderMembershipService {
     }
 
     func scan(zones: [Zone], includeSelection: Bool = false) throws -> FileMembershipSnapshot {
-        guard !Self.asynchronousReadInFlight else {
+        guard Self.readGate.acquire() else {
             throw FileOrganizationError.finder(message: "Another Finder read is still in progress.", number: nil)
         }
+        defer { Self.readGate.release() }
         let finderPID = try Self.runningFinderPID()
         let snapshot = try Self.readSnapshot(zones: zones, includeSelection: includeSelection)
         guard try Self.runningFinderPID() == finderPID else {
@@ -393,12 +409,11 @@ final class FinderMembershipService {
     /// invalidates its result. Cancellation cannot stop a live AppleEvent.
     func scanAsync(zones: [Zone], includeSelection: Bool = false) async throws -> FileMembershipSnapshot {
         try Task.checkCancellation()
-        guard !Self.asynchronousReadInFlight else {
+        guard Self.readGate.acquire() else {
             throw FileOrganizationError.finder(message: "Another Finder read is still in progress.", number: nil)
         }
+        defer { Self.readGate.release() }
         let finderPID = try Self.runningFinderPID()
-        Self.asynchronousReadInFlight = true
-        defer { Self.asynchronousReadInFlight = false }
         let snapshot: FileMembershipSnapshot = try await withCheckedThrowingContinuation { continuation in
             Self.readQueue.async {
                 let result = autoreleasepool {

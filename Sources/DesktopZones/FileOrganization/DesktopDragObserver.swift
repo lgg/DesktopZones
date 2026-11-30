@@ -15,12 +15,14 @@ final class DesktopDragObserver {
     private var baseline: NativeDragBaseline?
     private var sourceName: String?
     private var pending: DispatchWorkItem?
+    private var captureTask: Task<Void, Never>?
+    private var completionTask: Task<Void, Never>?
     private var generation = 0
     var canObserve: (() -> Bool)?
-    var onBeginDesktopDrag: (() -> NativeDragBaseline?)?
-    var onDesktopDrag: ((NativeDragBaseline, NativeDragEvidence) -> Void)?
+    var onBeginDesktopDrag: (@MainActor () async -> NativeDragBaseline?)?
+    var onDesktopDrag: (@MainActor (NativeDragBaseline, NativeDragEvidence) async -> Void)?
     var isTracking: Bool {
-        if pending != nil { return true }
+        if pending != nil || captureTask != nil || completionTask != nil { return true }
         guard startPoint != nil, let startTimestamp else { return false }
         let age = ProcessInfo.processInfo.systemUptime - startTimestamp
         return age >= 0 && age <= 60
@@ -66,10 +68,14 @@ final class DesktopDragObserver {
         generation += 1
         pending?.cancel()
         pending = nil
+        completionTask?.cancel()
+        completionTask = nil
         reset()
     }
 
     private func reset() {
+        captureTask?.cancel()
+        captureTask = nil
         startPoint = nil
         startTimestamp = nil
         checkedSource = false
@@ -119,12 +125,24 @@ final class DesktopDragObserver {
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
             guard sourceWasDesktopIcon,
                   event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
-            guard let captured = onBeginDesktopDrag?(),
-                  NSEvent.pressedMouseButtons == 1,
-                  let matched = NativeDragEvidence.matchSource(at: startPoint, in: captured.snapshot,
-                    selectedNames: captured.selectedNames) else { return }
-            baseline = captured
-            sourceName = matched
+            let token = generation
+            captureTask = Task { @MainActor [weak self] in
+                guard let self, self.generation == token else { return }
+                defer {
+                    if self.generation == token { self.captureTask = nil }
+                }
+                guard !Task.isCancelled, NSEvent.pressedMouseButtons == 1 else { return }
+                guard let captured = await self.onBeginDesktopDrag?(),
+                      self.generation == token, !Task.isCancelled,
+                      self.startPoint == startPoint, self.checkedSource,
+                      self.canObserve?() == true, AXIsProcessTrusted(),
+                      NSEvent.pressedMouseButtons == 1,
+                      NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder",
+                      let matched = NativeDragEvidence.matchSource(at: startPoint, in: captured.snapshot,
+                        selectedNames: captured.selectedNames) else { return }
+                self.baseline = captured
+                self.sourceName = matched
+            }
         case .leftMouseUp:
             defer { reset() }
             guard let baseline, let sourceName, let startPoint,
@@ -143,7 +161,16 @@ final class DesktopDragObserver {
                     guard self.canObserve?() == true,
                           NSEvent.pressedMouseButtons == 0,
                           NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
-                    self.onDesktopDrag?(baseline, evidence)
+                    self.completionTask = Task { @MainActor [weak self] in
+                        guard let self, self.generation == token, !Task.isCancelled else { return }
+                        defer {
+                            if self.generation == token { self.completionTask = nil }
+                        }
+                        guard self.canObserve?() == true, AXIsProcessTrusted(),
+                              NSEvent.pressedMouseButtons == 0,
+                              NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
+                        await self.onDesktopDrag?(baseline, evidence)
+                    }
                 }
             }
             pending = work

@@ -71,3 +71,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify arrangements on display edges and with large icons/item info, including adjacent monitors. Compare native icon footprints to the estimate; exercise dense desktop capacity and measure planner latency. Undo and recovery should restore preexisting valid edge anchors without enforcing new-arrangement geometry.
 
 - Verify asynchronous read-only/preview responsiveness, cancellation on Space/display/session changes, and disabling automatic organization while a scan runs. Confirm serial AppleScript behavior and Automation permission attribution on supported macOS versions. A cancelled read must drain before any new transaction starts. Native drag and executor write scans are still synchronous at this checkpoint.
+
+- Verify short native drags ending before baseline return do not save groups; longer drags remain responsive, and a second gesture, key, permission loss, or Space change discards the first scan. Check resize preview/rescan cancellation preserves the captured session. Verify no overlapping AppleScript reads after cancellation.

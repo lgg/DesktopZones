@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 @MainActor
 private final class OrganizationReportWindow: NSWindow {
@@ -33,6 +34,7 @@ final class FileOrganizationController {
     func invalidateOperationContext() { contextGeneration &+= 1 }
 
     private func checkOperationContext() throws {
+        try Task.checkCancellation()
         guard operationGeneration == contextGeneration else { throw CancellationError() }
     }
     private var reflowTopology: LayoutTopology?
@@ -124,7 +126,7 @@ final class FileOrganizationController {
         }
     }
 
-    func beginNativeDrag(zones: [Zone]) throws -> NativeDragBaseline? {
+    func beginNativeDrag(zones: [Zone]) async throws -> NativeDragBaseline? {
         guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery,
               let topology = currentTopology?() else { return nil }
         performingOperation = true
@@ -132,7 +134,7 @@ final class FileOrganizationController {
         operationGeneration = contextGeneration
         defer { performingOperation = false; operationTopology = nil; operationGeneration = nil }
         let state = try persistentGroups.captureBaseline()
-        let snapshot = try requireEnabledScan(zones: zones, includeSelection: true)
+        let snapshot = try await requireEnabledScanAsync(zones: zones, includeSelection: true)
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
         guard let selected = snapshot.selectedNames, !selected.isEmpty else { return nil }
         var identities: [String: DesktopFileIdentity] = [:]
@@ -143,21 +145,22 @@ final class FileOrganizationController {
             throw PersistentMembershipError.invalidDocument
         }
         try ensureCurrent(zones)
+        try persistentGroups.requireBaseline(state)
         guard selected.isSubset(of: Set(identities.keys)) else { return nil }
         return NativeDragBaseline(zones: zones, topology: topology, snapshot: snapshot,
             identities: identities, selectedNames: selected, state: state)
     }
 
-    func synchronizeDraggedGroups(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence, zones: [Zone]) throws {
+    func synchronizeDraggedGroups(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence, zones: [Zone]) async throws {
         guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery,
               zones == baseline.zones, currentTopology?() == baseline.topology else { return }
         performingOperation = true
         operationTopology = baseline.topology
         operationGeneration = contextGeneration
         defer { performingOperation = false; operationTopology = nil; operationGeneration = nil; onStateChanged?() }
-        let snapshot = try requireEnabledScan(zones: zones)
+        let snapshot = try await requireEnabledScanAsync(zones: zones)
         try ensureCurrent(zones)
-        guard NSEvent.pressedMouseButtons == 0,
+        guard AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
               NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
         try persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot)
     }
@@ -403,49 +406,56 @@ final class FileOrganizationController {
         performingOperation = true
         operationTopology = reflowTopology
         operationGeneration = contextGeneration
-        defer { performingOperation = false; operationTopology = nil; operationGeneration = nil; onStateChanged?() }
-        do {
-            guard settings.isEnabled else { throw FileOrganizationError.disabled }
-            guard !executor.hasPendingRecovery else { throw FileOrganizationError.recoveryRequired("Recover or archive the previous operation first.") }
-            try ensureCurrent(zones)
-            try PersistentMembershipStore.verify(reflowIdentities, identify: persistentGroups.identity(for:))
-            let observed = try requireEnabledScan(zones: [])
-            let snapshot = try session.retarget(
-                zones: zones,
-                observedItems: observed.outsideItems,
-                finderItemCount: observed.finderItemCount,
-                failures: observed.failures, iconMetrics: observed.iconMetrics
-            )
-            let preview = FileArrangementPlanner.plan(
-                snapshot,
-                groupByType: settings.groupByType
-            )
-            guard preview.warnings.isEmpty else {
-                throw FileOrganizationError.unsafePreview(preview.warnings)
+        onStateChanged?()
+        Task { @MainActor [self] in
+            defer { performingOperation = false; operationTopology = nil; operationGeneration = nil; onStateChanged?() }
+            do {
+                guard settings.isEnabled else { throw FileOrganizationError.disabled }
+                guard !executor.hasPendingRecovery else { throw FileOrganizationError.recoveryRequired("Recover or archive the previous operation first.") }
+                try ensureCurrent(zones)
+                try PersistentMembershipStore.verify(reflowIdentities, identify: persistentGroups.identity(for:))
+                let observed = try await requireEnabledScanAsync(zones: [])
+                let snapshot = try session.retarget(
+                    zones: zones,
+                    observedItems: observed.outsideItems,
+                    finderItemCount: observed.finderItemCount,
+                    failures: observed.failures, iconMetrics: observed.iconMetrics
+                )
+                let preview = FileArrangementPlanner.plan(
+                    snapshot,
+                    groupByType: settings.groupByType
+                )
+                guard preview.warnings.isEmpty else {
+                    throw FileOrganizationError.unsafePreview(preview.warnings)
+                }
+                let alert = NSAlert()
+                alert.messageText = "Reflow \(preview.moves.count) captured icons into the resized Zones?"
+                alert.informativeText = L10n.text("The captured member count is unchanged. A complete Undo snapshot will be saved first. Files will not be moved or renamed.\n\n") + String(preview.report.prefix(2800))
+                alert.addButton(withTitle: L10n.text("Reflow Icons"))
+                alert.addButton(withTitle: L10n.text("Continue Editing"))
+                guard alert.runModal() == .alertFirstButtonReturn else {
+                    onBeginResizeReflow?()
+                    return
+                }
+                try ensureCurrent(zones)
+                let latest = try await requireEnabledScanAsync(zones: [])
+                let refreshed = try session.retarget(zones: zones, observedItems: latest.outsideItems,
+                    finderItemCount: latest.finderItemCount, failures: latest.failures, iconMetrics: latest.iconMetrics)
+                let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
+                guard refreshedPreview == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
+                let result = try executor.apply(refreshedPreview, expectedIdentities: reflowIdentities) { try self.ensureCurrent(zones) }
+                resizeReflowSession = nil
+                reflowTopology = nil
+                reflowIdentities.removeAll()
+                showReport(title: L10n.text("Resize Reflow Result"), text: result.report)
+            } catch is CancellationError {
+                // Keep the captured session; the user may retry or cancel.
+            } catch {
+                if operationGeneration == contextGeneration {
+                    NSAlert(error: error).runModal()
+                    if !executor.hasPendingRecovery { onBeginResizeReflow?() }
+                }
             }
-            let alert = NSAlert()
-            alert.messageText = "Reflow \(preview.moves.count) captured icons into the resized Zones?"
-            alert.informativeText = L10n.text("The captured member count is unchanged. A complete Undo snapshot will be saved first. Files will not be moved or renamed.\n\n") + String(preview.report.prefix(2800))
-            alert.addButton(withTitle: L10n.text("Reflow Icons"))
-            alert.addButton(withTitle: L10n.text("Continue Editing"))
-            guard alert.runModal() == .alertFirstButtonReturn else {
-                onBeginResizeReflow?()
-                return
-            }
-            try ensureCurrent(zones)
-            let latest = try requireEnabledScan(zones: [])
-            let refreshed = try session.retarget(zones: zones, observedItems: latest.outsideItems,
-                finderItemCount: latest.finderItemCount, failures: latest.failures, iconMetrics: latest.iconMetrics)
-            let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
-            guard refreshedPreview == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
-            let result = try executor.apply(refreshedPreview, expectedIdentities: reflowIdentities) { try self.ensureCurrent(zones) }
-            resizeReflowSession = nil
-            reflowTopology = nil
-            reflowIdentities.removeAll()
-            showReport(title: L10n.text("Resize Reflow Result"), text: result.report)
-        } catch {
-            NSAlert(error: error).runModal()
-            onBeginResizeReflow?()
         }
     }
 
@@ -520,8 +530,8 @@ final class FileOrganizationController {
 
     private func requireEnabledScanAsync(zones: [Zone], includeSelection: Bool = false) async throws -> FileMembershipSnapshot {
         try checkOperationContext()
-        guard settings.isEnabled, let topology = operationTopology,
-              currentTopology?() == topology else { throw CancellationError() }
+        guard settings.isEnabled else { throw FileOrganizationError.disabled }
+        guard let topology = operationTopology, currentTopology?() == topology else { throw CancellationError() }
         let snapshot = try await membershipService.scanAsync(zones: zones, includeSelection: includeSelection)
         try checkOperationContext()
         guard settings.isEnabled, currentTopology?() == topology else { throw CancellationError() }
@@ -536,11 +546,6 @@ final class FileOrganizationController {
             }
         }
         return snapshot
-    }
-
-    private func requireEnabledScan(zones: [Zone], includeSelection: Bool = false) throws -> FileMembershipSnapshot {
-        guard settings.isEnabled else { throw FileOrganizationError.disabled }
-        return try validateScan(membershipService.scan(zones: zones, includeSelection: includeSelection))
     }
 
     private func performAsync(allowDuringReflow: Bool = false, allowPendingRecovery: Bool = false,

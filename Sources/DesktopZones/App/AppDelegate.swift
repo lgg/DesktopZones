@@ -151,8 +151,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.refreshMenuState()
         }
         dragObserver.canObserve = { [weak self] in self?.canTrackNativeDrag == true }
-        dragObserver.onBeginDesktopDrag = { [weak self] in self?.beginNativeDrag() }
-        dragObserver.onDesktopDrag = { [weak self] baseline, evidence in self?.synchronizeNativeDrag(baseline, evidence: evidence) }
+        dragObserver.onBeginDesktopDrag = { [weak self] in await self?.beginNativeDrag() }
+        dragObserver.onDesktopDrag = { [weak self] baseline, evidence in await self?.synchronizeNativeDrag(baseline, evidence: evidence) }
         dragObserver.onInvalidated = { [weak self] in self?.refreshMenuState() }
         lastTopology = DisplayIdentity.topology
         observeLifecycle()
@@ -598,7 +598,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleNativeDragTracking() {
-        if dragObserver.enabled { dragObserver.stop(); refreshMenuState(); return }
+        if dragObserver.enabled {
+            dragObserver.stop()
+            refreshMenuState()
+            return
+        }
         guard canTrackNativeDrag else { return }
         let alert = NSAlert()
         alert.messageText = L10n.text("Remember groups after native Finder drags?")
@@ -614,19 +618,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenuState()
     }
 
-    private func beginNativeDrag() -> NativeDragBaseline? {
+    private func beginNativeDrag() async -> NativeDragBaseline? {
         guard canTrackNativeDrag, let zones = currentOrganizationZones() else { return nil }
         desktopWatcher.cancelPending()
-        do { return try fileOrganizationController?.beginNativeDrag(zones: zones) }
+        do { return try await fileOrganizationController?.beginNativeDrag(zones: zones) }
+        catch is CancellationError { return nil }
         catch {
             NSLog("Desktop Zones native drag baseline unavailable: %@", error.localizedDescription)
             return nil
         }
     }
 
-    private func synchronizeNativeDrag(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence) {
+    private func synchronizeNativeDrag(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence) async {
         guard canTrackNativeDrag, let zones = currentOrganizationZones() else { return }
-        do { try fileOrganizationController?.synchronizeDraggedGroups(baseline, evidence: evidence, zones: zones) }
+        do { try await fileOrganizationController?.synchronizeDraggedGroups(baseline, evidence: evidence, zones: zones) }
+        catch is CancellationError { return }
         catch {
             dragObserver.stop()
             NSLog("Desktop Zones native drag tracking stopped: %@", error.localizedDescription)

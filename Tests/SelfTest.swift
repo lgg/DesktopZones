@@ -7,6 +7,12 @@ import Darwin
 enum DesktopZonesSelfTest {
     @MainActor
     static func main() throws {
+        var readGate = FinderReadGate()
+        require(readGate.acquire() && readGate.isOccupied, "first Finder scan reserves slot")
+        require(!readGate.acquire(), "overlapping Finder scan refused")
+        readGate.release()
+        require(readGate.acquire(), "slot reusable after actual completion")
+        readGate.release()
         try testNativeHideRecoveryPolicy()
         try testDirectoryEntrySignatures()
         var visibility = SessionVisibilityState()
