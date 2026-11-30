@@ -79,3 +79,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Final targeted hardening in this pass
 - Journal and managed-state staging uses exclusive owner-only files, synchronizes file contents before publication and rechecks the expected baseline before local rename. This does not claim power-loss atomicity across Finder and filesystem state. Native drag monitor callbacks are scoped to one registration generation, cancel on modifier-copy and reject stale/invalid timestamps. Added source checks for permissions and selection AppleScript compilation; no compilation or test execution.
+
+### Follow-up audit: geometry, reports and event lifecycle
+- Moving a zone partially offscreen no longer implicitly shrinks it; resize preserves minimum visibility and clamps its corner radius. Malformed Finder coordinates cannot crash snapshot, plan or execution reports; row ordering uses a running sum instead of rescanning every row. Quick Hide and drag monitors reject stale registration callbacks and modifier interruptions. AX fallback rejects missing window metadata and unknown obstruction rather than treating it as transparent. Source-only regression additions; native behavior remains unverified.

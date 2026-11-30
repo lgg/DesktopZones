@@ -30,6 +30,8 @@ enum FinderDesktopHit {
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
               let hit else { return nil }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+        _ = AXUIElementSetMessagingTimeout(hit, 0.08)
         var pid: pid_t = 0
         guard AXUIElementGetPid(hit, &pid) == .success,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
@@ -45,7 +47,14 @@ enum FinderDesktopHit {
             let role = attribute(element, kAXRoleAttribute as CFString) as? String
             let subrole = attribute(element, kAXSubroleAttribute as CFString) as? String
             if role == "AXDesktop" || subrole == "AXDesktop" { desktop = true; break }
-            if role == "AXWindow", subrole == "AXStandardWindow" || subrole == "AXDialog" { ordinaryWindow = true; break }
+            if role == "AXWindow" || role == "AXDialog" || role == "AXSheet" {
+                // Unknown Finder windows require the independent exact desktop
+                // layer check; standard windows, dialogs and sheets never qualify.
+                if role != "AXWindow" || subrole == "AXStandardWindow" || subrole == "AXDialog" {
+                    ordinaryWindow = true
+                }
+                break
+            }
             guard let parent = attribute(element, kAXParentAttribute as CFString),
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
             ancestor = (parent as! AXUIElement)
@@ -64,8 +73,12 @@ enum FinderDesktopHit {
         let desktopLayer = Int(CGWindowLevelForKey(.desktopIconWindow))
         for window in windows {
             guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
-                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary), rect.contains(point),
-                  let alpha = window[kCGWindowAlpha as String] as? NSNumber, alpha.doubleValue > 0 else { continue }
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  !rect.isNull, !rect.isInfinite else { return false }
+            guard rect.contains(point) else { continue }
+            guard let alpha = window[kCGWindowAlpha as String] as? NSNumber,
+                  alpha.doubleValue.isFinite else { return false }
+            if alpha.doubleValue <= 0 { continue }
             guard let owner = window[kCGWindowOwnerPID as String] as? NSNumber,
                   let layer = window[kCGWindowLayer as String] as? NSNumber else { return false }
             return owner.int32Value == finderPID && layer.intValue == desktopLayer

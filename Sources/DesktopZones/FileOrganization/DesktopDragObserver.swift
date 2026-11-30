@@ -18,7 +18,7 @@ final class DesktopDragObserver {
     var canObserve: (() -> Bool)?
     var onBeginDesktopDrag: (() -> NativeDragBaseline?)?
     var onDesktopDrag: ((NativeDragBaseline) -> Void)?
-    var isTracking: Bool { baseline != nil || pending != nil }
+    var isTracking: Bool { startPoint != nil || pending != nil }
     var onInvalidated: (() -> Void)?
     var enabled: Bool { monitor != nil }
 

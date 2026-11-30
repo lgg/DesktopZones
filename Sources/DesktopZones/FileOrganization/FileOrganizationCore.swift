@@ -37,6 +37,12 @@ struct FinderDesktopEntry: Equatable, Sendable {
         self.isDirectDesktopItem = isDirectDesktopItem
     }
 
+    var hasValidPosition: Bool {
+        position.count == 2 && position.allSatisfy { Int32(exactly: $0) != nil }
+    }
+
+    var positionDescription: String { hasValidPosition ? "(\(position[0]), \(position[1]))" : "(invalid position)" }
+
     var typeGroupKey: String {
         if isFolder { return "folder" }
         let normalized = nameExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -84,10 +90,12 @@ struct FileMembershipSnapshot: Equatable, Sendable {
     var allItems: [FinderDesktopEntry] { memberships.flatMap(\.items) + outsideItems }
 
     var isComplete: Bool {
-        failures.isEmpty && finderItemCount == allItems.count &&
-        Set(allItems.map(\.name)).count == allItems.count &&
-        allItems.allSatisfy { $0.position.count == 2 } &&
-        Set(memberships.map { $0.zone.id }).count == memberships.count
+        let items = allItems
+        return failures.isEmpty && finderItemCount == items.count &&
+            Set(items.map(\.name)).count == items.count &&
+            items.allSatisfy { !$0.name.isEmpty && $0.hasValidPosition } &&
+            Set(memberships.map { $0.zone.id }).count == memberships.count &&
+            (selectedNames.map { $0.isSubset(of: Set(items.map(\.name))) } ?? true)
     }
 
     var report: String {
@@ -99,12 +107,12 @@ struct FileMembershipSnapshot: Equatable, Sendable {
         ]
         for membership in memberships {
             let rows = membership.items.isEmpty ? "  (empty)" : membership.items.map {
-                "  • [\($0.typeGroupLabel)] \($0.name) @ (\($0.position[0]), \($0.position[1]))"
+                "  • [\($0.typeGroupLabel)] \($0.name) @ \($0.positionDescription)"
             }.joined(separator: "\n")
             sections.append("\(membership.zone.id) — \(membership.items.count) item(s)\n" + rows)
         }
         let outsideRows = outsideItems.isEmpty ? "  (none)" : outsideItems.map {
-            "  • [\($0.typeGroupLabel)] \($0.name) @ (\($0.position[0]), \($0.position[1]))"
+            "  • [\($0.typeGroupLabel)] \($0.name) @ \($0.positionDescription)"
         }.joined(separator: "\n")
         sections.append("Outside all Zones — \(outsideItems.count) item(s)\n" + outsideRows)
         if !failures.isEmpty {
@@ -430,7 +438,7 @@ final class FinderMembershipService {
         var outside: [FinderDesktopEntry] = []
         var allFailures = failures
         for item in items {
-            guard item.position.count == 2 else { allFailures.append("Malformed item position: \(item.name)"); continue }
+            guard item.hasValidPosition else { allFailures.append("Malformed item position: \(item.name)"); continue }
             let point = CGPoint(x: item.position[0], y: item.position[1])
             let matches = zones.indices.filter { zones[$0].rect.contains(point) }
             if matches.count == 1, let index = matches.first {
@@ -454,26 +462,31 @@ final class FinderMembershipService {
         _ items: [FinderDesktopEntry],
         rowTolerance: Int = 40
     ) -> [FinderDesktopEntry] {
-        let vertical = items.filter { $0.position.count == 2 }.sorted {
+        let vertical = items.filter(\.hasValidPosition).sorted {
             $0.position[1] == $1.position[1]
                 ? $0.position[0] < $1.position[0]
                 : $0.position[1] < $1.position[1]
         }
         var rows: [[FinderDesktopEntry]] = []
+        var rowSum = 0.0
         for item in vertical {
             if let last = rows.indices.last {
-                let averageY = rows[last].reduce(0.0) { $0 + Double($1.position[1]) } / Double(rows[last].count)
-                if abs(Double(item.position[1]) - averageY) <= Double(rowTolerance) {
+                let averageY = rowSum / Double(rows[last].count)
+                if abs(Double(item.position[1]) - averageY) <= Double(max(0, rowTolerance)) {
                     rows[last].append(item)
+                    rowSum += Double(item.position[1])
                     continue
                 }
             }
             rows.append([item])
+            rowSum = Double(item.position[1])
         }
         return rows.flatMap { row in
             row.sorted {
                 $0.position[0] == $1.position[0]
-                    ? $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                    ? ($0.name.localizedStandardCompare($1.name) == .orderedSame
+                        ? $0.name.utf8.lexicographicallyPrecedes($1.name.utf8)
+                        : $0.name.localizedStandardCompare($1.name) == .orderedAscending)
                     : $0.position[0] < $1.position[0]
             }
         }
@@ -524,7 +537,9 @@ struct FileArrangementPreview: Equatable, Sendable {
         for plan in zonePlans {
             let rows = plan.moves.map {
                 let group = $0.typeGroupLabel.map { "[\($0)] " } ?? ""
-                return "  • \(group)\($0.name): (\($0.originalPosition[0]), \($0.originalPosition[1])) → (\($0.targetPosition[0]), \($0.targetPosition[1]))"
+                let before = FinderDesktopEntry(name: $0.name, position: $0.originalPosition).positionDescription
+                let after = FinderDesktopEntry(name: $0.name, position: $0.targetPosition).positionDescription
+                return "  • \(group)\($0.name): \(before) → \(after)"
             }.joined(separator: "\n")
             sections.append(
                 "\(plan.zone.id) — \(plan.columns) × \(plan.rows), equal visual gaps H \(plan.horizontalGap) pt / V \(plan.verticalGap) pt\n"

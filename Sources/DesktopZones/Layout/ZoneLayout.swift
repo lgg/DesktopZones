@@ -61,7 +61,8 @@ enum ZoneLayout {
             maximum: max(minimumHeight, viewport.height)
         )
         result = move(result, toX: zone.x, y: zone.y, in: viewport)
-        result = resize(result, width: result.width, height: result.height, in: viewport)
+        // Clamping a position must not implicitly resize a partially visible zone.
+        // Otherwise each successive drag update or render shrinks it at the right/bottom edge.
         result.borderRadius = min(max(0, result.borderRadius), min(result.width, result.height) / 2)
         result.opacity = min(max(result.opacity, 0), 1)
         return result
@@ -87,13 +88,17 @@ enum ZoneLayout {
         result.width = bounded(
             width,
             minimum: minimumWidth,
-            maximum: max(minimumWidth, viewport.width - zone.x)
+            maximum: max(minimumWidth, min(viewport.width, viewport.width - zone.x))
         )
         result.height = bounded(
             height,
             minimum: minimumHeight,
             maximum: max(minimumHeight, viewport.height - zone.y)
         )
+        // Resizing a zone with a negative origin must not make it entirely
+        // inaccessible. Clamp the radius to the new dimensions as well.
+        result = move(result, toX: result.x, y: result.y, in: viewport)
+        result.borderRadius = min(max(0, result.borderRadius), min(result.width, result.height) / 2)
         return result
     }
 
@@ -125,6 +130,7 @@ enum ZoneLayout {
     }
 
     private static func bounded(_ value: CGFloat, minimum: CGFloat, maximum: CGFloat) -> CGFloat {
-        min(max(value, minimum), maximum)
+        guard value.isFinite, minimum.isFinite, maximum.isFinite else { return 0 }
+        return min(max(value, minimum), max(minimum, maximum))
     }
 }

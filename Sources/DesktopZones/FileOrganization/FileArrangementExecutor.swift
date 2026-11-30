@@ -37,7 +37,7 @@ struct FileArrangementExecutionResult: Equatable, Sendable {
 
     var report: String {
         let rows = items.map {
-            "  • \($0.name) @ (\($0.position[0]), \($0.position[1]))"
+            "  • \($0.name) @ \($0.positionDescription)"
         }.joined(separator: "\n")
         return "\(action): PASS\nVerified items: \(items.count)\n\n\(rows)"
     }
@@ -433,7 +433,7 @@ final class FileArrangementExecutor {
               Set(observed.map(\.name)).count == observed.count,
               items.allSatisfy({ $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
                   ($0.originalPosition + $0.targetPosition).allSatisfy { Int32(exactly: $0) != nil } }),
-              observed.allSatisfy({ $0.position.count == 2 }) else { return ["Invalid or duplicate coordinates."] }
+              observed.allSatisfy(\.hasValidPosition) else { return ["Invalid or duplicate coordinates."] }
         let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
         let affected = Set(items.map(\.name))
         let untouched = observed.filter { !affected.contains($0.name) }

@@ -409,6 +409,13 @@ enum DesktopZonesSelfTest {
             "minimum vertical visibility"
         )
 
+        let edgeMoved = ZoneLayout.move(defaultZone, toX: viewport.width - 40, y: viewport.height - 40, in: viewport)
+        let edgeClamped = ZoneLayout.clamp(edgeMoved, to: viewport)
+        require(edgeClamped.width == defaultZone.width && edgeClamped.height == defaultZone.height,
+            "moving near bottom/right edge never shrinks the zone")
+        require(ZoneLayout.clamp(edgeClamped, to: viewport) == edgeClamped, "edge clamp is idempotent")
+        let resizedFromLeft = ZoneLayout.resize(moved, width: 160, height: 120, in: viewport)
+        require(resizedFromLeft.x >= ZoneLayout.minimumVisible - resizedFromLeft.width, "resizing preserves minimum visible area")
         let resized = ZoneLayout.resize(defaultZone, width: 10, height: 10, in: viewport)
         require(resized.width == 160, "minimum width")
         require(resized.height == 120, "minimum height")
@@ -1037,6 +1044,11 @@ enum DesktopZonesSelfTest {
 
     @MainActor
     private static func testFileOrganizationCore() {
+        let malformed = FinderDesktopEntry(name: "malformed", position: [1])
+        let invalid = FileMembershipSnapshot(finderItemCount: 1, memberships: [], outsideItems: [malformed], failures: [])
+        require(!invalid.isComplete && invalid.report.contains("invalid position"), "malformed snapshot reports safely")
+        let tooLarge = FinderDesktopEntry(name: "overflow", position: [Int.max, 0])
+        require(!tooLarge.hasValidPosition, "coordinates outside Finder integer range rejected")
         var scanCompileError: NSDictionary?
         let scanCompiles = NSAppleScript(source: FinderMembershipService.scanScript)?
             .compileAndReturnError(&scanCompileError) == true

@@ -11,6 +11,7 @@ final class QuickHideController {
     private var monitor: Any?
     private var localMonitor: Any?
     private var gesture = DesktopDoubleClickState()
+    private var monitorGeneration = 0
     private let defaults: UserDefaults
     private let enabledKey = "DesktopZonesDoubleClickQuickHide"
     enum Failure: String {
@@ -119,9 +120,11 @@ final class QuickHideController {
 
     private func startMonitor() {
         guard monitor == nil else { return }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
+        monitorGeneration += 1
+        let token = monitorGeneration
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged]) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.monitorGeneration == token else { return }
                 self.gesture.reset()
                 for window in self.coverWindows where event.type != .leftMouseDown || event.window !== window {
                     (window.contentView as? QuickHideCoverView)?.resetGesture()
@@ -134,15 +137,17 @@ final class QuickHideController {
             }
             return event
         }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged]) { [weak self] event in
             MainActor.assumeIsolated {
-                self?.handle(event)
+                guard let self, self.monitorGeneration == token else { return }
+                self.handle(event)
             }
         }
         if monitor == nil { stopMonitor() }
     }
 
     private func stopMonitor() {
+        monitorGeneration += 1
         if let monitor { NSEvent.removeMonitor(monitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         localMonitor = nil
@@ -160,7 +165,7 @@ final class QuickHideController {
             return
         }
         guard canHide?() == true else { gesture.reset(); return }
-        if event.type == .keyDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
+        if event.type == .keyDown || event.type == .rightMouseDown || event.type == .otherMouseDown || event.type == .flagsChanged {
             gesture.reset()
             return
         }
