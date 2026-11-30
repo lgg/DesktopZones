@@ -24,6 +24,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private var autoRulesItem: NSMenuItem?
     private var automaticProfilesItem: NSMenuItem?
     private var multiFinderItem: NSMenuItem?
+    private var recoveryItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
@@ -228,6 +229,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             multi.target = target
             submenu.addItem(multi)
             multiFinderItem = multi
+            let recovery = NSMenuItem(title: "Recover Interrupted Arrangement…", action: #selector(AppDelegate.recoverInterruptedOperation), keyEquivalent: "")
+            recovery.target = target
+            recovery.isEnabled = false
+            submenu.addItem(recovery)
+            recoveryItem = recovery
             captureGroupsItem = capture
             restoreGroupsItem = restore
             submenu.insertItem(.separator(), at: 1)
@@ -267,6 +273,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         editItem.state = mode == .editing ? .on : .off
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(recoveryPending: Bool, enabled: Bool) {
+        recoveryItem?.isEnabled = recoveryPending && enabled
+        recoveryItem?.state = recoveryPending ? .on : .off
     }
 
     func update(multiDisplayFinder: Bool) { multiFinderItem?.state = multiDisplayFinder ? .on : .off }

@@ -26,6 +26,7 @@ swiftc \
     "$project_dir/Sources/DesktopZones/FileOrganization/PersistentMembershipStore.swift" \
     "$project_dir/Sources/DesktopZones/FileOrganization/OrganizationRules.swift" \
     "$project_dir/Sources/DesktopZones/FileOrganization/FileArrangementExecutor.swift" \
+    "$project_dir/Sources/DesktopZones/FileOrganization/PendingFinderTransaction.swift" \
     "$project_dir/Tests/SelfTest.swift" \
     -o "$self_test"
 

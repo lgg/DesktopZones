@@ -83,3 +83,7 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 ## Fourteenth source pass — not built or tested
 - Individual zone collapse preference (Edit Layout context menu), persisted across restarts. In Locked Layout, non-overlapping fully on-screen zones with static wallpaper receive a temporary opaque wallpaper cover and title bar; double-click title or accessibility action to expand. Unavailable cover falls back to expanded zone. This is visual masking, not a native Finder icon-visibility operation; partially overlapping icon footprints and actual macOS stacking require validation.
 - Collapse cover windows obey session visibility and global Quick Hide, and are destroyed when no longer applicable.
+
+## Fifteenth source pass — not built or tested
+- Separate atomic pending transaction journal before arrange/undo writes; verified Undo is published only after successful arrangement. Failed or interrupted transactions block further writes until explicit recovery. Recovery restores only positively identified icons at known endpoints, blocks occupied targets and incompatible display topology, archives resolved records. Existing valid Undo is retained until success.
+- Added recovery menu and source tests for valid, already recovered, and user-moved icons. Recovery remains deliberately manual; Finder rollback is not an atomic filesystem transaction.

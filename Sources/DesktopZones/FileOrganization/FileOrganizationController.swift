@@ -26,6 +26,7 @@ final class FileOrganizationController {
     var isEnabled: Bool { settings.isEnabled }
     var groupsByType: Bool { settings.groupByType }
     var hasSavedGroups: Bool { persistentGroups.hasSavedGroups }
+    var hasPendingRecovery: Bool { executor.hasPendingRecovery }
     var canUndo: Bool { settings.isEnabled && executor.canUndo }
     var isBusy: Bool { performingOperation || resizeReflowSession != nil }
     var hasPendingResizeReflow: Bool { resizeReflowSession != nil }
@@ -309,6 +310,21 @@ final class FileOrganizationController {
             NSAlert(error: error).runModal()
             onBeginResizeReflow?()
         }
+    }
+
+    func recoverInterruptedOperation() {
+        perform {
+            guard settings.isEnabled else { throw FileOrganizationError.disabled }
+            let alert = NSAlert()
+            alert.messageText = "Recover interrupted icon arrangement?"
+            alert.informativeText = "Restore pre-operation coordinates only for positively identified files still at recorded positions. Missing, moved or obstructed icons block recovery. No files are moved."
+            alert.addButton(withTitle: "Recover")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let result = try executor.recoverPending()
+            showReport(title: "Recovery Result", text: result.report)
+        }
+        onStateChanged?()
     }
 
     func undo() {

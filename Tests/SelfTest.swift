@@ -106,6 +106,19 @@ enum DesktopZonesSelfTest {
         let restored = try PersistentMembershipStore.retarget(document: saved, observed: observed,
             zones: [defaultZone]) { _ in identity }
         require(restored.memberships[0].items == [renamed], "saved group follows stable identity after rename")
+        let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE",
+            document: FileArrangementUndoDocument(version: 1, createdAt: "test",
+                items: [FileArrangementUndoItem(name: "original.txt", originalPosition: [100, 100],
+                    targetPosition: [200, 200], identity: identity)]))
+        require(transaction.isValid, "valid recovery journal")
+        let recover = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [200, 200])])
+        require(recover.first?.targetPosition == [100, 100], "recovery restores original endpoint")
+        let alreadyRestored = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [100, 100])])
+        require(alreadyRestored.isEmpty, "already recovered is idempotent")
+        do {
+            _ = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [300, 300])])
+            require(false, "user-moved icon must block recovery")
+        } catch {}
         let replacementIdentity = DesktopFileIdentity(volume: "test-volume", inode: 43, created: identity.created)
         let replacement = try PersistentMembershipStore.retarget(document: saved, observed: observed,
             zones: [defaultZone]) { _ in replacementIdentity }

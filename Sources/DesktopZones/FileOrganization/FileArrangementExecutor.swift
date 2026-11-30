@@ -52,9 +52,65 @@ final class FileArrangementExecutor {
             .appendingPathComponent("file-organization-undo.json")
     }
 
-    var canUndo: Bool { fileManager.fileExists(atPath: undoURL.path) }
+    private var pendingURL: URL { undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json") }
+    var hasPendingRecovery: Bool { fileManager.fileExists(atPath: pendingURL.path) }
+    var canUndo: Bool { !hasPendingRecovery && fileManager.fileExists(atPath: undoURL.path) }
+
+    private func requireNoPendingRecovery() throws {
+        guard !hasPendingRecovery else {
+            throw PersistentMembershipError.conflict(["An interrupted Finder operation needs recovery first."])
+        }
+    }
+
+    private func writePending(_ transaction: PendingFinderTransaction) throws {
+        guard transaction.isValid else { throw FileOrganizationError.invalidUndoSnapshot }
+        try fileManager.createDirectory(at: pendingURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(transaction).write(to: pendingURL, options: .atomic)
+    }
+
+    private func archivePending() throws {
+        let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.resolved-\(UUID().uuidString).json")
+        try fileManager.moveItem(at: pendingURL, to: archive)
+    }
+
+    func recoverPending() throws -> FileArrangementExecutionResult {
+        guard hasPendingRecovery else { throw FileOrganizationError.noUndoSnapshot }
+        let transaction = try JSONDecoder().decode(PendingFinderTransaction.self, from: Data(contentsOf: pendingURL))
+        guard transaction.isValid else { throw FileOrganizationError.invalidUndoSnapshot }
+        if let provider = topologyProvider {
+            guard let current = provider(), current == transaction.document.topology else {
+                throw PersistentMembershipError.conflict(["Reconnect the original display configuration before recovery."])
+            }
+        }
+        try verifyIdentities(transaction.document.items)
+        let snapshot = try FinderMembershipService().scan(zones: [])
+        guard snapshot.failures.isEmpty else { throw FileOrganizationError.unsafePreview(snapshot.failures) }
+        let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems)
+        let result = moves.isEmpty ? FileArrangementExecutionResult(action: "RECOVER", items: []) :
+            try execute(items: moves, action: "RECOVER")
+        // A crash after writing a new undo record but before clearing the pending
+        // journal must not leave an active undo for an already rolled-back move.
+        if transaction.action == "ARRANGE", fileManager.fileExists(atPath: undoURL.path),
+           let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: Data(contentsOf: undoURL)),
+           active == transaction.document {
+            _ = try quarantineUndoSnapshot()
+        }
+        if transaction.action == "UNDO", !fileManager.fileExists(atPath: undoURL.path) {
+            let restored = transaction.document.items.map {
+                FileArrangementUndoItem(name: $0.name, originalPosition: $0.targetPosition,
+                    targetPosition: $0.originalPosition, identity: $0.identity)
+            }
+            try saveUndo(FileArrangementUndoDocument(version: transaction.document.version,
+                createdAt: transaction.document.createdAt, items: restored, topology: transaction.document.topology))
+        }
+        try archivePending()
+        return result
+    }
 
     func apply(_ preview: FileArrangementPreview) throws -> FileArrangementExecutionResult {
+        try requireNoPendingRecovery()
         let topology = topologyProvider?()
         guard topologyProvider == nil || topology != nil else { throw FileOrganizationError.invalidUndoSnapshot }
         guard preview.warnings.isEmpty else {
@@ -80,16 +136,19 @@ final class FileArrangementExecutor {
             let previous = undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-undo.previous-\(UUID().uuidString).json")
             try fileManager.copyItem(at: undoURL, to: previous)
         }
-        try saveUndo(FileArrangementUndoDocument(
+        let document = FileArrangementUndoDocument(
             version: FileArrangementUndoDocument.currentVersion,
             createdAt: ISO8601DateFormatter().string(from: Date()),
-            items: items,
-            topology: topology
-        ))
-        return try execute(items: items, action: "ARRANGE")
+            items: items, topology: topology)
+        try writePending(PendingFinderTransaction(version: 1, action: "ARRANGE", document: document))
+        let result = try execute(items: items, action: "ARRANGE")
+        try saveUndo(document)
+        try archivePending()
+        return result
     }
 
     func undo() throws -> FileArrangementExecutionResult {
+        try requireNoPendingRecovery()
         guard canUndo else { throw FileOrganizationError.noUndoSnapshot }
         let document = try JSONDecoder().decode(
             FileArrangementUndoDocument.self,
@@ -126,19 +185,16 @@ final class FileArrangementExecutor {
                 archivedPath: archive?.path
             )
         }
-        let result = try execute(
-            items: document.items.map {
-                FileArrangementUndoItem(
-                    name: $0.name,
-                    originalPosition: $0.targetPosition,
-                    targetPosition: $0.originalPosition,
-                    identity: $0.identity
-                )
-            },
-            action: "UNDO"
-        )
-        // A successful undo consumes the active record. Archive instead of deleting.
-        try? quarantineUndoSnapshot()
+        let reversed = document.items.map {
+            FileArrangementUndoItem(name: $0.name, originalPosition: $0.targetPosition,
+                targetPosition: $0.originalPosition, identity: $0.identity)
+        }
+        let pending = FileArrangementUndoDocument(version: document.version,
+            createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: topologyProvider?())
+        try writePending(PendingFinderTransaction(version: 1, action: "UNDO", document: pending))
+        let result = try execute(items: reversed, action: "UNDO")
+        _ = try quarantineUndoSnapshot()
+        try archivePending()
         return result
     }
 

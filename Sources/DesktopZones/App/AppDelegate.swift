@@ -409,6 +409,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.arrange(zones: zones)
     }
 
+    @objc func recoverInterruptedOperation() {
+        guard organizationZones() != nil else { return }
+        fileOrganizationController?.recoverInterruptedOperation()
+    }
+
     @objc func undoDesktopIconArrangement() {
         guard organizationZones() != nil else { return }
         fileOrganizationController?.undo()
@@ -556,6 +561,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable
         )
+        menuBarManager?.update(recoveryPending: fileOrganizationController?.hasPendingRecovery == true,
+            enabled: fileOrganizationController?.isEnabled == true && currentOrganizationZones() != nil)
         menuBarManager?.update(multiDisplayFinder: multiDisplayFinderEnabled)
         menuBarManager?.update(autoOrganization: desktopWatcher.running,
             available: fileOrganizationController?.isEnabled == true && NSScreen.screens.count == 1,
