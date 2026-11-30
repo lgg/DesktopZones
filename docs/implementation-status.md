@@ -143,3 +143,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirtieth source pass — external state and display geometry audit
 - Detect external layout edits or deletion before save/import/profile restore; preserve external bytes and block automatic writes. Unreadable state is not treated as safely replaceable corrupt JSON. Protect membership, profile and transaction paths from layout import/export. Keep unassigned zones during profile merge; reject overlapping/mirrored Finder display coordinate spaces and incomplete display identities. Added source regressions; not executed.
+
+## Thirty-first source pass — interaction and lifecycle audit
+- Gate Finder writes by active session/topology; block conflicting manual operations while Resize Reflow is pending, allow explicit recovery without depending on editable zone geometry, and revalidate recovery/automation consent. Menu availability tracks busy and pending states. Quick Hide resets partial clicks on local app input and lifecycle restore, validates actual system double-click interval; AX traversal uses short timeouts and a fail-closed deadline. Source regressions added; not executed. Native AX responsiveness remains unmeasured.

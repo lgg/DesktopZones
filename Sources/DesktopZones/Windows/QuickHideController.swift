@@ -9,6 +9,7 @@ final class QuickHideController {
     private let wallpaperProvider = WallpaperProvider()
     private var coverWindows: [DesktopOverlayWindow] = []
     private var monitor: Any?
+    private var localMonitor: Any?
     private var gesture = DesktopDoubleClickState()
     private let defaults: UserDefaults
     private let enabledKey = "DesktopZonesDoubleClickQuickHide"
@@ -84,6 +85,7 @@ final class QuickHideController {
     }
 
     func restore() {
+        gesture.reset()
         guard isHidden else { return }
         coverWindows.forEach { $0.orderOut(nil) }
         coverWindows.removeAll()
@@ -98,15 +100,22 @@ final class QuickHideController {
 
     private func startMonitor() {
         guard monitor == nil else { return }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.gesture.reset() }
+            return event
+        }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             MainActor.assumeIsolated {
                 self?.handle(event)
             }
         }
+        if monitor == nil { stopMonitor() }
     }
 
     private func stopMonitor() {
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        localMonitor = nil
         monitor = nil
         gesture.reset()
     }
@@ -121,12 +130,13 @@ final class QuickHideController {
         case .leftMouseDown:
             let empty = !modified && (event.clickCount == 1 || event.clickCount == 2) &&
                 FinderDesktopHit.at(point)?.isEmptyDesktop == true
-            gesture.down(count: event.clickCount, point: point, eligible: empty)
+            gesture.down(count: event.clickCount, point: point, eligible: empty,
+                timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
         case .leftMouseDragged:
             gesture.reset()
         case .leftMouseUp:
             let empty = !modified && gesture.hasPendingPress && FinderDesktopHit.at(point)?.isEmptyDesktop == true
-            if gesture.up(count: event.clickCount, point: point, eligible: empty) { _ = toggle() }
+            if gesture.up(count: event.clickCount, point: point, eligible: empty, timestamp: event.timestamp) { _ = toggle() }
         default: gesture.reset()
         }
     }
@@ -140,13 +150,14 @@ private final class QuickHideCoverView: NSImageView {
     override func mouseDown(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         gesture.down(count: event.clickCount, point: event.locationInWindow,
-            eligible: event.modifierFlags.intersection(modifiers).isEmpty)
+            eligible: event.modifierFlags.intersection(modifiers).isEmpty,
+            timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
     }
     override func mouseDragged(with event: NSEvent) { gesture.reset() }
     override func mouseUp(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         if gesture.up(count: event.clickCount, point: event.locationInWindow,
-            eligible: event.modifierFlags.intersection(modifiers).isEmpty) {
+            eligible: event.modifierFlags.intersection(modifiers).isEmpty, timestamp: event.timestamp) {
             onDoubleClick?()
         }
     }

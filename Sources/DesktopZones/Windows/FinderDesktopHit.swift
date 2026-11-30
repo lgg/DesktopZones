@@ -25,7 +25,8 @@ enum FinderDesktopHit {
         guard AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite else { return nil }
         let system = AXUIElementCreateSystemWide()
         // Avoid indefinitely waiting for an unresponsive accessibility server.
-        _ = AXUIElementSetMessagingTimeout(system, 0.25)
+        _ = AXUIElementSetMessagingTimeout(system, 0.08)
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.20
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
               let hit else { return nil }
@@ -38,7 +39,9 @@ enum FinderDesktopHit {
         var desktop = false
         var ordinaryWindow = false
         for _ in 0..<12 {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             guard let element = ancestor else { break }
+            _ = AXUIElementSetMessagingTimeout(element, 0.08)
             let role = attribute(element, kAXRoleAttribute as CFString) as? String
             let subrole = attribute(element, kAXSubroleAttribute as CFString) as? String
             if role == "AXDesktop" || subrole == "AXDesktop" { desktop = true; break }
@@ -47,6 +50,7 @@ enum FinderDesktopHit {
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
             ancestor = (parent as! AXUIElement)
         }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
         return Result(role: role, subrole: subrole, desktopAncestor: desktop,
             ordinaryWindowAncestor: ordinaryWindow,
             verifiedDesktopLayer: !desktop && !ordinaryWindow && confirmsDesktopLayer(point: point, finderPID: pid))

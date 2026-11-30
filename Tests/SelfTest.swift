@@ -33,6 +33,10 @@ enum DesktopZonesSelfTest {
         _ = click.up(count: 1, point: point, eligible: true)
         click.down(count: 2, point: point, eligible: false)
         require(!click.up(count: 2, point: point, eligible: true), "ineligible second press rejected")
+        click.down(count: 1, point: point, eligible: true, timestamp: 10, maximumInterval: 0.5)
+        _ = click.up(count: 1, point: point, eligible: true, timestamp: 10.1)
+        click.down(count: 2, point: point, eligible: true, timestamp: 12, maximumInterval: 0.5)
+        require(!click.up(count: 2, point: point, eligible: true, timestamp: 12.1), "expired first click rejected")
         let preferenceSuite = "DesktopZonesGeneralTests." + UUID().uuidString
         let preferenceDefaults = UserDefaults(suiteName: preferenceSuite)!
         defer { preferenceDefaults.removePersistentDomain(forName: preferenceSuite) }

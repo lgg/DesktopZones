@@ -10,6 +10,7 @@ final class FileOrganizationController {
     private var resizeReflowSession: ResizeReflowSession?
     private var performingOperation = false
     var currentZones: (() -> [Zone]?)?
+    var canRecover: (() -> Bool)?
     var currentTopology: (() -> LayoutTopology?)? {
         didSet { executor.topologyProvider = currentTopology }
     }
@@ -33,6 +34,7 @@ final class FileOrganizationController {
     var hasPendingResizeReflow: Bool { resizeReflowSession != nil }
 
     func toggleEnabled() {
+        guard !performingOperation else { return }
         if settings.isEnabled {
             settings.isEnabled = false
             resizeReflowSession = nil
@@ -52,13 +54,14 @@ final class FileOrganizationController {
     }
 
     func showMembership(zones: [Zone]) {
-        perform {
+        perform(allowDuringReflow: true) {
             let snapshot = try requireEnabledScan(zones: zones)
             showReport(title: L10n.text("Zone Membership — Read Only"), text: snapshot.report)
         }
     }
 
     func toggleTypeGrouping() {
+        guard !isBusy else { return }
         guard settings.isEnabled else {
             NSAlert(error: FileOrganizationError.disabled).runModal()
             return
@@ -263,6 +266,8 @@ final class FileOrganizationController {
 
     func cancelResizeReflow() {
         guard resizeReflowSession != nil, !performingOperation else { return }
+        performingOperation = true
+        defer { performingOperation = false; onStateChanged?() }
         let alert = NSAlert()
         alert.messageText = L10n.text("Cancel pending Resize Reflow?")
         alert.informativeText = L10n.text("The temporary member snapshot will be discarded. Finder icon coordinates and Zone geometry will not be changed.")
@@ -353,7 +358,7 @@ final class FileOrganizationController {
     }
 
     func archiveInterruptedOperation() {
-        perform {
+        perform(allowDuringReflow: true) {
             let alert = NSAlert()
             alert.messageText = L10n.text("Archive unresolved operation?")
             alert.informativeText = L10n.text("No icon positions will be changed. The pending journal and active Undo will be archived, not deleted. Use only if recovery is impossible or you have manually restored your layout.")
@@ -366,7 +371,7 @@ final class FileOrganizationController {
     }
 
     func recoverInterruptedOperation() {
-        perform {
+        perform(allowDuringReflow: true) {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
             let alert = NSAlert()
             alert.messageText = L10n.text("Recover interrupted icon arrangement?")
@@ -374,6 +379,10 @@ final class FileOrganizationController {
             alert.addButton(withTitle: L10n.text("Recover"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard settings.isEnabled, canRecover?() == true,
+                  let baseline = operationTopology, currentTopology?() == baseline else {
+                throw PersistentMembershipError.conflict(["Session or display configuration changed."])
+            }
             let result = try executor.recoverPending()
             showReport(title: L10n.text("Recovery Result"), text: result.report)
         }
@@ -410,8 +419,12 @@ final class FileOrganizationController {
         return snapshot
     }
 
-    private func perform(_ operation: () throws -> Void) {
+    private func perform(allowDuringReflow: Bool = false, _ operation: () throws -> Void) {
         guard !performingOperation else { return }
+        guard allowDuringReflow || resizeReflowSession == nil else {
+            NSAlert(error: FileOrganizationError.invalidResizeReflow(["Finish or cancel the pending resize session first."])).runModal()
+            return
+        }
         performingOperation = true
         operationTopology = currentTopology?()
         defer { performingOperation = false; operationTopology = nil; onStateChanged?() }

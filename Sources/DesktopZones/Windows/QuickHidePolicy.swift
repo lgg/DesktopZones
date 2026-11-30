@@ -36,26 +36,31 @@ enum QuickHidePolicy {
 /// Both clicks must be eligible, start and finish near the same point, and
 /// contain no drag. The system click count supplies the user's timing preference.
 struct DesktopDoubleClickState {
-    private var first: CGPoint?
+    private var first: (point: CGPoint, timestamp: TimeInterval)?
     private var press: (count: Int, point: CGPoint)?
     var hasPendingPress: Bool { press != nil }
 
     mutating func reset() { first = nil; press = nil }
 
-    mutating func down(count: Int, point: CGPoint, eligible: Bool) {
-        guard eligible, point.x.isFinite, point.y.isFinite else { reset(); return }
+    mutating func down(count: Int, point: CGPoint, eligible: Bool,
+                       timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                       maximumInterval: TimeInterval = 1) {
+        guard eligible, point.x.isFinite, point.y.isFinite, timestamp.isFinite,
+              maximumInterval.isFinite, maximumInterval > 0 else { reset(); return }
         if count == 1 {
             reset()
             press = (count, point)
-        } else if count == 2, let first, near(first, point) {
+        } else if count == 2, let first, near(first.point, point),
+                  timestamp >= first.timestamp, timestamp - first.timestamp <= maximumInterval {
             press = (count, point)
         } else { reset() }
     }
 
-    mutating func up(count: Int, point: CGPoint, eligible: Bool) -> Bool {
-        guard eligible, let press, press.count == count, near(press.point, point) else { reset(); return false }
+    mutating func up(count: Int, point: CGPoint, eligible: Bool,
+                     timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard eligible, timestamp.isFinite, let press, press.count == count, near(press.point, point) else { reset(); return false }
         self.press = nil
-        if count == 1 { first = point; return false }
+        if count == 1 { first = (point, timestamp); return false }
         reset()
         return count == 2
     }

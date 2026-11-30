@@ -116,7 +116,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
         fileOrganizationController?.currentZones = { [weak self] in self?.currentOrganizationZones() }
-        fileOrganizationController?.currentTopology = { DisplayIdentity.topology }
+        fileOrganizationController?.currentTopology = { [weak self] in
+            guard self?.visibility.visible == true, self?.overlayCoordinator?.isSessionVisible == true else { return nil }
+            return DisplayIdentity.topology
+        }
+        fileOrganizationController?.canRecover = { [weak self] in self?.recoveryAvailable == true }
         desktopWatcher.onChange = { [weak self] in self?.handleDesktopDirectoryChange() }
         desktopWatcher.onInvalidated = { [weak self] in
             self?.autoSortError = L10n.text("Desktop folder changed or became inaccessible.")
@@ -146,7 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Multi-display coordinates are implemented but deliberately opt-in.
     private func currentOrganizationZones() -> [Zone]? {
-        guard let topology = DisplayIdentity.topology, let store, !store.writesBlocked,
+        guard visibility.visible, overlayCoordinator?.isSessionVisible == true,
+              let topology = DisplayIdentity.topology, let store, !store.writesBlocked,
               topology.screens.count == 1 || multiDisplayFinderEnabled else { return nil }
         let zones = topology.screens.flatMap { store.zones(on: $0.id) }
         return FinderCoordinateMapper.map(zones: zones, topology: topology)
@@ -504,7 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = L10n.text("For this session, a confirmed drag on the desktop refreshes stored group membership from the current icon positions. This never moves icons or files. It also removes saved assignments for identifiable icons now outside zones, while retaining missing members. Accessibility is required.")
         alert.addButton(withTitle: L10n.text("Enable"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, canTrackNativeDrag else { return }
         if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) || !dragObserver.start() {
             let error = NSAlert()
             error.messageText = L10n.text("Grant Accessibility access and enable again.")
@@ -530,7 +535,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshMenuState()
             return
         }
-        guard fileOrganizationController?.isEnabled == true, NSScreen.screens.count == 1,
+        guard fileOrganizationController?.isEnabled == true, fileOrganizationController?.isBusy == false,
+              fileOrganizationController?.hasPendingRecovery == false, NSScreen.screens.count == 1,
               let zones = currentOrganizationZones(),
               zones.contains(where: { !($0.extensionRules ?? []).isEmpty }),
               let directory = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return }
@@ -539,7 +545,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = L10n.text("When Desktop folder entries change, matching outside icons and existing members of their target zones may be rearranged. Files never move. Keep Finder Stacks off and Sort By set to None. Automation pauses during editing, sleep, Quick Hide and multiple displays; on an error it disables itself.")
         alert.addButton(withTitle: L10n.text("Enable"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, fileOrganizationController?.isEnabled == true,
+              fileOrganizationController?.isBusy == false, fileOrganizationController?.hasPendingRecovery == false,
+              NSScreen.screens.count == 1, currentOrganizationZones() == zones else { return }
         autoSortError = nil
         if !desktopWatcher.start(url: directory) {
             autoSortError = L10n.text("Could not watch the Desktop folder.")
@@ -579,12 +587,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.arrange(zones: zones)
     }
 
+    private var recoveryAvailable: Bool {
+        guard visibility.visible, overlayCoordinator?.isSessionVisible == true,
+              fileOrganizationController?.isEnabled == true, let topology = DisplayIdentity.topology else { return false }
+        return topology.screens.count == 1 || multiDisplayFinderEnabled
+    }
+
     @objc func archiveInterruptedOperation() {
         fileOrganizationController?.archiveInterruptedOperation()
     }
 
     @objc func recoverInterruptedOperation() {
-        guard organizationZones() != nil else { return }
+        quickHide?.restore()
+        guard recoveryAvailable else { return }
         fileOrganizationController?.recoverInterruptedOperation()
     }
 
@@ -745,16 +760,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable
         )
         menuBarManager?.update(recoveryPending: fileOrganizationController?.hasPendingRecovery == true,
-            enabled: fileOrganizationController?.isEnabled == true && currentOrganizationZones() != nil)
+            enabled: recoveryAvailable)
         menuBarManager?.update(nativeDragTracking: dragObserver.enabled, available: canTrackNativeDrag)
         menuBarManager?.update(multiDisplayFinder: multiDisplayFinderEnabled)
         menuBarManager?.update(autoOrganization: desktopWatcher.running,
-            available: fileOrganizationController?.isEnabled == true && NSScreen.screens.count == 1,
+            available: fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
+                fileOrganizationController?.hasPendingRecovery == false && NSScreen.screens.count == 1 && currentOrganizationZones() != nil,
             error: autoSortError)
         menuBarManager?.update(savedGroups: fileOrganizationController?.hasSavedGroups ?? false,
-            enabled: fileOrganizationController?.isEnabled == true && currentOrganizationZones() != nil)
+            enabled: fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
+                fileOrganizationController?.hasPendingRecovery == false && currentOrganizationZones() != nil)
         menuBarManager?.update(
-            operationsAvailable: currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true,
+            operationsAvailable: currentOrganizationZones() != nil && fileOrganizationController?.isBusy == false &&
+                fileOrganizationController?.hasPendingRecovery != true,
             fileOrganizationEnabled: fileOrganizationController?.isEnabled ?? false,
             groupByType: fileOrganizationController?.groupsByType ?? false,
             canUndoFileOrganization: fileOrganizationController?.canUndo ?? false,
