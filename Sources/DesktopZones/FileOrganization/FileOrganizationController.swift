@@ -80,7 +80,12 @@ final class FileOrganizationController {
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
-            let result = try executor.apply(preview)
+            let latest = try requireEnabledScan(zones: zones)
+            let refreshed = FileArrangementPlanner.plan(latest, groupByType: settings.groupByType)
+            guard refreshed == preview else {
+                throw PersistentMembershipError.conflict(["Desktop contents changed after preview."])
+            }
+            let result = try executor.apply(refreshed)
             showReport(title: "Zone Arrangement Result", text: result.report)
             onStateChanged?()
         }

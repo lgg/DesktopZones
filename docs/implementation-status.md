@@ -74,3 +74,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Optional registered global Control–Option–H shortcut (Carbon hotkey, no keyboard monitoring), menu fallback and conflict handling; session-only.
 - Quick Hide covers bounded by total pixel budget, support single-frame static HEIC/HEIF, no persistent Finder changes. Dynamic wallpaper remains unsupported; no security/privacy guarantee.
 - Skip expensive locked wallpaper crops during edit/hidden/session-inactive states; disable Core Image intermediate caching and bound wallpaper allocation dimensions. Native memory/latency still unmeasured.
+
+## Thirteenth source pass — static hardening only
+- New coordinate transactions bind Undo to stable file identities and verify the returned result; legacy name-only undo is intentionally blocked. Original files are never moved. Finder name lookup remains non-atomic with filesystem identity verification; real-world race/rollback cases need native validation.
+- Regular arrangement rechecks the full preview after confirmation. Planner rejects malformed/duplicate entries and unreasonable geometry instead of risking arithmetic/index errors.
+- README distinguishes the upstream release from the uncompiled fork.

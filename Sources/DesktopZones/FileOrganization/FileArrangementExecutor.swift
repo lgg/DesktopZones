@@ -5,6 +5,7 @@ struct FileArrangementUndoItem: Codable, Equatable, Sendable {
     let name: String
     let originalPosition: [Int]
     let targetPosition: [Int]
+    var identity: DesktopFileIdentity? = nil
 }
 
 struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
@@ -59,11 +60,13 @@ final class FileArrangementExecutor {
         guard preview.warnings.isEmpty else {
             throw FileOrganizationError.unsafePreview(preview.warnings)
         }
-        let items = preview.moves.map {
+        let identityStore = PersistentMembershipStore()
+        let items = try preview.moves.map {
             FileArrangementUndoItem(
                 name: $0.name,
                 originalPosition: $0.originalPosition,
-                targetPosition: $0.targetPosition
+                targetPosition: $0.targetPosition,
+                identity: try identityStore.identity(for: $0.name)
             )
         }
         guard !items.isEmpty else { throw FileOrganizationError.noMoves }
@@ -107,6 +110,7 @@ final class FileArrangementExecutor {
                 throw PersistentMembershipError.conflict(["Undo belongs to another display configuration."])
             }
         }
+        try verifyIdentities(document.items)
         let snapshot = try FinderMembershipService().scan(zones: [])
         let issues = Self.undoStaleness(
             document: document,
@@ -122,16 +126,20 @@ final class FileArrangementExecutor {
                 archivedPath: archive?.path
             )
         }
-        return try execute(
+        let result = try execute(
             items: document.items.map {
                 FileArrangementUndoItem(
                     name: $0.name,
                     originalPosition: $0.targetPosition,
-                    targetPosition: $0.originalPosition
+                    targetPosition: $0.originalPosition,
+                    identity: $0.identity
                 )
             },
             action: "UNDO"
         )
+        // A successful undo consumes the active record. Archive instead of deleting.
+        try? quarantineUndoSnapshot()
+        return result
     }
 
     static func undoStaleness(
@@ -174,10 +182,23 @@ final class FileArrangementExecutor {
         return archiveURL
     }
 
+    private func verifyIdentities(_ items: [FileArrangementUndoItem]) throws {
+        let identityStore = PersistentMembershipStore()
+        for item in items {
+            // Legacy undo records have no stable identity and must not change
+            // an unrelated same-name file. Require a new verified arrangement.
+            guard let identity = item.identity,
+                  try identityStore.identity(for: item.name) == identity else {
+                throw PersistentMembershipError.conflict(["File identity changed or was not recorded: \(item.name)"])
+            }
+        }
+    }
+
     private func execute(
         items: [FileArrangementUndoItem],
         action: String
     ) throws -> FileArrangementExecutionResult {
+        try verifyIdentities(items)
         let script = NSAppleScript(source: Self.appleScript(items: items))
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
@@ -185,10 +206,14 @@ final class FileArrangementExecutor {
             let number = errorInfo?[NSAppleScript.errorNumber] as? Int
             throw FileOrganizationError.finder(message: message, number: number)
         }
-        return FileArrangementExecutionResult(
-            action: action,
-            items: try Self.decode(descriptor)
-        )
+        let observed = try Self.decode(descriptor)
+        guard observed.count == items.count,
+              Set(observed.map(\.name)).count == observed.count,
+              items.allSatisfy({ item in observed.contains { $0.name == item.name && $0.position == item.targetPosition } }) else {
+            throw FileOrganizationError.malformedFinderResult
+        }
+        try verifyIdentities(items)
+        return FileArrangementExecutionResult(action: action, items: observed)
     }
 
     static func appleScript(items: [FileArrangementUndoItem]) -> String {

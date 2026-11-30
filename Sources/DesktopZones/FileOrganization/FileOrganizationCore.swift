@@ -420,8 +420,20 @@ enum FileArrangementPlanner {
         if !snapshot.failures.isEmpty {
             warnings.append("Finder position failures must be resolved before Apply.")
         }
+        let entries = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
+        guard entries.allSatisfy({ $0.position.count == 2 }),
+              Set(entries.map(\.name)).count == entries.count,
+              Set(snapshot.memberships.map { $0.zone.id }).count == snapshot.memberships.count else {
+            return FileArrangementPreview(zonePlans: [], warnings: ["Malformed or duplicate desktop entries."], typeGroupingEnabled: groupByType)
+        }
         for membership in snapshot.memberships {
             let rect = membership.zone.rect
+            guard rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite,
+                  rect.width > 0, rect.height > 0, rect.width <= 100_000, rect.height <= 100_000,
+                  abs(rect.minX) <= 1_000_000, abs(rect.minY) <= 1_000_000 else {
+                warnings.append("Invalid zone geometry: \(membership.zone.id)")
+                continue
+            }
             let orderedItems = groupByType
                 ? FileTypeGrouping.groupPreservingFirstOccurrence(membership.items)
                 : membership.items
@@ -522,6 +534,7 @@ enum FileArrangementPlanner {
         aspectRatio: CGFloat
     ) -> (columns: Int, rows: Int) {
         guard itemCount > 0 else { return (1, 0) }
+        guard maximumColumns > 0, maximumRows > 0 else { return (0, 0) }
         let safeAspect = max(aspectRatio, 0.01)
         let candidates = (1...min(itemCount, maximumColumns)).compactMap { columns -> (Int, Int)? in
             let rows = Int(ceil(Double(itemCount) / Double(columns)))
