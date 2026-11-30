@@ -18,12 +18,9 @@ enum DisplayIdentity {
     }
 
     static func refresh(_ store: LayoutStore) {
-        guard let primary, let primaryID = id(for: primary) else { return }
-        var sizes: [String: CGSize] = [:]
-        for screen in NSScreen.screens {
-            if let key = id(for: screen) { sizes[key] = screen.frame.size }
-        }
-        store.updateDisplays(sizes, primary: primaryID)
+        guard let topology else { return }
+        let sizes = Dictionary(uniqueKeysWithValues: topology.screens.map { ($0.id, CGSize(width: $0.width, height: $0.height)) })
+        store.updateDisplays(sizes, primary: topology.primaryID)
     }
 
     static var topology: LayoutTopology? {
@@ -35,7 +32,8 @@ enum DisplayIdentity {
                 width: frame.width, height: frame.height, scale: screen.backingScaleFactor)
         }
         guard screens.count == NSScreen.screens.count, Set(screens.map(\.id)).count == screens.count else { return nil }
-        return LayoutTopology(primaryID: primaryID, screens: screens)
+        let result = LayoutTopology(primaryID: primaryID, screens: screens)
+        return result.isValid ? result : nil
     }
 
     static var pointerScreen: NSScreen? {

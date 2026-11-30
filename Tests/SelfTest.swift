@@ -88,6 +88,11 @@ enum DesktopZonesSelfTest {
             require(mapped[0].y == loaded.zones(on: "external")[0].y - 600, "top display y conversion")
             require(FinderCoordinateMapper.accepts(position: [-10, -10], topology: otherTopology), "negative Finder coordinates")
             require(!FinderCoordinateMapper.accepts(position: [3000, 0], topology: otherTopology), "outside display rejected")
+            let mirrored = LayoutTopology(primaryID: "main", screens: [
+                .init(id: "main", x: 0, y: 0, width: 1440, height: 900, scale: 2),
+                .init(id: "external", x: 0, y: 0, width: 800, height: 600, scale: 1)
+            ])
+            require(FinderCoordinateMapper.map(zones: loaded.zones(on: "external"), topology: mirrored) == nil, "ambiguous mirrored Finder mapping blocked")
             let profiles = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("profiles.json"))
             try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
             let profile = try profiles.automatic(for: topology)!
@@ -385,6 +390,7 @@ enum DesktopZonesSelfTest {
         try testCorruptLayoutFallback()
         try testFutureLayoutPreserved()
         try testReadOnlyLayout()
+        try testExternalLayoutChange()
         testAppearancePersistence()
         testFileOrganizationCore()
         try testAdaptiveGridAndResizeReflow()
@@ -404,6 +410,25 @@ enum DesktopZonesSelfTest {
             let second = LayoutStore(storageURL: url, viewport: viewport)
             require(second.zones.count == 2, "zone count persistence")
             require(second.zones == first.zones, "layout value persistence")
+        }
+    }
+
+    @MainActor
+    private static func testExternalLayoutChange() throws {
+        try withTemporaryLayout { url in
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
+            store.addZone()
+            let external = Data("{\"version\":99,\"zones\":[]}".utf8)
+            try external.write(to: url)
+            store.flushSave()
+            require(store.writesBlocked, "external state change blocks writes")
+            let persisted = try Data(contentsOf: url)
+            require(persisted == external, "external layout preserved byte-for-byte")
+            let pending = url.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
+            do {
+                try store.exportLayout(to: pending)
+                require(false, "managed state path cannot be exported over")
+            } catch {}
         }
     }
 

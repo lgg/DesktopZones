@@ -140,3 +140,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Twenty-ninth source pass — transaction and saved-group audit
 - Verified no-op arrangement retains existing Undo and does not issue coordinate writes. Validate identity uniqueness, names, geometry and coordinate bounds in Undo/pending documents; check topology baseline across Undo and identities after scanning. Each actual AppleScript position write rechecks its source position, with pending journal retained on interruption. Explicit group capture validates and backs up prior membership instead of overwriting future/corrupt formats. Added source regressions; no build/test execution.
+
+## Thirtieth source pass — external state and display geometry audit
+- Detect external layout edits or deletion before save/import/profile restore; preserve external bytes and block automatic writes. Unreadable state is not treated as safely replaceable corrupt JSON. Protect membership, profile and transaction paths from layout import/export. Keep unassigned zones during profile merge; reject overlapping/mirrored Finder display coordinate spaces and incomplete display identities. Added source regressions; not executed.

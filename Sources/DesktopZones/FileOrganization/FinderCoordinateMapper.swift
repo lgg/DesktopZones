@@ -11,10 +11,15 @@ enum FinderCoordinateMapper {
     }
 
     static func map(zones: [Zone], topology: LayoutTopology) -> [Zone]? {
-        guard let primary = topology.screens.first(where: { $0.id == topology.primaryID }),
-              Set(topology.screens.map(\.id)).count == topology.screens.count,
-              topology.screens.allSatisfy({ $0.x.isFinite && $0.y.isFinite &&
-                  $0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0 }) else { return nil }
+        guard topology.isValid, LayoutValidation.valid(zones),
+              let primary = topology.screens.first(where: { $0.id == topology.primaryID }) else { return nil }
+        let frames = topology.screens.map { screenRect($0, primary: primary) }
+        for (index, frame) in frames.enumerated() {
+            guard !frames.dropFirst(index + 1).contains(where: { other in
+                let intersection = frame.intersection(other)
+                return !intersection.isNull && intersection.width > 0 && intersection.height > 0
+            }) else { return nil }
+        }
         var result: [Zone] = []
         for zone in zones {
             guard let display = topology.screens.first(where: { $0.id == zone.displayID }) else { return nil }
@@ -34,7 +39,7 @@ enum FinderCoordinateMapper {
     }
 
     static func accepts(position: [Int], topology: LayoutTopology) -> Bool {
-        guard position.count == 2, let primary = topology.screens.first(where: { $0.id == topology.primaryID }) else { return false }
+        guard position.count == 2, topology.isValid, let primary = topology.screens.first(where: { $0.id == topology.primaryID }) else { return false }
         let point = CGPoint(x: position[0], y: position[1])
         return topology.screens.contains { screenRect($0, primary: primary).contains(point) }
     }

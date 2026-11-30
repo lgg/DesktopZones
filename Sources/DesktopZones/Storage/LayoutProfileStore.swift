@@ -124,7 +124,7 @@ final class LayoutProfileStore {
 
     static func merged(profile: NamedLayoutProfile, topology: LayoutTopology, current: [Zone]) throws -> [Zone] {
         guard profile.topology == topology, valid(profile), LayoutValidation.valid(current) else { throw LayoutProfileError.invalid }
-        let disconnected = current.filter { $0.displayID.map { !topology.displayIDs.contains($0) } == true }
+        let disconnected = current.filter { $0.displayID.map { !topology.displayIDs.contains($0) } ?? true }
         let restoredIDs = Set(profile.zones.map(\.id))
         // A zone may have been transferred since the profile was saved. Refuse
         // a conflict instead of deleting a disconnected display's zone.

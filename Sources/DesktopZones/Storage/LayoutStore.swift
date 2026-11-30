@@ -152,16 +152,17 @@ final class LayoutStore {
 
     /// The same portable document is used for named snapshots and import/export.
     func exportLayout(to url: URL) throws {
-        guard url.resolvingSymlinksInPath().standardizedFileURL != storageURL.resolvingSymlinksInPath().standardizedFileURL else {
+        guard !isManagedStateURL(url) else {
             throw LayoutError.invalidDocument
         }
         try encodedLayout(zones).write(to: url, options: .atomic)
     }
 
     func importLayout(from url: URL) throws {
-        guard !writesBlocked, url.resolvingSymlinksInPath().standardizedFileURL != storageURL.resolvingSymlinksInPath().standardizedFileURL else {
+        guard !writesBlocked, !isManagedStateURL(url) else {
             throw LayoutError.invalidDocument
         }
+        try verifyDiskBaseline()
         let document = try JSONDecoder().decode(LayoutDocument.self, from: Data(contentsOf: url))
         guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else {
             throw LayoutError.invalidDocument
@@ -177,6 +178,7 @@ final class LayoutStore {
         try encodedLayout(zones).write(to: backupURL, options: .atomic)
         // Do not change in-memory state before the complete imported document is saved.
         let data = try encodedLayout(imported)
+        try verifyDiskBaseline()
         try data.write(to: storageURL, options: .atomic)
         lastSavedData = data
         lastPersistenceError = nil
@@ -188,6 +190,7 @@ final class LayoutStore {
 
     func restoreProfile(_ profile: NamedLayoutProfile, topology: LayoutTopology) throws {
         guard !writesBlocked else { throw LayoutProfileError.invalid }
+        try verifyDiskBaseline()
         let merged = try LayoutProfileStore.merged(profile: profile, topology: topology, current: zones)
         guard LayoutValidation.valid(merged) else { throw LayoutProfileError.invalid }
         guard merged != zones else { return }
@@ -195,6 +198,7 @@ final class LayoutStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try encodedLayout(zones).write(to: directory.appendingPathComponent("layout.before-profile-\(UUID().uuidString).json"), options: .atomic)
         let data = try encodedLayout(merged)
+        try verifyDiskBaseline()
         try data.write(to: storageURL, options: .atomic)
         lastSavedData = data
         lastPersistenceError = nil
@@ -254,6 +258,7 @@ final class LayoutStore {
 
         do {
             let data = try Data(contentsOf: storageURL)
+            lastSavedData = data
             struct Header: Decodable { let version: Int }
             let header = try JSONDecoder().decode(Header.self, from: data)
             guard header.version == LayoutDocument.currentVersion else {
@@ -268,7 +273,7 @@ final class LayoutStore {
             lastSavedData = data
         } catch {
             NSLog("Desktop Zones could not load layout: \(error.localizedDescription)")
-            writesBlocked = readOnly || !backupInvalidLayout()
+            writesBlocked = readOnly || lastSavedData == nil || !backupInvalidLayout()
             if writesBlocked { lastPersistenceError = error.localizedDescription }
             zones = Self.freshDefaults(in: viewport)
             save()
@@ -284,6 +289,7 @@ final class LayoutStore {
                 withIntermediateDirectories: true
             )
             let data = try encodedLayout(zones)
+            try verifyDiskBaseline()
             if data != lastSavedData {
                 try data.write(to: storageURL, options: .atomic)
                 lastSavedData = data
@@ -292,6 +298,36 @@ final class LayoutStore {
         } catch {
             lastPersistenceError = error.localizedDescription
             NSLog("Desktop Zones could not save layout: \(error.localizedDescription)")
+        }
+    }
+
+    private func isManagedStateURL(_ url: URL) -> Bool {
+        let target = url.resolvingSymlinksInPath().standardizedFileURL
+        let live = storageURL.resolvingSymlinksInPath().standardizedFileURL
+        if target == live { return true }
+        guard target.deletingLastPathComponent() == live.deletingLastPathComponent() else { return false }
+        let name = target.lastPathComponent.lowercased()
+        return name == "layout-profiles.json" || name.hasPrefix("layout.before-") ||
+            name.hasPrefix("layout.corrupt-") || name.hasPrefix("persistent-membership") ||
+            name.hasPrefix("file-organization-")
+    }
+
+    private func verifyDiskBaseline() throws {
+        // Atomic replacement protects against torn writes, but does not detect
+        // another process editing our file between operations.
+        let current: Data?
+        if FileManager.default.fileExists(atPath: storageURL.path) {
+            do { current = try Data(contentsOf: storageURL) }
+            catch {
+                writesBlocked = true
+                lastPersistenceError = error.localizedDescription
+                throw error
+            }
+        } else { current = nil }
+        guard current == lastSavedData else {
+            writesBlocked = true
+            lastPersistenceError = "Layout changed on disk; automatic writes disabled. Restart to reload."
+            throw LayoutError.externalChange
         }
     }
 
@@ -331,7 +367,13 @@ final class LayoutStore {
         try data.write(to: backup, options: .atomic)
     }
 
-    private enum LayoutError: Error {
-        case invalidDocument
+    private enum LayoutError: LocalizedError {
+        case invalidDocument, externalChange
+        var errorDescription: String? {
+            switch self {
+            case .invalidDocument: "Invalid layout document or protected state path."
+            case .externalChange: "Layout changed on disk; automatic writes disabled. Restart to reload."
+            }
+        }
     }
 }
