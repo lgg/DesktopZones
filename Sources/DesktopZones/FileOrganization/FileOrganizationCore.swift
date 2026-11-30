@@ -266,6 +266,11 @@ final class FinderMembershipService {
         )
     }
 
+    static func integer(_ descriptor: NSAppleEventDescriptor) -> Int? {
+        guard descriptor.descriptorType == typeSInt32 || descriptor.descriptorType == typeSInt16 else { return nil }
+        return Int(descriptor.int32Value)
+    }
+
     static func decode(
         _ descriptor: NSAppleEventDescriptor
     ) throws -> (totalCount: Int, items: [FinderDesktopEntry], failures: [String]) {
@@ -273,24 +278,28 @@ final class FinderMembershipService {
               descriptor.numberOfItems == 3,
               let countDescriptor = descriptor.atIndex(1),
               let rowsDescriptor = descriptor.atIndex(2),
-              let failuresDescriptor = descriptor.atIndex(3) else {
+              let failuresDescriptor = descriptor.atIndex(3),
+              let total = integer(countDescriptor), total >= 0,
+              rowsDescriptor.descriptorType == typeAEList, failuresDescriptor.descriptorType == typeAEList,
+              rowsDescriptor.numberOfItems + failuresDescriptor.numberOfItems == total else {
             throw FileOrganizationError.malformedFinderResult
         }
         var items: [FinderDesktopEntry] = []
         if rowsDescriptor.numberOfItems > 0 {
             for index in 1...rowsDescriptor.numberOfItems {
-                guard let row = rowsDescriptor.atIndex(index), row.numberOfItems == 4,
-                      let name = row.atIndex(1)?.stringValue,
-                      let point = row.atIndex(2), point.numberOfItems == 2,
-                      let x = point.atIndex(1), let y = point.atIndex(2),
-                      let extensionDescriptor = row.atIndex(3),
-                      let folderDescriptor = row.atIndex(4) else {
+                guard let row = rowsDescriptor.atIndex(index), row.descriptorType == typeAEList, row.numberOfItems == 4,
+                      let name = row.atIndex(1)?.stringValue, !name.isEmpty,
+                      let point = row.atIndex(2), point.descriptorType == typeAEList, point.numberOfItems == 2,
+                      let x = point.atIndex(1).flatMap(integer), let y = point.atIndex(2).flatMap(integer),
+                      let extensionText = row.atIndex(3)?.stringValue,
+                      let folderDescriptor = row.atIndex(4),
+                      [typeBoolean, typeTrue, typeFalse].contains(folderDescriptor.descriptorType) else {
                     throw FileOrganizationError.malformedFinderResult
                 }
                 items.append(FinderDesktopEntry(
                     name: name,
-                    position: [Int(x.int32Value), Int(y.int32Value)],
-                    nameExtension: extensionDescriptor.stringValue ?? "",
+                    position: [x, y],
+                    nameExtension: extensionText,
                     isFolder: folderDescriptor.booleanValue
                 ))
             }
@@ -298,17 +307,16 @@ final class FinderMembershipService {
         var failures: [String] = []
         if failuresDescriptor.numberOfItems > 0 {
             for index in 1...failuresDescriptor.numberOfItems {
-                guard let row = failuresDescriptor.atIndex(index), row.numberOfItems == 3,
+                guard let row = failuresDescriptor.atIndex(index), row.descriptorType == typeAEList, row.numberOfItems == 3,
                       let name = row.atIndex(1)?.stringValue,
-                      let number = row.atIndex(2),
+                      let number = row.atIndex(2).flatMap(integer),
                       let message = row.atIndex(3)?.stringValue else {
                     throw FileOrganizationError.malformedFinderResult
                 }
-                failures.append("\(name) [\(number.int32Value)]: \(message)")
+                failures.append("\(name) [\(number)]: \(message)")
             }
         }
-        let total = Int(countDescriptor.int32Value)
-        guard total >= 0, items.count + failures.count == total,
+        guard items.count + failures.count == total,
               Set(items.map(\.name)).count == items.count else { throw FileOrganizationError.malformedFinderResult }
         return (total, items, failures)
     }

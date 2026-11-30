@@ -87,8 +87,9 @@ final class LayoutStore {
 
     // Persist display assignment once; disconnected zones remain in storage untouched.
     func updateDisplays(_ sizes: [String: CGSize], primary: String) {
-        guard let size = sizes[primary], size.width.isFinite, size.height.isFinite,
-              size.width > 0, size.height > 0 else { return }
+        guard let size = sizes[primary], !primary.isEmpty,
+              sizes.allSatisfy({ !$0.key.isEmpty && $0.value.width.isFinite && $0.value.height.isFinite &&
+                  $0.value.width > 0 && $0.value.height > 0 }) else { return }
         displayViewports = sizes
         primaryDisplayID = primary
         viewport = size
@@ -159,7 +160,9 @@ final class LayoutStore {
     }
 
     func importLayout(from url: URL) throws {
-        guard !writesBlocked, !isManagedStateURL(url) else {
+        // Import is read-only at the source. Our own layout backups are valid
+        // recovery inputs, unlike exports which must never overwrite them.
+        guard !writesBlocked, url.resolvingSymlinksInPath().standardizedFileURL != storageURL.resolvingSymlinksInPath().standardizedFileURL else {
             throw LayoutError.invalidDocument
         }
         try verifyDiskBaseline()
@@ -220,6 +223,7 @@ final class LayoutStore {
     }
 
     func updateViewport(_ size: CGSize) {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         viewport = size
         zones = zones.map { $0.displayID == nil ? ZoneLayout.clamp($0, to: size) : $0 }
         scheduleSave()

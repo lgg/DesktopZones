@@ -158,3 +158,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-fifth source pass — deterministic drop placement and snapshot guards
 - Pure drop-strip geometry rejects offscreen rectangles, intersecting zones and other strips, capped at 64; independent of previous window frames. Accessibility label added. Rule/drop planners require complete snapshots matching exact supplied zone geometry rather than silently accepting missing or stale zones. Added source regressions; not executed.
+
+## Thirty-sixth source pass — strict Finder descriptor decoding and backup restore
+- Verify AppleEvent list structure, integer coordinate/count descriptor types and boolean metadata rather than implicitly converting malformed values to zero/false. Import can read valid own layout backups while export still cannot overwrite managed state. Reject invalid viewport/display sizes. Added synthetic descriptor and backup restore assertions, not executed; native descriptor types remain an acceptance check.

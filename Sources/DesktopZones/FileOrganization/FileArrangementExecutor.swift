@@ -411,15 +411,16 @@ final class FileArrangementExecutor {
         var items: [FinderDesktopEntry] = []
         guard descriptor.numberOfItems > 0 else { return items }
         for index in 1...descriptor.numberOfItems {
-            guard let row = descriptor.atIndex(index), row.numberOfItems == 2,
-                  let name = row.atIndex(1)?.stringValue,
-                  let point = row.atIndex(2), point.numberOfItems == 2,
-                  let x = point.atIndex(1), let y = point.atIndex(2) else {
+            guard let row = descriptor.atIndex(index), row.descriptorType == typeAEList, row.numberOfItems == 2,
+                  let name = row.atIndex(1)?.stringValue, !name.isEmpty,
+                  let point = row.atIndex(2), point.descriptorType == typeAEList, point.numberOfItems == 2,
+                  let x = point.atIndex(1).flatMap(FinderMembershipService.integer),
+                  let y = point.atIndex(2).flatMap(FinderMembershipService.integer) else {
                 throw FileOrganizationError.malformedFinderResult
             }
             items.append(FinderDesktopEntry(
                 name: name,
-                position: [Int(x.int32Value), Int(y.int32Value)]
+                position: [x, y]
             ))
         }
         return items

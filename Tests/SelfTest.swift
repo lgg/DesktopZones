@@ -412,6 +412,8 @@ enum DesktopZonesSelfTest {
         try testFutureLayoutPreserved()
         try testReadOnlyLayout()
         try testExternalLayoutChange()
+        try testLayoutBackupRestore()
+        try testFinderDescriptorDecoding()
         testAppearancePersistence()
         testFileOrganizationCore()
         try testAdaptiveGridAndResizeReflow()
@@ -432,6 +434,48 @@ enum DesktopZonesSelfTest {
             require(second.zones.count == 2, "zone count persistence")
             require(second.zones == first.zones, "layout value persistence")
         }
+    }
+
+    @MainActor
+    private static func testLayoutBackupRestore() throws {
+        try withTemporaryLayout { url in
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
+            store.addZone()
+            store.flushSave()
+            let expected = store.zones
+            store.reset()
+            store.flushSave()
+            let backups = try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            guard let backup = backups.first(where: { $0.lastPathComponent.hasPrefix("layout.before-reset-") }) else {
+                require(false, "reset backup exists")
+                return
+            }
+            try store.importLayout(from: backup)
+            require(store.zones == expected, "managed layout backup can be restored directly")
+            do { try store.exportLayout(to: backup); require(false, "backup cannot be overwritten by export") }
+            catch {}
+        }
+    }
+
+    @MainActor
+    private static func testFinderDescriptorDecoding() throws {
+        func list(_ descriptors: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
+            let result = NSAppleEventDescriptor.list()
+            for (index, descriptor) in descriptors.enumerated() { result.insert(descriptor, at: index + 1) }
+            return result
+        }
+        let name = NSAppleEventDescriptor(string: "test.txt")
+        let coordinate = NSAppleEventDescriptor(int32: 100)
+        let point = list([coordinate, coordinate])
+        let valid = list([list([name, point])])
+        let decoded = try FileArrangementExecutor.decode(valid)
+        require(decoded.first?.position == [100, 100], "numeric coordinate decoded")
+        let invalid = list([list([name, list([name, coordinate])])])
+        do { _ = try FileArrangementExecutor.decode(invalid); require(false, "text coordinate rejected") }
+        catch {}
+        let malformedScan = list([NSAppleEventDescriptor(int32: 0), name, list([])])
+        do { _ = try FinderMembershipService.decode(malformedScan); require(false, "non-list scan rows rejected") }
+        catch {}
     }
 
     @MainActor
