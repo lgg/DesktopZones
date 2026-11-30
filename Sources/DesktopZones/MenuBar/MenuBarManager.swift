@@ -17,6 +17,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let arrangeFilesItem: NSMenuItem?
     private let resizeReflowItem: NSMenuItem?
     private let undoFileArrangementItem: NSMenuItem?
+    private var captureGroupsItem: NSMenuItem?
+    private var restoreGroupsItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
@@ -185,6 +187,16 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
                 item.target = target
                 submenu.addItem(item)
             }
+            submenu.addItem(.separator())
+            let capture = NSMenuItem(title: "Save Current Groups…", action: #selector(AppDelegate.capturePersistentGroups), keyEquivalent: "")
+            let restore = NSMenuItem(title: "Restore Saved Groups…", action: #selector(AppDelegate.arrangePersistentGroups), keyEquivalent: "")
+            for item in [capture, restore] {
+                item.target = target
+                item.isEnabled = false
+                submenu.addItem(item)
+            }
+            captureGroupsItem = capture
+            restoreGroupsItem = restore
             submenu.insertItem(.separator(), at: 1)
             rootItem.submenu = submenu
             menu.addItem(rootItem)
@@ -222,6 +234,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         editItem.state = mode == .editing ? .on : .off
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(savedGroups: Bool, enabled: Bool) {
+        captureGroupsItem?.isEnabled = enabled
+        restoreGroupsItem?.isEnabled = enabled && savedGroups
     }
 
     func update(displays: [(id: String, name: String)]) {

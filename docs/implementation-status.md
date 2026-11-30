@@ -27,3 +27,10 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Reset confirmation protects disconnected-display layouts; failed corruption backup now blocks writes to preserve original data.
 - Quick Hide cover cannot become key; ambiguous accessibility groups are rejected.
 - Expanded unexecuted self-tests for display transfer and layout import/export.
+
+## Fourth source pass — not built or tested
+- Persistent membership capture and restore using volume/inode/creation-date identity for resolvable files in the user's Desktop folder. Explicit actions only, never moves files, unknown/overlapping/occupied targets fail closed. Missing members remain recorded, and re-capture updates membership after manual changes.
+- Saved groups UI and preview/confirmation; single-display Finder guard remains in effect.
+- Guard malformed/duplicate entries in resize reflow instead of triggering Dictionary precondition.
+- Added source tests for rename and replacement-file identity behavior.
+- Automatic background sorting, cross-display Finder mapping, native drag-to-group, real Quick Hide validation, full preferences/polish and final audit still pending.

@@ -5,6 +5,7 @@ final class FileOrganizationController {
     private let settings: FileOrganizationSettings
     private let membershipService = FinderMembershipService()
     private let executor = FileArrangementExecutor()
+    private let persistentGroups = PersistentMembershipStore()
     private var reportWindows: [NSWindow] = []
     private var resizeReflowSession: ResizeReflowSession?
 
@@ -17,6 +18,7 @@ final class FileOrganizationController {
 
     var isEnabled: Bool { settings.isEnabled }
     var groupsByType: Bool { settings.groupByType }
+    var hasSavedGroups: Bool { persistentGroups.hasSavedGroups }
     var canUndo: Bool { settings.isEnabled && executor.canUndo }
     var hasPendingResizeReflow: Bool { resizeReflowSession != nil }
 
@@ -71,6 +73,42 @@ final class FileOrganizationController {
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             let result = try executor.apply(preview)
             showReport(title: "Zone Arrangement Result", text: result.report)
+            onStateChanged?()
+        }
+    }
+
+    func capturePersistentGroups(zones: [Zone]) {
+        perform {
+            let snapshot = try requireEnabledScan(zones: zones)
+            let count = snapshot.memberships.reduce(0) { $0 + $1.items.count }
+            let alert = NSAlert()
+            alert.messageText = "Save \(count) current group memberships?"
+            alert.informativeText = "This replaces the previous saved membership. Files and icon coordinates are unchanged. Re-capture after manually changing group membership."
+            alert.addButton(withTitle: "Save Groups")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let saved = try persistentGroups.capture(snapshot)
+            showReport(title: "Saved Groups", text: "Saved \(saved) file identities. No files or icons moved.")
+            onStateChanged?()
+        }
+    }
+
+    func arrangePersistentGroups(zones: [Zone]) {
+        perform {
+            let observed = try requireEnabledScan(zones: [])
+            let document = try persistentGroups.load()
+            let snapshot = try PersistentMembershipStore.retarget(document: document, observed: observed,
+                zones: zones, identify: persistentGroups.identity(for:))
+            let preview = FileArrangementPlanner.plan(snapshot, groupByType: settings.groupByType)
+            guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
+            let alert = NSAlert()
+            alert.messageText = "Restore \(preview.moves.count) saved group members?"
+            alert.informativeText = "Only currently available, positively identified members will be arranged. Missing files stay recorded. Files are not moved or renamed.\n\n" + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: "Restore Groups")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let result = try executor.apply(preview)
+            showReport(title: "Restored Groups", text: result.report)
             onStateChanged?()
         }
     }

@@ -49,6 +49,23 @@ enum DesktopZonesSelfTest {
         }
         let viewport = CGSize(width: 1440, height: 900)
         let defaultZone = ZoneLayout.defaultZones(in: viewport)[0]
+        let identity = DesktopFileIdentity(volume: 1, inode: 42, created: Date(timeIntervalSince1970: 100))
+        let item = FinderDesktopEntry(name: "original.txt", position: [1100, 250])
+        let captured = FileMembershipSnapshot(finderItemCount: 1,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: defaultZone), items: [item])],
+            outsideItems: [], failures: [])
+        let saved = try PersistentMembershipStore.makeDocument(snapshot: captured) { _ in identity }
+        let renamed = FinderDesktopEntry(name: "renamed.txt", position: [100, 100])
+        let observed = FileMembershipSnapshot(finderItemCount: 1, memberships: [],
+            outsideItems: [renamed], failures: [])
+        let restored = try PersistentMembershipStore.retarget(document: saved, observed: observed,
+            zones: [defaultZone]) { _ in identity }
+        require(restored.memberships[0].items == [renamed], "saved group follows stable identity after rename")
+        let replacementIdentity = DesktopFileIdentity(volume: 1, inode: 43, created: identity.created)
+        let replacement = try PersistentMembershipStore.retarget(document: saved, observed: observed,
+            zones: [defaultZone]) { _ in replacementIdentity }
+        require(replacement.memberships[0].items.isEmpty, "replacement file is not assigned")
+        require(replacement.outsideItems == [renamed], "unassigned replacement remains outside")
         require(defaultZone.x == 1060, "default zone right-edge position")
         require(defaultZone.y == 210, "top-left coordinate model")
 

@@ -163,6 +163,11 @@ struct ResizeReflowSession: Equatable, Sendable {
         failures: [String]
     ) throws -> FileMembershipSnapshot {
         let geometries = zones.map(FileZoneGeometry.init)
+        guard Set(geometries.map(\.id)).count == geometries.count,
+              Set(observedItems.map(\.name)).count == observedItems.count,
+              observedItems.allSatisfy({ $0.position.count == 2 }) else {
+            throw FileOrganizationError.invalidResizeReflow(["Duplicate or malformed Finder entries"])
+        }
         let geometryByID = Dictionary(uniqueKeysWithValues: geometries.map { ($0.id, $0) })
         let observedByName = Dictionary(uniqueKeysWithValues: observedItems.map { ($0.name, $0) })
         var issues: [String] = []

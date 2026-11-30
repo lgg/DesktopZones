@@ -1,0 +1,154 @@
+import Foundation
+import CoreGraphics
+
+/// A filesystem identity survives renames on the same volume. The creation
+/// date reduces the risk of treating a newly created file with a reused inode
+/// as an old member. Only real files resolvable in the user's Desktop folder
+/// are supported; virtual Finder items and ambiguous identities fail closed.
+struct DesktopFileIdentity: Codable, Hashable, Sendable {
+    let volume: UInt64
+    let inode: UInt64
+    let created: Date
+}
+
+struct PersistentZoneMember: Codable, Equatable, Sendable {
+    let identity: DesktopFileIdentity
+    let zoneID: String
+}
+
+struct PersistentZoneDocument: Codable, Equatable, Sendable {
+    let version: Int
+    let members: [PersistentZoneMember]
+}
+
+enum PersistentMembershipError: LocalizedError {
+    case unavailable(String)
+    case invalidDocument
+    case conflict([String])
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable(let name): return "Cannot safely identify Desktop item: \(name)"
+        case .invalidDocument: return "The saved group membership is invalid."
+        case .conflict(let issues): return "No icon positions were changed: " + issues.joined(separator: "; ")
+        }
+    }
+}
+
+@MainActor
+final class PersistentMembershipStore {
+    private let url: URL
+    private let desktop: URL
+    private let fileManager: FileManager
+
+    init(url: URL = LayoutStore.defaultStorageURL.deletingLastPathComponent()
+            .appendingPathComponent("persistent-membership.json"),
+         desktop: URL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!,
+         fileManager: FileManager = .default) {
+        self.url = url
+        self.desktop = desktop
+        self.fileManager = fileManager
+    }
+
+    var hasSavedGroups: Bool { fileManager.fileExists(atPath: url.path) }
+
+    func identity(for name: String) throws -> DesktopFileIdentity {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
+            throw PersistentMembershipError.unavailable(name)
+        }
+        let item = desktop.appendingPathComponent(name, isDirectory: false)
+        guard let attrs = try? fileManager.attributesOfItem(atPath: item.path),
+              let volume = attrs[.systemNumber] as? NSNumber,
+              let inode = attrs[.systemFileNumber] as? NSNumber,
+              let created = attrs[.creationDate] as? Date else {
+            throw PersistentMembershipError.unavailable(name)
+        }
+        return DesktopFileIdentity(volume: volume.uint64Value, inode: inode.uint64Value, created: created)
+    }
+
+    func capture(_ snapshot: FileMembershipSnapshot) throws -> Int {
+        let document = try Self.makeDocument(snapshot: snapshot, identify: identity(for:))
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(document).write(to: url, options: .atomic)
+        return document.members.count
+    }
+
+    func load() throws -> PersistentZoneDocument {
+        let document = try JSONDecoder().decode(PersistentZoneDocument.self, from: Data(contentsOf: url))
+        guard Self.valid(document) else { throw PersistentMembershipError.invalidDocument }
+        return document
+    }
+
+    static func valid(_ document: PersistentZoneDocument) -> Bool {
+        document.version == 1
+            && Set(document.members.map(\.identity)).count == document.members.count
+            && document.members.allSatisfy { !$0.zoneID.isEmpty }
+    }
+
+    static func makeDocument(snapshot: FileMembershipSnapshot,
+                             identify: (String) throws -> DesktopFileIdentity) throws -> PersistentZoneDocument {
+        guard snapshot.failures.isEmpty else { throw PersistentMembershipError.conflict(snapshot.failures) }
+        var members: [PersistentZoneMember] = []
+        for membership in snapshot.memberships {
+            for item in membership.items {
+                members.append(PersistentZoneMember(identity: try identify(item.name), zoneID: membership.zone.id))
+            }
+        }
+        let document = PersistentZoneDocument(version: 1, members: members)
+        guard valid(document) else { throw PersistentMembershipError.invalidDocument }
+        return document
+    }
+
+    static func retarget(document: PersistentZoneDocument, observed: FileMembershipSnapshot,
+                         zones: [Zone], identify: (String) throws -> DesktopFileIdentity) throws -> FileMembershipSnapshot {
+        guard valid(document) else { throw PersistentMembershipError.invalidDocument }
+        guard observed.failures.isEmpty else { throw PersistentMembershipError.conflict(observed.failures) }
+        let geometries = zones.map(FileZoneGeometry.init)
+        guard Set(geometries.map(\.id)).count == geometries.count else {
+            throw PersistentMembershipError.invalidDocument
+        }
+        let zoneIDs = Set(geometries.map(\.id))
+        let assignments = Dictionary(uniqueKeysWithValues: document.members.map { ($0.identity, $0.zoneID) })
+        let items = observed.memberships.flatMap(\.items) + observed.outsideItems
+        var assigned: [String: [FinderDesktopEntry]] = [:]
+        var outside: [FinderDesktopEntry] = []
+        var seen: Set<DesktopFileIdentity> = []
+        var issues: [String] = []
+        for item in items {
+            guard item.position.count == 2 else { throw PersistentMembershipError.invalidDocument }
+            // Unidentifiable virtual items may remain outside; they cannot be
+            // moved by a stored assignment.
+            guard let identity = try? identify(item.name) else { outside.append(item); continue }
+            guard seen.insert(identity).inserted else {
+                throw PersistentMembershipError.conflict(["Ambiguous file identity: \(item.name)"])
+            }
+            if let zoneID = assignments[identity] {
+                guard zoneIDs.contains(zoneID) else {
+                    issues.append("Saved zone is unavailable for \(item.name)")
+                    continue
+                }
+                assigned[zoneID, default: []].append(item)
+            } else {
+                outside.append(item)
+            }
+        }
+        let populated = geometries.filter { !(assigned[$0.id] ?? []).isEmpty }
+        for (index, geometry) in populated.enumerated() {
+            if populated.dropFirst(index + 1).contains(where: { $0.rect.intersects(geometry.rect) }) {
+                issues.append("Populated zones overlap: \(geometry.id)")
+            }
+            // Do not lay out stored members over unrelated/unidentified icons.
+            let clearance = geometry.rect.insetBy(dx: -40, dy: -40)
+            for item in outside where clearance.contains(CGPoint(x: item.position[0], y: item.position[1])) {
+                issues.append("Unassigned icon near zone \(geometry.id): \(item.name)")
+            }
+        }
+        guard issues.isEmpty else { throw PersistentMembershipError.conflict(issues) }
+        return FileMembershipSnapshot(finderItemCount: observed.finderItemCount,
+            memberships: geometries.map { geometry in
+                ZoneFileMembership(zone: geometry, items: FinderMembershipService.rowMajorSorted(assigned[geometry.id] ?? []))
+            }, outsideItems: outside, failures: [])
+    }
+}

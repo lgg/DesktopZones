@@ -231,6 +231,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.undo()
     }
 
+    @objc func capturePersistentGroups() {
+        guard let zones = organizationZones() else { return }
+        fileOrganizationController?.capturePersistentGroups(zones: zones)
+    }
+
+    @objc func arrangePersistentGroups() {
+        guard let zones = organizationZones() else { return }
+        fileOrganizationController?.arrangePersistentGroups(zones: zones)
+    }
+
     @objc func toggleResizeReflow() {
         guard let zones = organizationZones() else { return }
         fileOrganizationController?.toggleResizeReflow(zones: zones)
@@ -336,6 +346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable
         )
+        menuBarManager?.update(savedGroups: fileOrganizationController?.hasSavedGroups ?? false,
+            enabled: fileOrganizationController?.isEnabled == true && NSScreen.screens.count == 1)
         menuBarManager?.update(
             fileOrganizationEnabled: fileOrganizationController?.isEnabled ?? false,
             groupByType: fileOrganizationController?.groupsByType ?? false,
