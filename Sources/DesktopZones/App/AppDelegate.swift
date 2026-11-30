@@ -451,12 +451,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickHide?.restore()
         let topology = DisplayIdentity.topology
         let screens = topology?.screens ?? []
+        let nativeHide = NativeHidePreferenceSnapshot.readForDiagnostics()
         let lines = [
             "Desktop Zones diagnostic summary (no file names, paths or display UUIDs)",
             "macOS: " + ProcessInfo.processInfo.operatingSystemVersionString,
             "Displays: " + String(screens.count),
             "Accessibility: " + (AXIsProcessTrusted() ? "granted" : "not granted"),
             "Quick Hide gesture: " + (quickHide?.gestureEnabled == true ? "enabled" : "disabled"),
+            "Native hide backend: not enabled (diagnostic only)",
+            "WindowManager hide preference (any host / current host / effective): " +
+                [nativeHide.anyHost.rawValue, nativeHide.currentHost.rawValue, nativeHide.effective.rawValue].joined(separator: " / "),
+            "Native preference preparation: " + nativeHide.preparation.rawValue + " (not visibility evidence)",
             "Last Quick Hide failure: " + (quickHide?.lastFailure?.rawValue ?? "none"),
             "Global shortcut: " + (quickHotKey.enabled ? general.shortcut.displayName : "disabled"),
             "Finder integration: " + (fileOrganizationController?.isEnabled == true ? "enabled" : "disabled"),

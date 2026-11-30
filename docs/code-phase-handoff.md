@@ -23,3 +23,6 @@ Rendering/cache, focus lifecycle, Finder URL provenance, managed-file creation a
 
 ## Additional audit checkpoint
 Source work now includes idempotent partial-edge geometry, malformed-coordinate reporting, private backups, Finder pre/postflight object verification, icon-view metrics and legacy journal compatibility, and improved read-only native-hide diagnostics. True native hide, measured label/anchor geometry, and physical selection behavior still require approved macOS validation. This is not a full clean audit or acceptance result.
+
+## Current preparation checkpoint
+Rules preserve explicit group assignments; collapsed populated targets are blocked; editor callbacks cancel stale gestures; journal retirement verifies exact bytes. Scan limits reduce but do not eliminate synchronous Finder latency. Native-hide preference/recovery decisions are modeled and exposed read-only in diagnostics, with regression sources; no native mutation adapter or watchdog is connected. Native validation and full final audits remain open.

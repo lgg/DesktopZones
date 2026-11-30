@@ -1,6 +1,6 @@
 # Native Quick Hide: feasibility and constraints
 
-Status: research only; not a new native implementation. No commands were run on macOS, no settings were changed, and no CI was started.
+Status: read-only diagnostics and a pure recovery-decision model; not an enabled native implementation. No commands were run on macOS, no settings were changed, and no CI was started.
 
 ## Candidate approaches
 - Finder CreateDesktop preference and Finder relaunch: commonly used by scripts, but restarting Finder is unsuitable for an ordinary double-click gesture. The persistent preference can also survive app termination.
@@ -28,3 +28,6 @@ After the owner authorizes native validation, run `swift scripts/probe-native-qu
 
 ## Native view-options context
 Finder's scripting dictionary exposes desktop icon size, label size, position, item info and arrangement (https://github.com/ali-rantakari/trash/blob/master/Finder.sdef). These properties are now read for coordinate planning; actual icon footprints and coordinate anchors are still empirical. The QuietDesk experiments also warn that sorting and `.DS_Store` positions can be stale. Do not substitute `.DS_Store` coordinates for the live Finder scan.
+
+## Source-only recovery preparation
+`NativeQuickHidePolicy.swift` models the exact current-user any-host, current-host and effective values, distinguishing absent/false/true and rejecting non-boolean or conflicting values. Diagnostics displays these read-only values. The intent model is Codable so a future explicitly enabled backend can persist the pre-change baseline, but this pass does not create that journal or mutate preferences. A user who already hid icons is not treated as an app-owned hide. On interrupted operation, exact original state requires no write; an exact expected hidden endpoint is only a candidate for an explicitly confirmed restore of the original value or absence; anything else is a conflict. An identical external write cannot be detected from preference equality alone. A preference is not evidence that icons are actually hidden. This policy must be validated together with visibility propagation, Show Desktop, lifecycle and restore semantics before any system mutation adapter is connected.

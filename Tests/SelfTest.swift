@@ -6,6 +6,7 @@ import Foundation
 enum DesktopZonesSelfTest {
     @MainActor
     static func main() throws {
+        try testNativeHideRecoveryPolicy()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
         require(!visibility.set(.systemSleep, active: true), "additional blocker doesn't show")
@@ -917,6 +918,34 @@ enum DesktopZonesSelfTest {
         require(SingleInstanceGuard.acquire(identifier: symlinkIdentifier) == nil, "lock refuses symlink")
         let unchanged = try Data(contentsOf: sentinel)
         require(unchanged == bytes, "lock symlink destination remains unchanged")
+    }
+
+    private static func testNativeHideRecoveryPolicy() throws {
+        for originalValue in [NativeHidePreferenceValue.absent, .shown] {
+            let original = NativeHidePreferenceSnapshot(anyHost: originalValue, currentHost: .absent,
+                effective: originalValue == .absent ? .absent : .shown)
+            guard let intent = NativeHideIntent(original: original) else {
+                require(false, "supported original preference forms a candidate")
+                return
+            }
+            require(intent.recoveryDecision(observed: original) == .noWriteNeeded,
+                "crash before hide or after restoration needs no write")
+            require(intent.recoveryDecision(observed: intent.expectedHidden) == .explicitRestoreCandidate(originalValue),
+                "exact hide endpoint requires explicit restore to original value or absence")
+            let foreign = NativeHidePreferenceSnapshot(anyHost: .hidden, currentHost: .shown, effective: .shown)
+            require(intent.recoveryDecision(observed: foreign) == .conflict, "external host override prevents restore")
+            let bytes = try JSONEncoder().encode(intent)
+            let restored = try JSONDecoder().decode(NativeHideIntent.self, from: bytes)
+            require(restored == intent && restored.isValid, "intent preserves exact original preference across encoding")
+        }
+        let hidden = NativeHidePreferenceSnapshot(anyHost: .hidden, currentHost: .absent, effective: .hidden)
+        require(hidden.preparation == .alreadyHidden && NativeHideIntent(original: hidden) == nil,
+            "do not claim ownership of a user's preexisting hide setting")
+        let hostOverride = NativeHidePreferenceSnapshot(anyHost: .absent, currentHost: .shown, effective: .shown)
+        require(hostOverride.preparation == .unsupported, "current-host override blocks preparation")
+        let malformed = NativeHidePreferenceSnapshot(anyHost: .unsupported, currentHost: .absent, effective: .shown)
+        require(malformed.preparation == .unsupported, "non-boolean preference blocks preparation")
+        require(NativeHidePreferenceValue.decode(nil) == .absent, "missing preference differs from false")
     }
 
     @MainActor

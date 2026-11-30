@@ -55,3 +55,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify resize from partially offscreen positions without oscillation, interrupted editing during screen/Space changes, stale context menu actions, and external file drops showing a prohibited cursor. Check VoiceOver labels on rename/delete controls and profile/reset confirmation after an independent layout change.
 
 - Verify exact Undo archival, temporary Finder view changes preserving Undo, and scans interrupted by directory-entry changes. Exercise 256+ items with drag tracking and large/slow desktop scans; ensure refused scans never write coordinates. Measure end-to-end UI responsiveness rather than interpreting AppleEvent timeouts as a total bound.
+
+- Compare in-app native preference diagnostics with the standalone probe before/after a manual System Settings toggle. Confirm explicit absence versus false, current-host precedence and effective-value propagation. Verify the pure recovery policy on macOS, but do not enable a preference writer until actual visibility and ownership/restoration are established.

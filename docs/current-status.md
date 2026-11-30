@@ -103,3 +103,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Journal retirement and bounded scan audit
 - Verify exact archived journal and Undo bytes and active-state absence after archival; retain pending state on mismatches before retirement. Undo refuses changed Finder view options before treating icon positions as stale. Recovery rejects virtual objects and validates legacy predecessor metrics. File identities validate volume/inode/date. Finder scans reject changed directory entry lists, cap total item count, and check elapsed wall time between rows; native drag scans have a smaller budget and per-AppleEvent timeout. This is not a hard end-to-end deadline or an asynchronous implementation: native Finder calls and compilation remain synchronous. Source-only checks added.
+
+### Native Quick Hide preparation
+- Read-only diagnostics distinguish current-user any-host/current-host/effective WindowManager values. Added a pure, serializable native-hide intent and conflict/restore decision model with tests for absent/false/true, host override, malformed values and interruption. This does not enable native writes or create a recovery journal. Matching a hidden value is not proof of ownership or actual hidden icons. The visual-cover backend remains the only operational source path.
