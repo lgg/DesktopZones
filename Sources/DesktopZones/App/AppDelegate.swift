@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlayCoordinator?.updateAppearance(settings)
         }
         fileOrganizationController?.onStateChanged = { [weak self] in
+            self?.cancelDeferredOrganization()
             self?.refreshMenuState()
         }
         fileOrganizationController?.onBeginResizeReflow = { [weak overlayCoordinator] in
@@ -196,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func organizationZones(showAlert: Bool = true) -> [Zone]? {
+        cancelDeferredOrganization()
         quickHide?.restore()
         guard let zones = currentOrganizationZones() else {
             if showAlert {
@@ -695,10 +697,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func archiveInterruptedOperation() {
+        cancelDeferredOrganization()
         fileOrganizationController?.archiveInterruptedOperation()
     }
 
     @objc func recoverInterruptedOperation() {
+        cancelDeferredOrganization()
         quickHide?.restore()
         guard recoveryAvailable else { return }
         fileOrganizationController?.recoverInterruptedOperation()

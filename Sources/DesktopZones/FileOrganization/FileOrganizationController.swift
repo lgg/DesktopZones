@@ -212,7 +212,8 @@ final class FileOrganizationController {
         let preview = try OrganizationRules.preview(snapshot: snapshot, zones: zones,
             eligible: { identities[$0.name] != nil }, groupByType: settings.groupByType, savedAssignments: assignments)
         try persistentGroups.requireBaseline(baseline)
-        return (preview, identities.filter { pair in preview.moves.contains { $0.name == pair.key } })
+        let affected = Set(preview.moves.map(\.name))
+        return (preview, identities.filter { affected.contains($0.key) })
     }
 
     func applyOrganizationRules(zones: [Zone]) {
@@ -450,7 +451,12 @@ final class FileOrganizationController {
                   let baseline = operationTopology, currentTopology?() == baseline else {
                 throw PersistentMembershipError.conflict(["Session or display configuration changed."])
             }
-            let result = try executor.recoverPending(expected: expected, expectedUndo: expectedUndo)
+            let result = try executor.recoverPending(expected: expected, expectedUndo: expectedUndo) {
+                guard self.settings.isEnabled, self.canRecover?() == true,
+                      self.currentTopology?() == baseline else {
+                    throw PersistentMembershipError.conflict(["Session or display configuration changed."])
+                }
+            }
             showReport(title: L10n.text("Recovery Result"), text: result.report)
         }
         onStateChanged?()
@@ -470,7 +476,12 @@ final class FileOrganizationController {
             guard settings.isEnabled, let baseline = operationTopology, currentTopology?() == baseline, currentZones?() != nil else {
                 throw PersistentMembershipError.conflict(["Display configuration changed."])
             }
-            let result = try executor.undo(expected: expected)
+            let result = try executor.undo(expected: expected) {
+                guard self.settings.isEnabled, self.currentTopology?() == baseline,
+                      self.currentZones?() != nil else {
+                    throw PersistentMembershipError.conflict(["Session or display configuration changed."])
+                }
+            }
             showReport(title: L10n.text("Zone Arrangement Undo"), text: result.report)
         }
     }

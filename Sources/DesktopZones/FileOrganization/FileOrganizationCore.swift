@@ -109,10 +109,19 @@ struct FileMembershipSnapshot: Equatable, Sendable {
 
     var allItems: [FinderDesktopEntry] { memberships.flatMap(\.items) + outsideItems }
 
+    /// Finder name-based specifiers are not guaranteed case-sensitive even
+    /// on a case-sensitive filesystem. Refuse ambiguous names before writes.
+    static func unambiguousNames(_ names: [String]) -> Bool {
+        let folded = names.map { $0.precomposedStringWithCanonicalMapping.folding(
+            options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+            locale: Locale(identifier: "en_US_POSIX")) }
+        return Set(names).count == names.count && Set(folded).count == names.count
+    }
+
     var isComplete: Bool {
         let items = allItems
         return failures.isEmpty && finderItemCount == items.count &&
-            Set(items.map(\.name)).count == items.count &&
+            Self.unambiguousNames(items.map(\.name)) &&
             items.allSatisfy { !$0.name.isEmpty && $0.hasValidPosition } &&
             Set(memberships.map { $0.zone.id }).count == memberships.count &&
             (selectedNames.map { $0.isSubset(of: Set(items.map(\.name))) } ?? true) &&
@@ -304,7 +313,9 @@ final class FinderMembershipService {
         end repeat
         if ((current date) - scanStarted) > 15 then error "Desktop scan time budget exceeded." number 7210
         set itemNamesAfter to name of every item of desktop
-        if itemNamesAfter is not equal to itemNames then error "Desktop contents changed during scan." number 7211
+        considering case, diacriticals, expansion, hyphens, punctuation and white space
+            if itemNamesAfter is not equal to itemNames then error "Desktop contents changed during scan." number 7211
+        end considering
         set viewOptions to icon view options of container window of desktop
         set metricsAfter to {icon size of viewOptions, text size of viewOptions, (label position of viewOptions is equal to bottom), shows item info of viewOptions, (arrangement of viewOptions is equal to (not arranged))}
         if metricsBefore is not equal to metricsAfter then error "Finder desktop view options changed during scan." number 7208
@@ -328,7 +339,9 @@ final class FinderMembershipService {
         repeat with selectedItem in (get selection)
             set end of selectedURLsAfter to (URL of (contents of selectedItem)) as text
         end repeat
-        if selectedURLsBefore is not equal to selectedURLsAfter then error "Finder selection changed during scan." number 7206
+        considering case, diacriticals, expansion, hyphens, punctuation and white space
+            if selectedURLsBefore is not equal to selectedURLsAfter then error "Finder selection changed during scan." number 7206
+        end considering
         return {count of itemNames, resultRows, failureRows, metricsBefore, selectedURLsBefore}
         """
         return scanScript.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)

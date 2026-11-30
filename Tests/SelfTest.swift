@@ -1135,6 +1135,9 @@ enum DesktopZonesSelfTest {
         let malformed = FinderDesktopEntry(name: "malformed", position: [1])
         let invalid = FileMembershipSnapshot(finderItemCount: 1, memberships: [], outsideItems: [malformed], failures: [])
         require(!invalid.isComplete && invalid.report.contains("invalid position"), "malformed snapshot reports safely")
+        require(!FileMembershipSnapshot.unambiguousNames(["Report.pdf", "report.pdf"]), "case-folded Finder name ambiguity")
+        require(!FileMembershipSnapshot.unambiguousNames(["resume.pdf", "résumé.pdf"]), "diacritic-folded Finder name ambiguity")
+        require(FileMembershipSnapshot.unambiguousNames(["report.pdf", "notes.pdf"]), "distinct Finder names")
         let tooLarge = FinderDesktopEntry(name: "overflow", position: [Int.max, 0])
         require(!tooLarge.hasValidPosition, "coordinates outside Finder integer range rejected")
         var scanCompileError: NSDictionary?
@@ -1253,6 +1256,8 @@ enum DesktopZonesSelfTest {
         let guardedScript = FileArrangementExecutor.appleScript(items: undoItems,
             expectedURLs: Dictionary(uniqueKeysWithValues: undoItems.map { ($0.name, "file:///test/" + $0.name) }))
         require(guardedScript.contains("number 7205"), "coordinate writes check Finder object URL")
+        require(guardedScript.contains("considering case, diacriticals"), "URL verification is case and diacritic sensitive")
+        require(applyScript.contains("writeStarted") && applyScript.contains("number 7210"), "coordinate writes check elapsed time between writes")
         require(applyScript.contains("number 7204"), "each write checks current source position")
         require(applyScript.contains("with timeout of 5 seconds"), "Finder writes bound each AppleEvent wait")
         require(

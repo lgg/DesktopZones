@@ -57,3 +57,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify exact Undo archival, temporary Finder view changes preserving Undo, and scans interrupted by directory-entry changes. Exercise 256+ items with drag tracking and large/slow desktop scans; ensure refused scans never write coordinates. Measure end-to-end UI responsiveness rather than interpreting AppleEvent timeouts as a total bound.
 
 - Compare in-app native preference diagnostics with the standalone probe before/after a manual System Settings toggle. Confirm explicit absence versus false, current-host precedence and effective-value propagation. Verify the pure recovery policy on macOS, but do not enable a preference writer until actual visibility and ownership/restoration are established.
+
+- Test same-name variants on case-sensitive APFS (case, accents, width), selection changes, and a view change during multi-item writes. Ambiguity must fail closed. Verify explicit Undo is not immediately superseded by a previously queued auto-rule event.

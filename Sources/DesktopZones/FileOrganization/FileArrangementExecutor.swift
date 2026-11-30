@@ -21,7 +21,7 @@ struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
     var isValidForWrites: Bool {
         let identities = items.compactMap(\.identity)
         return version == Self.currentVersion && !items.isEmpty &&
-            Set(items.map(\.name)).count == items.count && identities.count == items.count &&
+            FileMembershipSnapshot.unambiguousNames(items.map(\.name)) && identities.count == items.count &&
             Set(identities).count == identities.count && identities.allSatisfy(\.isValid) &&
             (topology?.isValid ?? true) &&
             (groupChange?.isValid(for: Set(identities)) ?? true) &&
@@ -133,7 +133,8 @@ final class FileArrangementExecutor {
         }
     }
 
-    func recoverPending(expected: Data, expectedUndo: Data? = nil) throws -> FileArrangementExecutionResult {
+    func recoverPending(expected: Data, expectedUndo: Data? = nil,
+                        validateContext: () throws -> Void = {}) throws -> FileArrangementExecutionResult {
         guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
@@ -158,11 +159,13 @@ final class FileArrangementExecutor {
             throw PersistentMembershipError.conflict(["Restore the original Finder view options before recovery."])
         }
         let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems, metrics: metrics)
+        try validateContext()
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
         if !moves.isEmpty {
             _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics) {
+                try validateContext()
                 try self.requireUndoBytes(expectedUndo)
                 guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let change = transaction.document.groupChange { try self.groupStore.requireTransitionEndpoint(change) }
@@ -180,6 +183,7 @@ final class FileArrangementExecutor {
         }
         try verifyIdentities(transaction.document.items)
         try checkedTopology(transaction.document.topology)
+        try validateContext()
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange {
@@ -300,7 +304,7 @@ final class FileArrangementExecutor {
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
     }
 
-    func undo(expected: Data? = nil) throws -> FileArrangementExecutionResult {
+    func undo(expected: Data? = nil, validateContext: () throws -> Void = {}) throws -> FileArrangementExecutionResult {
         let baselineBytes = try undoBaseline()
         if let expected, baselineBytes != expected {
             throw PersistentMembershipError.conflict(["The Undo record changed after confirmation was opened."])
@@ -344,6 +348,7 @@ final class FileArrangementExecutor {
                 targetPosition: $0.originalPosition, identity: $0.identity)
         }
         let verified = try preflight(items: reversed, topology: baseline, action: "UNDO", expectedMetrics: document.iconMetrics)
+        try validateContext()
         let pending = FileArrangementUndoDocument(version: document.version,
             createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: baseline,
             groupChange: document.groupChange?.reversed, iconMetrics: verified.metrics)
@@ -355,6 +360,7 @@ final class FileArrangementExecutor {
         do {
             try requireUndoBytes(baselineBytes)
             let result = try execute(items: reversed, action: "UNDO", topology: pending.topology, expectedMetrics: pending.iconMetrics) {
+                try validateContext()
                 try self.requireUndoBytes(baselineBytes)
                 guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let change = pending.groupChange { try self.groupStore.requireTransitionSource(change) }
@@ -610,9 +616,14 @@ final class FileArrangementExecutor {
         } else { viewCheck = "" }
         func checkURL(_ item: FileArrangementUndoItem) -> String {
             guard let url = expectedURLs[item.name] else { return "" }
-            return "if (URL of item \(quote(item.name)) of desktop as text) is not equal to \(quote(url)) then error \"Finder item URL changed.\" number 7205"
+            return """
+            considering case, diacriticals, expansion, hyphens, punctuation and white space
+                if (URL of item \(quote(item.name)) of desktop as text) is not equal to \(quote(url)) then error "Finder item URL changed." number 7205
+            end considering
+            """
         }
-        guard !items.isEmpty, items.allSatisfy({
+        guard !items.isEmpty, FileMembershipSnapshot.unambiguousNames(items.map(\.name)),
+              items.allSatisfy({
             PersistentMembershipStore.isSafeName($0.name) &&
             $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
             ($0.originalPosition + $0.targetPosition).allSatisfy { Int32(exactly: $0) != nil }
@@ -626,6 +637,8 @@ final class FileArrangementExecutor {
         }.joined(separator: "\n        ")
         let writes = items.filter { $0.originalPosition != $0.targetPosition }.map {
             """
+            if ((current date) - writeStarted) > 15 then error "Finder write time budget exceeded." number 7210
+            \(viewCheck)
             \(checkURL($0))
             if desktop position of item \(quote($0.name)) of desktop is not equal to {\($0.originalPosition[0]), \($0.originalPosition[1])} then error "Finder position changed during arrangement." number 7204
             set desktop position of item \(quote($0.name)) of desktop to {\($0.targetPosition[0]), \($0.targetPosition[1])}
@@ -647,6 +660,7 @@ final class FileArrangementExecutor {
             \(viewCheck)
             \(preflight)
             \(viewCheck)
+            set writeStarted to current date
             \(writes)
             delay 0.8
             \(viewCheck)

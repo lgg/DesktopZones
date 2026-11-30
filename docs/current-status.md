@@ -106,3 +106,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Native Quick Hide preparation
 - Read-only diagnostics distinguish current-user any-host/current-host/effective WindowManager values. Added a pure, serializable native-hide intent and conflict/restore decision model with tests for absent/false/true, host override, malformed values and interruption. This does not enable native writes or create a recovery journal. Matching a hidden value is not proof of ownership or actual hidden icons. The visual-cover backend remains the only operational source path.
+
+### Finder name and operation-context audit
+- Reject case/diacritic/width-folded name collisions conservatively, including on case-sensitive volumes; AppleScript URL and selection comparisons explicitly consider text attributes. Coordinate write loops recheck view options and a wall-clock budget between writes. Undo and recovery revalidate session/permission context at executor boundaries. Explicit organization actions cancel queued automatic work, and rule identity filtering uses a set rather than nested searches. New tests are source-only. The elapsed-time check is not an interruptible hard timeout and the AppleScript dictionary/behavior still needs native validation.
