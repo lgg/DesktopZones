@@ -189,6 +189,44 @@ final class OverlayCoordinator {
                 self.render()
             }
         }
+        canvas.onConfigure = { [weak self] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
+            let alert = NSAlert()
+            alert.messageText = "Zone Settings"
+            alert.informativeText = "Transparency: blank for global, otherwise 0–100. Extensions: comma-separated, use <folder> for folders and <none> for extensionless files. Exclusions: exact names, comma-separated."
+            let transparency = NSTextField(string: zone.transparencyOverride.map { String(Int(($0 * 100).rounded())) } ?? "")
+            let extensions = NSTextField(string: zone.extensionRules?.joined(separator: ", ") ?? "")
+            let exclusions = NSTextField(string: zone.excludedNames?.joined(separator: ", ") ?? "")
+            let stack = NSStackView()
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 6
+            for (label, field) in [("Transparency %", transparency), ("Extensions", extensions), ("Excluded names", exclusions)] {
+                stack.addArrangedSubview(NSTextField(labelWithString: label))
+                stack.addArrangedSubview(field)
+                field.widthAnchor.constraint(equalToConstant: 280).isActive = true
+            }
+            stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
+            alert.accessoryView = stack
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let raw = transparency.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = raw.isEmpty ? nil : Double(raw)
+            guard raw.isEmpty || (value.map { $0.isFinite && (0...100).contains($0) } == true) else {
+                let error = NSAlert()
+                error.messageText = "Enter a transparency from 0 to 100, or leave it blank."
+                error.runModal()
+                return
+            }
+            func tokens(_ text: String) -> [String] {
+                text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            }
+            self.store.configure(id: id, transparency: value.map { $0 / 100 },
+                extensions: tokens(extensions.stringValue), exclusions: tokens(exclusions.stringValue))
+            self.store.flushSave()
+            self.render()
+        }
         canvas.onOperationEnded = { [weak self] in self?.store.flushSave() }
     }
 
@@ -240,7 +278,7 @@ final class OverlayCoordinator {
             var localZone = zone
             localZone.x = inset
             localZone.y = inset
-            zoneView.update(zone: localZone, editing: false, appearance: appearance,
+            zoneView.update(zone: localZone, editing: false, appearance: zone.appearance(using: appearance),
                 wallpaperImage: wallpaperImages[zone.id])
             if sessionVisible, mode == .locked, !panelsHidden, !desktopCovered {
                 window.orderFrontRegardless()

@@ -6,6 +6,7 @@ final class OverlayCanvasView: NSView {
     var onDelete: ((String) -> Void)?
     var onRename: ((String) -> Void)?
     var onTransfer: ((String) -> Void)?
+    var onConfigure: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
     private var zoneViews: [String: ZoneView] = [:]
@@ -52,6 +53,7 @@ final class OverlayCanvasView: NSView {
                 zoneView.onDelete = { [weak self] in self?.onDelete?($0) }
                 zoneView.onRename = { [weak self] in self?.onRename?($0) }
                 zoneView.onTransfer = { [weak self] in self?.onTransfer?($0) }
+                zoneView.onConfigure = { [weak self] in self?.onConfigure?($0) }
                 zoneView.onOperationEnded = { [weak self] in self?.onOperationEnded?() }
                 zoneViews[zone.id] = zoneView
                 addSubview(zoneView)
@@ -59,7 +61,7 @@ final class OverlayCanvasView: NSView {
             zoneView.update(
                 zone: zone,
                 editing: editing,
-                appearance: appearance,
+                appearance: zone.appearance(using: appearance),
                 wallpaperImage: wallpaperImages[zone.id]
             )
         }

@@ -99,6 +99,17 @@ final class LayoutStore {
         scheduleSave()
     }
 
+    func configure(id: String, transparency: Double?, extensions: [String], exclusions: [String]) {
+        update(id: id) { original in
+            var zone = original
+            zone.transparencyOverride = transparency.map { min(max($0, 0), 1) }
+            zone.extensionRules = extensions.isEmpty ? nil : extensions
+            zone.excludedNames = exclusions.isEmpty ? nil : exclusions
+            return zone
+        }
+        scheduleSave()
+    }
+
     @discardableResult
     func transfer(id: String, to displayID: String) -> Bool {
         guard let size = displayViewports[displayID],
@@ -246,6 +257,7 @@ final class LayoutStore {
                 && $0.height.isFinite && $0.height > 0
                 && $0.borderRadius.isFinite && $0.borderRadius >= 0
                 && $0.opacity.isFinite && (0...1).contains($0.opacity)
+                && ($0.transparencyOverride.map { $0.isFinite && (0...1).contains($0) } ?? true)
         }
     }
 

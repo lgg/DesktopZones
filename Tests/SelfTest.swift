@@ -23,6 +23,7 @@ enum DesktopZonesSelfTest {
             store.addZone(on: "external")
             let added = store.zones(on: "external")[0]
             store.rename(id: added.id, name: "  Work  ")
+            store.configure(id: added.id, transparency: 0.5, extensions: ["pdf"], exclusions: ["private.pdf"])
             store.flushSave()
             store.updateDisplays(["main": large], primary: "main")
             require(store.zones(on: "external").isEmpty, "disconnected zone not rendered")
@@ -30,6 +31,8 @@ enum DesktopZonesSelfTest {
             let loaded = LayoutStore(storageURL: url, viewport: large)
             loaded.updateDisplays(["main": large, "external": small], primary: "main")
             require(loaded.zones(on: "external").first?.name == "Work", "name and display persisted")
+            require(loaded.zones(on: "external").first?.transparencyOverride == 0.5, "zone appearance persisted")
+            require(loaded.zones(on: "external").first?.extensionRules == ["pdf"], "zone rules persisted")
             require(loaded.zones(on: "external").first?.id == added.id, "reconnected zone retains identity")
             let snapshot = url.deletingLastPathComponent().appendingPathComponent("snapshot.json")
             try loaded.exportLayout(to: snapshot)

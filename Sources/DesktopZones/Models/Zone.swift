@@ -14,6 +14,16 @@ struct Zone: Codable, Equatable, Identifiable, Sendable {
     // Optional for compatibility with existing v1 documents; nil is migrated once.
     var displayID: String? = nil
     var name: String? = nil
+    var transparencyOverride: Double? = nil
+    var extensionRules: [String]? = nil
+    var excludedNames: [String]? = nil
+
+    func appearance(using global: AppearanceSettings) -> AppearanceSettings {
+        guard let value = transparencyOverride else { return global }
+        var result = global
+        result.transparency = min(max(value, 0), 1)
+        return result
+    }
 }
 
 struct LayoutDocument: Codable, Equatable, Sendable {

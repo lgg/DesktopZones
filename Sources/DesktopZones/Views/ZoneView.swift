@@ -14,6 +14,7 @@ final class ZoneView: NSView {
     var onDelete: ((String) -> Void)?
     var onRename: ((String) -> Void)?
     var onTransfer: ((String) -> Void)?
+    var onConfigure: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
     private let effectView = MouseTransparentVisualEffectView()
@@ -216,8 +217,13 @@ final class ZoneView: NSView {
         let move = NSMenuItem(title: "Move Zone to Display…", action: #selector(transferZone), keyEquivalent: "")
         move.target = self
         menu.addItem(move)
+        let settings = NSMenuItem(title: "Zone Settings…", action: #selector(configureZone), keyEquivalent: "")
+        settings.target = self
+        menu.addItem(settings)
         return menu
     }
+
+    @objc private func configureZone() { onConfigure?(zone.id) }
 
     @objc private func transferZone() { onTransfer?(zone.id) }
 

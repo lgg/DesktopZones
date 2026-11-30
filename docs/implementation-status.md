@@ -40,3 +40,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Revalidate saved-group preview after confirmation; block stale or changed inputs. Retain the previous undo snapshot before replacing it and reject partial Finder scans during undo.
 - Restore temporary Quick Hide covers before relevant editing and Finder commands.
 - No macOS build or test run performed; native behavior and SDK compatibility remain unverified. Older upstream builds ignore new optional layout fields: do not run the old build against this fork's layout without a backup.
+
+## Sixth source pass — not built or tested
+- Per-zone transparency override, extension rules and exact-name exclusions stored in the backward-compatible layout document.
+- Zone settings UI from the edit-mode context menu; per-zone transparency applied to native and wallpaper glass rendering.
+- Added persistence assertions; rule execution is implemented separately.
