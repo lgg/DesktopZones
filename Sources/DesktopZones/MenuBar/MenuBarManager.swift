@@ -6,6 +6,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let editItem: NSMenuItem
     private let lockItem: NSMenuItem
     private let loginItem: NSMenuItem
+    private let panelsItem: NSMenuItem
     private let fileOrganizationToggleItem: NSMenuItem?
     private let typeGroupingItem: NSMenuItem?
     private let fileMembershipItem: NSMenuItem?
@@ -26,6 +27,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             action: #selector(AppDelegate.lockLayout),
             keyEquivalent: "l"
         )
+        panelsItem = NSMenuItem(title: "Hide Zone Panels", action: #selector(AppDelegate.togglePanelsHidden), keyEquivalent: "")
         loginItem = NSMenuItem(
             title: "Launch at Login",
             action: #selector(AppDelegate.toggleLaunchAtLogin),
@@ -96,6 +98,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         lockItem.target = target
         lockItem.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(lockItem)
+        panelsItem.target = target
+        menu.addItem(panelsItem)
         menu.addItem(.separator())
 
         let addItem = NSMenuItem(
@@ -189,10 +193,16 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func update(mode: LayoutMode) {
+        panelsItem.isEnabled = mode == .locked
         editItem.isEnabled = mode != .editing
         editItem.state = mode == .editing ? .on : .off
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(panelsHidden: Bool) {
+        panelsItem.title = panelsHidden ? "Show Zone Panels" : "Hide Zone Panels"
+        panelsItem.state = panelsHidden ? .on : .off
     }
 
     func update(loginItemState: LoginItemState) {

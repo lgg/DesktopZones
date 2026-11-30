@@ -6,37 +6,49 @@ final class OverlayCoordinator {
     private static let lockedShadowInset: CGFloat = 52
     private let store: LayoutStore
     private let wallpaperProvider = WallpaperProvider()
-    private let editCanvas = OverlayCanvasView()
-
+    private struct DisplayState {
+        var frame: NSRect
+        var backingScale: CGFloat
+        var wallpaper: WallpaperSnapshot?
+        let editor: DesktopOverlayWindow
+        let canvas: OverlayCanvasView
+    }
+    private var displays: [String: DisplayState] = [:]
     private var lockedWindows: [String: (DesktopOverlayWindow, ZoneView)] = [:]
-    private var editWindow: DesktopOverlayWindow?
     private(set) var mode: LayoutMode = .locked
+    private(set) var panelsHidden = false
     private var sessionVisible = true
     private var appearance: AppearanceSettings
-    private var wallpaper: WallpaperSnapshot?
-    private var lastViewportSize: CGSize?
-    private var lastBackingScale: CGFloat?
 
     var onModeChanged: ((LayoutMode) -> Void)?
+    var onPanelVisibilityChanged: ((Bool) -> Void)?
 
     init(store: LayoutStore, appearance: AppearanceSettings) {
         self.store = store
         self.appearance = appearance
-        configureEditCallbacks()
-        rebuildWindows()
+        syncDisplays()
         render()
     }
 
     func setMode(_ newMode: LayoutMode) {
         guard mode != newMode else { return }
+        if newMode == .editing, panelsHidden { setPanelsHidden(false) }
         mode = newMode
-        showCurrentMode()
         render()
+        showCurrentMode()
         onModeChanged?(newMode)
     }
 
+    func setPanelsHidden(_ hidden: Bool) {
+        guard mode == .locked, panelsHidden != hidden else { return }
+        panelsHidden = hidden
+        showCurrentMode()
+        onPanelVisibilityChanged?(hidden)
+    }
+
     func addZone() {
-        store.addZone()
+        guard let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) else { return }
+        store.addZone(on: id)
         render()
     }
 
@@ -47,133 +59,113 @@ final class OverlayCoordinator {
 
     func setSessionVisible(_ visible: Bool) {
         sessionVisible = visible
-        if visible {
-            refreshGeometryUsingCachedWallpaper()
-            showCurrentMode()
-        } else {
-            lockedWindows.values.forEach { $0.0.orderOut(nil) }
-            editWindow?.orderOut(nil)
-        }
+        if visible { syncDisplays(); render() }
+        showCurrentMode()
     }
 
     func refreshScreen() {
-        refreshGeometryUsingCachedWallpaper()
+        syncDisplays()
+        render()
+        showCurrentMode()
     }
 
     func refreshWallpaper() {
-        guard let screen = NSScreen.main else { return }
-        if let updatedWallpaper = wallpaperProvider.load(for: screen) {
-            wallpaper = updatedWallpaper
-        }
+        syncDisplays(forceWallpaper: true)
         render()
     }
 
     func reassertOverlay() {
         guard sessionVisible else { return }
-        refreshGeometryUsingCachedWallpaper()
-        showCurrentMode()
+        refreshScreen()
     }
 
-    func saveNow() {
-        store.flushSave()
-    }
+    func saveNow() { store.flushSave() }
 
     func updateAppearance(_ settings: AppearanceSettings) {
         appearance = settings
         render()
     }
 
-    private func rebuildWindows() {
-        guard let screen = NSScreen.main else { return }
-        wallpaper = wallpaperProvider.load(for: screen)
-        lastViewportSize = screen.frame.size
-        lastBackingScale = screen.backingScaleFactor
-
-        let editingLevel = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
-
-        let editor = DesktopOverlayWindow(
-            frame: screen.frame,
-            level: editingLevel,
-            interactive: true
-        )
-        editCanvas.frame = NSRect(origin: .zero, size: screen.frame.size)
-        editor.contentView = editCanvas
-        editWindow = editor
-
-        showCurrentMode()
-    }
-
-    private func refreshGeometryUsingCachedWallpaper() {
-        guard let screen = NSScreen.main else { return }
-        let geometryChanged = lastViewportSize != screen.frame.size
-            || lastBackingScale != screen.backingScaleFactor
-        if geometryChanged, let updatedWallpaper = wallpaperProvider.load(for: screen) {
-            wallpaper = updatedWallpaper
+    private func syncDisplays(forceWallpaper: Bool = false) {
+        DisplayIdentity.refresh(store)
+        var connected: Set<String> = []
+        for screen in NSScreen.screens {
+            guard let id = DisplayIdentity.id(for: screen) else { continue }
+            connected.insert(id)
+            if var state = displays[id] {
+                if forceWallpaper || state.frame.size != screen.frame.size || state.backingScale != screen.backingScaleFactor {
+                    // A stale crop from a different geometry is not safe to reuse.
+                    state.wallpaper = wallpaperProvider.load(for: screen)
+                }
+                if state.frame != screen.frame {
+                    state.editor.setFrame(screen.frame, display: true)
+                    state.canvas.frame = NSRect(origin: .zero, size: screen.frame.size)
+                }
+                state.frame = screen.frame
+                state.backingScale = screen.backingScaleFactor
+                displays[id] = state
+            } else {
+                let editor = DesktopOverlayWindow(
+                    frame: screen.frame,
+                    level: NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1),
+                    interactive: true
+                )
+                let canvas = OverlayCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
+                configureEditCallbacks(canvas)
+                editor.contentView = canvas
+                displays[id] = DisplayState(frame: screen.frame, backingScale: screen.backingScaleFactor,
+                    wallpaper: wallpaperProvider.load(for: screen), editor: editor, canvas: canvas)
+            }
         }
-        lastViewportSize = screen.frame.size
-        lastBackingScale = screen.backingScaleFactor
-        store.updateViewport(screen.frame.size)
-        editWindow?.setFrame(screen.frame, display: true)
-        editCanvas.frame = NSRect(origin: .zero, size: screen.frame.size)
-        render()
+        for id in Array(displays.keys) where !connected.contains(id) {
+            displays.removeValue(forKey: id)?.editor.orderOut(nil)
+        }
     }
 
-    private func configureEditCallbacks() {
-        editCanvas.onMove = { [weak self] id, x, y in
+    private func configureEditCallbacks(_ canvas: OverlayCanvasView) {
+        canvas.onMove = { [weak self] id, x, y in
             guard let self else { return }
             self.store.move(id: id, x: x, y: y)
             self.render()
         }
-        editCanvas.onResize = { [weak self] id, width, height in
+        canvas.onResize = { [weak self] id, width, height in
             guard let self else { return }
             self.store.resize(id: id, width: width, height: height)
             self.render()
         }
-        editCanvas.onDelete = { [weak self] id in
+        canvas.onDelete = { [weak self] id in
             guard let self else { return }
             self.store.delete(id: id)
             self.render()
         }
-        editCanvas.onOperationEnded = { [weak self] in
-            self?.store.flushSave()
-        }
+        canvas.onOperationEnded = { [weak self] in self?.store.flushSave() }
     }
 
     private func render() {
         let renderer = GlassRenderer.resolved(saved: appearance.renderer)
-        let wallpaperImages: [String: CGImage]
-        if renderer == .wallpaperGlass, let wallpaper {
-            wallpaperImages = wallpaperProvider.renderZones(
-                snapshot: wallpaper,
-                zones: store.zones,
-                settings: appearance
-            )
-        } else {
-            wallpaperImages = [:]
-        }
-        renderLockedWindows(wallpaperImages: wallpaperImages)
-
         var editAppearance = appearance
-        if renderer == .wallpaperGlass {
-            editAppearance.renderer = .nativeMaterial
+        if renderer == .wallpaperGlass { editAppearance.renderer = .nativeMaterial }
+        var currentIDs: Set<String> = []
+        for (id, state) in displays {
+            let zones = store.zones(on: id)
+            currentIDs.formUnion(zones.map(\.id))
+            let images: [String: CGImage]
+            if renderer == .wallpaperGlass, let wallpaper = state.wallpaper {
+                images = wallpaperProvider.renderZones(snapshot: wallpaper, zones: zones, settings: appearance)
+            } else {
+                images = [:]
+            }
+            renderLockedWindows(zones: zones, frame: state.frame, wallpaperImages: images)
+            state.canvas.render(zones: zones, editing: true, appearance: editAppearance, wallpaperImages: [:])
         }
-        editCanvas.render(
-            zones: store.zones,
-            editing: true,
-            appearance: editAppearance,
-            wallpaperImages: [:]
-        )
-    }
-
-    private func renderLockedWindows(wallpaperImages: [String: CGImage]) {
-        guard let screen = NSScreen.main else { return }
-        let currentIDs = Set(store.zones.map(\.id))
         for id in Array(lockedWindows.keys) where !currentIDs.contains(id) {
             lockedWindows.removeValue(forKey: id)?.0.orderOut(nil)
         }
+    }
 
+    private func renderLockedWindows(zones: [Zone], frame: NSRect, wallpaperImages: [String: CGImage]) {
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
-        for zone in store.zones {
+        for zone in zones {
             let window: DesktopOverlayWindow
             let zoneView: ZoneView
             if let existing = lockedWindows[zone.id] {
@@ -188,47 +180,42 @@ final class OverlayCoordinator {
                 window.contentView = container
                 lockedWindows[zone.id] = (window, zoneView)
             }
-
             let inset = Self.lockedShadowInset
-            let windowFrame = NSRect(
-                x: screen.frame.minX + zone.x - inset,
-                y: screen.frame.maxY - zone.y - zone.height - inset,
-                width: zone.width + inset * 2,
-                height: zone.height + inset * 2
-            )
+            let windowFrame = NSRect(x: frame.minX + zone.x - inset,
+                y: frame.maxY - zone.y - zone.height - inset,
+                width: zone.width + inset * 2, height: zone.height + inset * 2)
             window.setFrame(windowFrame, display: true)
             window.contentView?.frame = NSRect(origin: .zero, size: windowFrame.size)
-            let localZone = Zone(
-                id: zone.id,
-                x: inset,
-                y: inset,
-                width: zone.width,
-                height: zone.height,
-                borderRadius: zone.borderRadius,
-                opacity: zone.opacity
-            )
-            zoneView.update(
-                zone: localZone,
-                editing: false,
-                appearance: appearance,
-                wallpaperImage: wallpaperImages[zone.id]
-            )
-            if sessionVisible, mode == .locked {
+            var localZone = zone
+            localZone.x = inset
+            localZone.y = inset
+            zoneView.update(zone: localZone, editing: false, appearance: appearance,
+                wallpaperImage: wallpaperImages[zone.id])
+            if sessionVisible, mode == .locked, !panelsHidden {
                 window.orderFrontRegardless()
-            }
+            } else { window.orderOut(nil) }
         }
     }
 
     private func showCurrentMode() {
-        guard sessionVisible else { return }
+        guard sessionVisible else {
+            lockedWindows.values.forEach { $0.0.orderOut(nil) }
+            displays.values.forEach { $0.editor.orderOut(nil) }
+            return
+        }
         switch mode {
         case .locked:
-            editWindow?.orderOut(nil)
-            lockedWindows.values.forEach { $0.0.orderFrontRegardless() }
+            displays.values.forEach { $0.editor.orderOut(nil) }
+            lockedWindows.values.forEach {
+                if panelsHidden { $0.0.orderOut(nil) } else { $0.0.orderFrontRegardless() }
+            }
         case .editing:
             lockedWindows.values.forEach { $0.0.orderOut(nil) }
             NSApp.activate(ignoringOtherApps: true)
-            editWindow?.makeKeyAndOrderFront(nil)
+            displays.values.forEach { $0.editor.orderFrontRegardless() }
+            if let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) {
+                displays[id]?.editor.makeKeyAndOrderFront(nil)
+            }
         }
     }
 }

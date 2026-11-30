@@ -28,13 +28,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         singleInstanceGuard = instanceGuard
         NSApp.setActivationPolicy(.accessory)
 
-        let viewport = NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
+        let viewport = DisplayIdentity.primary?.frame.size ?? CGSize(width: 1440, height: 900)
         let store = LayoutStore(viewport: viewport)
+        DisplayIdentity.refresh(store)
         let fileOrganizationSettings = FileOrganizationSettings()
         self.store = store
         self.fileOrganizationSettings = fileOrganizationSettings
         if runPreviewAcceptanceCommand(
-            zones: store.zones,
+            zones: DisplayIdentity.primary.flatMap { DisplayIdentity.id(for: $0) }.map { store.zones(on: $0) } ?? [],
             viewport: viewport,
             settings: fileOrganizationSettings
         ) {
@@ -55,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fileOrganizationAvailable: fileOrganizationSettings.isAvailable
         )
 
+        overlayCoordinator.onPanelVisibilityChanged = { [weak menuBarManager] hidden in
+            menuBarManager?.update(panelsHidden: hidden)
+        }
         overlayCoordinator.onModeChanged = { [weak menuBarManager] mode in
             menuBarManager?.update(mode: mode)
         }
@@ -86,13 +90,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         removeObservers()
     }
 
+    @objc func togglePanelsHidden() {
+        guard let coordinator = overlayCoordinator else { return }
+        coordinator.setPanelsHidden(!coordinator.panelsHidden)
+    }
+
+    // Finder coordinates are not yet normalized across displays. Do not write a
+    // potentially incorrect layout while more than one display is connected.
+    private func organizationZones(showAlert: Bool = true) -> [Zone]? {
+        guard NSScreen.screens.count == 1, let screen = DisplayIdentity.primary,
+              let id = DisplayIdentity.id(for: screen), let store else {
+            if showAlert {
+                let alert = NSAlert()
+                alert.messageText = "Finder organization requires one connected display for now."
+                alert.informativeText = "Visual zones support multiple displays; Finder coordinate writes are disabled until validated."
+                alert.runModal()
+            }
+            return nil
+        }
+        return store.zones(on: id)
+    }
+
     @objc func editLayout() {
         overlayCoordinator?.setMode(.editing)
     }
 
     @objc func lockLayout() {
         overlayCoordinator?.setMode(.locked)
-        guard let zones = store?.zones else { return }
+        guard fileOrganizationController?.hasPendingResizeReflow == true,
+              let zones = organizationZones() else { return }
         fileOrganizationController?.completeResizeReflow(zones: zones)
     }
 
@@ -117,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func previewZoneMembership() {
-        guard let zones = store?.zones else { return }
+        guard let zones = organizationZones() else { return }
         fileOrganizationController?.showMembership(zones: zones)
     }
 
@@ -126,16 +152,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func arrangeDesktopIcons() {
-        guard let zones = store?.zones else { return }
+        guard let zones = organizationZones() else { return }
         fileOrganizationController?.arrange(zones: zones)
     }
 
     @objc func undoDesktopIconArrangement() {
+        guard organizationZones() != nil else { return }
         fileOrganizationController?.undo()
     }
 
     @objc func toggleResizeReflow() {
-        guard let zones = store?.zones else { return }
+        guard let zones = organizationZones() else { return }
         fileOrganizationController?.toggleResizeReflow(zones: zones)
     }
 
@@ -275,6 +302,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "--preview-resize-matrix-and-quit",
         ]
         guard let command = commands.first(where: arguments.contains) else { return false }
+        guard NSScreen.screens.count == 1 else {
+            try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: Finder coordinates require one display")
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+            return true
+        }
 
         let report: String
         do {

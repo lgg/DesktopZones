@@ -8,6 +8,8 @@ final class LayoutStore {
 
     private let storageURL: URL
     private var viewport: CGSize
+    private var displayViewports: [String: CGSize] = [:]
+    private var primaryDisplayID: String?
     private var saveTimer: Timer?
 
     init(storageURL: URL = LayoutStore.defaultStorageURL, viewport: CGSize) {
@@ -27,15 +29,23 @@ final class LayoutStore {
             .appendingPathComponent("layout.json", isDirectory: false)
     }
 
-    func addZone() {
-        let result = ZoneLayout.newZone(existing: zones, in: viewport, offsetIndex: nextOffset)
-        zones.append(result.0)
+    func addZone(on displayID: String? = nil) {
+        let target = displayID ?? primaryDisplayID
+        let size = target.flatMap { displayViewports[$0] } ?? viewport
+        let result = ZoneLayout.newZone(existing: zones, in: size, offsetIndex: nextOffset)
+        var zone = result.0
+        zone.displayID = target
+        zones.append(zone)
         nextOffset = result.1
         scheduleSave()
     }
 
     func reset() {
-        zones = ZoneLayout.defaultZones(in: viewport)
+        zones = ZoneLayout.defaultZones(in: viewport).map { original in
+            var zone = original
+            zone.displayID = primaryDisplayID
+            return zone
+        }
         nextOffset = 0
         scheduleSave()
     }
@@ -46,18 +56,55 @@ final class LayoutStore {
     }
 
     func move(id: String, x: CGFloat, y: CGFloat) {
-        update(id: id) { ZoneLayout.move($0, toX: x, y: y, in: viewport) }
+        update(id: id) { zone in
+            ZoneLayout.move(zone, toX: x, y: y, in: viewportFor(zone))
+        }
         scheduleSave()
     }
 
     func resize(id: String, width: CGFloat, height: CGFloat) {
-        update(id: id) { ZoneLayout.resize($0, width: width, height: height, in: viewport) }
+        update(id: id) { zone in
+            ZoneLayout.resize(zone, width: width, height: height, in: viewportFor(zone))
+        }
         scheduleSave()
+    }
+
+    // Persist display assignment once; disconnected zones remain in storage untouched.
+    func updateDisplays(_ sizes: [String: CGSize], primary: String) {
+        guard let size = sizes[primary] else { return }
+        displayViewports = sizes
+        primaryDisplayID = primary
+        viewport = size
+        var changed = false
+        for index in zones.indices where zones[index].displayID == nil {
+            zones[index].displayID = primary
+            changed = true
+        }
+        if changed { scheduleSave() }
+    }
+
+    func zones(on displayID: String) -> [Zone] {
+        guard let size = displayViewports[displayID] else { return [] }
+        return zones.filter { $0.displayID == displayID }.map { ZoneLayout.clamp($0, to: size) }
+    }
+
+    func rename(id: String, name: String?) {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        update(id: id) { original in
+            var zone = original
+            zone.name = trimmed?.isEmpty == false ? trimmed : nil
+            return zone
+        }
+        scheduleSave()
+    }
+
+    private func viewportFor(_ zone: Zone) -> CGSize {
+        zone.displayID.flatMap { displayViewports[$0] } ?? viewport
     }
 
     func updateViewport(_ size: CGSize) {
         viewport = size
-        zones = zones.map { ZoneLayout.clamp($0, to: size) }
+        zones = zones.map { $0.displayID == nil ? ZoneLayout.clamp($0, to: size) : $0 }
         scheduleSave()
     }
 
@@ -95,7 +142,7 @@ final class LayoutStore {
                   Self.isValid(document.zones) else {
                 throw LayoutError.invalidDocument
             }
-            zones = document.zones.map { ZoneLayout.clamp($0, to: viewport) }
+            zones = document.zones.map { $0.displayID == nil ? ZoneLayout.clamp($0, to: viewport) : $0 }
             save()
         } catch {
             NSLog("Desktop Zones could not load layout: \(error.localizedDescription)")
