@@ -273,12 +273,14 @@ final class OverlayCoordinator {
         if renderer == .wallpaperGlass { editAppearance.renderer = .nativeMaterial }
         var currentIDs: Set<String> = []
         var collapsedIDs: Set<String> = []
-        for (id, state) in displays {
+        var cropBudget = 16_000_000
+        for id in displays.keys.sorted() {
+            guard let state = displays[id] else { continue }
             let zones = store.zones(on: id)
             currentIDs.formUnion(zones.map(\.id))
             let images: [String: CGImage]
             if renderLocked, renderer == .wallpaperGlass, let wallpaper = state.wallpaper {
-                images = wallpaperProvider.renderZones(snapshot: wallpaper, zones: zones, settings: appearance)
+                images = wallpaperProvider.renderZones(snapshot: wallpaper, zones: zones.filter { $0.collapsed != true }, settings: appearance, pixelBudget: &cropBudget)
             } else {
                 images = [:]
             }
@@ -299,7 +301,9 @@ final class OverlayCoordinator {
                 }
                 renderLockedWindows(zones: expanded, frame: state.frame, wallpaperImages: images)
             }
-            state.canvas.render(zones: zones, editing: true, appearance: editAppearance, wallpaperImages: [:])
+            if mode == .editing && sessionVisible {
+                state.canvas.render(zones: zones, editing: true, appearance: editAppearance, wallpaperImages: [:])
+            }
         }
         for id in Array(collapsedWindows.keys) where !currentIDs.contains(id) || (renderLocked && !collapsedIDs.contains(id)) {
             collapsedWindows.removeValue(forKey: id)?.orderOut(nil)

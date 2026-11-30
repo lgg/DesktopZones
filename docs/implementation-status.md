@@ -131,3 +131,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Twenty-sixth source pass — CLI and test build parity
 - Fixed outdated acceptance CLI apply call after identity API change. Acceptance commands require a single recognized command; writes require an extra explicit opt-in flag. Read-only layout initialization avoids migration, corruption backup and default-file writes for all acceptance commands. Self-test compiler now explicitly uses Swift 6, matching package language mode. Source assertions added; not executed.
+
+## Twenty-seventh source pass — gesture and raster allocation audit
+- Require two complete eligible desktop clicks, no drag, and nearby press/release positions; cover view handles mouse down/up explicitly. Added deterministic gesture state tests. Bounded source image dimensions, shared crop pixel budget, and per-zone edge mask budget; hidden/no-image glass views release mask and skip layout generation. Locked mode no longer renders invisible editor views. Actual memory and gesture behavior still requires macOS validation.

@@ -19,7 +19,47 @@ enum QuickHidePolicy {
         return min(1, sqrt(budget / totalPixels))
     }
 
+    static func rasterCost(width: Double, height: Double, budget: Int) -> Int? {
+        guard width.isFinite, height.isFinite, width > 0, height > 0, budget > 0,
+              width <= 16_384, height <= 16_384 else { return nil }
+        let pixels = ceil(width) * ceil(height)
+        guard pixels <= Double(budget) else { return nil }
+        return Int(pixels)
+    }
+
     static func acceptsClick(count: Int, modified: Bool) -> Bool {
         count == 2 && !modified
+    }
+}
+
+/// Both clicks must be eligible, start and finish near the same point, and
+/// contain no drag. The system click count supplies the user's timing preference.
+struct DesktopDoubleClickState {
+    private var first: CGPoint?
+    private var press: (count: Int, point: CGPoint)?
+    var hasPendingPress: Bool { press != nil }
+
+    mutating func reset() { first = nil; press = nil }
+
+    mutating func down(count: Int, point: CGPoint, eligible: Bool) {
+        guard eligible, point.x.isFinite, point.y.isFinite else { reset(); return }
+        if count == 1 {
+            reset()
+            press = (count, point)
+        } else if count == 2, let first, near(first, point) {
+            press = (count, point)
+        } else { reset() }
+    }
+
+    mutating func up(count: Int, point: CGPoint, eligible: Bool) -> Bool {
+        guard eligible, let press, press.count == count, near(press.point, point) else { reset(); return false }
+        self.press = nil
+        if count == 1 { first = point; return false }
+        reset()
+        return count == 2
+    }
+
+    private func near(_ a: CGPoint, _ b: CGPoint) -> Bool {
+        hypot(a.x - b.x, a.y - b.y) <= 8
     }
 }

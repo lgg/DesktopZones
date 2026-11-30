@@ -19,6 +19,20 @@ enum DesktopZonesSelfTest {
         require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXLayoutArea", hasOrdinaryWindowAncestor: true, verifiedFinderDesktopLayer: true), "fallback rejects ordinary windows")
         require(QuickHidePolicy.snapshotScale(totalPixels: 128_000_000) == 0.5, "multi-display cover downsampling")
         require(QuickHidePolicy.snapshotScale(totalPixels: 0) == nil, "invalid pixel budget input")
+        require(QuickHidePolicy.rasterCost(width: 100, height: 100, budget: 10_000) == 10_000, "raster budget exact fit")
+        require(QuickHidePolicy.rasterCost(width: 100, height: 100, budget: 9_999) == nil, "raster budget exceeded")
+        var click = DesktopDoubleClickState()
+        let point = CGPoint(x: 10, y: 10)
+        click.down(count: 2, point: point, eligible: true)
+        require(!click.up(count: 2, point: point, eligible: true), "orphan second click rejected")
+        click.down(count: 1, point: point, eligible: true)
+        require(!click.up(count: 1, point: point, eligible: true), "first click does not trigger")
+        click.down(count: 2, point: point, eligible: true)
+        require(click.up(count: 2, point: point, eligible: true), "two eligible clicks trigger")
+        click.down(count: 1, point: point, eligible: true)
+        _ = click.up(count: 1, point: point, eligible: true)
+        click.down(count: 2, point: point, eligible: false)
+        require(!click.up(count: 2, point: point, eligible: true), "ineligible second press rejected")
         let preferenceSuite = "DesktopZonesGeneralTests." + UUID().uuidString
         let preferenceDefaults = UserDefaults(suiteName: preferenceSuite)!
         defer { preferenceDefaults.removePersistentDomain(forName: preferenceSuite) }

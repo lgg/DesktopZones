@@ -99,7 +99,7 @@ final class ZoneView: NSView {
         effectView.isHidden = usesWallpaperGlass
         tintView.isHidden = usesWallpaperGlass
         wallpaperGlassView.isHidden = !usesWallpaperGlass
-        wallpaperGlassView.update(image: wallpaperImage, zone: zone, settings: appearance)
+        wallpaperGlassView.update(image: usesWallpaperGlass ? wallpaperImage : nil, zone: zone, settings: appearance)
         effectView.material = glassStyle.material
         effectView.alphaValue = glassStyle.resolvedMaterialAlpha
         titleLabel.stringValue = zone.name ?? ""

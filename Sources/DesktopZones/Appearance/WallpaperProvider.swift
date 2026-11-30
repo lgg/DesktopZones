@@ -86,8 +86,14 @@ final class WallpaperProvider {
             NSLog("Desktop Zones could not access the current wallpaper file")
             return nil
         }
-        guard let sourceImage = NSImage(contentsOf: url) else {
-            NSLog("Desktop Zones could not decode wallpaper: \(url.lastPathComponent)")
+        // Inspect dimensions before asking AppKit to decode an arbitrarily large wallpaper.
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              let width = properties[kCGImagePropertyPixelWidth as String] as? NSNumber,
+              let height = properties[kCGImagePropertyPixelHeight as String] as? NSNumber,
+              QuickHidePolicy.rasterCost(width: width.doubleValue, height: height.doubleValue, budget: 64_000_000) != nil,
+              let sourceImage = NSImage(contentsOf: url) else {
+            NSLog("Desktop Zones could not decode wallpaper within the source image budget")
             return nil
         }
 
@@ -139,8 +145,10 @@ final class WallpaperProvider {
     func renderZones(
         snapshot: WallpaperSnapshot,
         zones: [Zone],
-        settings: AppearanceSettings
+        settings: AppearanceSettings,
+        pixelBudget: inout Int
     ) -> [String: CGImage] {
+        guard pixelBudget > 0, !zones.isEmpty else { return [:] }
         let parameters = WallpaperGlassParameters(settings: settings)
         let colorSpace = snapshot.image.colorSpace
             ?? CGColorSpace(name: CGColorSpace.sRGB)!
@@ -170,6 +178,8 @@ final class WallpaperProvider {
                 width: zone.width * scaleX,
                 height: zone.height * scaleY
             ).integral
+            guard baseImage.extent.contains(cropRect),
+                  let cost = QuickHidePolicy.rasterCost(width: Double(cropRect.width), height: Double(cropRect.height), budget: pixelBudget) else { continue }
             if let image = ciContext.createCGImage(
                 styledImage,
                 from: cropRect,
@@ -177,6 +187,7 @@ final class WallpaperProvider {
                 colorSpace: colorSpace
             ) {
                 result[zone.id] = image
+                pixelBudget -= cost
             } else {
                 NSLog("Desktop Zones could not render wallpaper crop for zone \(zone.id)")
             }

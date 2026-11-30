@@ -56,6 +56,12 @@ final class WallpaperGlassView: NSView {
         wallpaperImage = image.map {
             NSImage(cgImage: $0, size: NSSize(width: zone.width, height: zone.height))
         }
+        if image == nil {
+            innerHighlightMask.contents = nil
+            edgeMaskKey = nil
+            needsDisplay = true
+            return
+        }
         layer?.cornerRadius = zone.borderRadius
         layer?.cornerCurve = .continuous
         tintOpacity = parameters.tintOpacity
@@ -96,6 +102,7 @@ final class WallpaperGlassView: NSView {
 
     override func layout() {
         super.layout()
+        guard wallpaperImage != nil else { return }
         contourLayer.frame = bounds
         innerHighlightLayer.frame = bounds
         innerHighlightMask.frame = bounds
@@ -120,17 +127,25 @@ final class WallpaperGlassView: NSView {
         contourLayer.lineWidth = contourWidth
         contourLayer.path = roundedPath
 
-        let key = EdgeMaskKey(
-            pixelWidth: max(1, Int((bounds.width * backingScale).rounded())),
-            pixelHeight: max(1, Int((bounds.height * backingScale).rounded())),
-            radiusInPixels: max(0, Int((borderRadius * backingScale).rounded()))
-        )
+        // A bounded lower-resolution edge mask is sufficient for a subtle highlight.
+        let pixels = Double(bounds.width * bounds.height * backingScale * backingScale)
+        guard let factor = QuickHidePolicy.snapshotScale(totalPixels: pixels, budget: 1_000_000) else { return }
+        let maskScale = backingScale * CGFloat(factor)
+        let pixelWidth = max(1, (bounds.width * maskScale).rounded(.down))
+        let pixelHeight = max(1, (bounds.height * maskScale).rounded(.down))
+        guard QuickHidePolicy.rasterCost(width: Double(pixelWidth), height: Double(pixelHeight), budget: 1_000_000) != nil else {
+            innerHighlightMask.contents = nil
+            edgeMaskKey = nil
+            return
+        }
+        let key = EdgeMaskKey(pixelWidth: Int(pixelWidth), pixelHeight: Int(pixelHeight),
+            radiusInPixels: max(0, Int((borderRadius * maskScale).rounded())))
         if key != edgeMaskKey {
             innerHighlightMask.contents = makeEdgeDistanceMask(
                 pixelWidth: key.pixelWidth,
                 pixelHeight: key.pixelHeight,
                 radiusInPixels: key.radiusInPixels,
-                backingScale: backingScale
+                backingScale: maskScale
             )
             edgeMaskKey = key
         }

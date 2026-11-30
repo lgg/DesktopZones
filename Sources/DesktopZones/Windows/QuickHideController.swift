@@ -9,6 +9,7 @@ final class QuickHideController {
     private let wallpaperProvider = WallpaperProvider()
     private var coverWindows: [DesktopOverlayWindow] = []
     private var monitor: Any?
+    private var gesture = DesktopDoubleClickState()
     private let defaults: UserDefaults
     private let enabledKey = "DesktopZonesDoubleClickQuickHide"
     var fallback: QuickHideFallback = .refuse
@@ -76,6 +77,7 @@ final class QuickHideController {
             window.contentView = cover
             coverWindows.append(window)
         }
+        gesture.reset()
         coverWindows.forEach { $0.orderFrontRegardless() }
         onVisibilityChanged?(true)
         return true
@@ -85,6 +87,7 @@ final class QuickHideController {
         guard isHidden else { return }
         coverWindows.forEach { $0.orderOut(nil) }
         coverWindows.removeAll()
+        gesture.reset()
         onVisibilityChanged?(false)
     }
 
@@ -95,7 +98,7 @@ final class QuickHideController {
 
     private func startMonitor() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             MainActor.assumeIsolated {
                 self?.handle(event)
             }
@@ -105,28 +108,45 @@ final class QuickHideController {
     private func stopMonitor() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        gesture.reset()
     }
 
     private func handle(_ event: NSEvent) {
-        guard !isHidden, canHide?() == true else { return }
+        guard !isHidden, canHide?() == true else { gesture.reset(); return }
         guard AXIsProcessTrusted() else { stopMonitor(); onGestureUnavailable?(); return }
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
-        guard QuickHidePolicy.acceptsClick(count: event.clickCount,
-            modified: !event.modifierFlags.intersection(modifiers).isEmpty),
-              let point = event.cgEvent?.location else { return }
-        guard FinderDesktopHit.at(point)?.isEmptyDesktop == true else { return }
-        _ = toggle()
+        let modified = !event.modifierFlags.intersection(modifiers).isEmpty
+        guard let point = event.cgEvent?.location else { gesture.reset(); return }
+        switch event.type {
+        case .leftMouseDown:
+            let empty = !modified && (event.clickCount == 1 || event.clickCount == 2) &&
+                FinderDesktopHit.at(point)?.isEmptyDesktop == true
+            gesture.down(count: event.clickCount, point: point, eligible: empty)
+        case .leftMouseDragged:
+            gesture.reset()
+        case .leftMouseUp:
+            let empty = !modified && gesture.hasPendingPress && FinderDesktopHit.at(point)?.isEmptyDesktop == true
+            if gesture.up(count: event.clickCount, point: point, eligible: empty) { _ = toggle() }
+        default: gesture.reset()
+        }
     }
 
 }
 
 private final class QuickHideCoverView: NSImageView {
     var onDoubleClick: (() -> Void)?
+    private var gesture = DesktopDoubleClickState()
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
+        gesture.down(count: event.clickCount, point: event.locationInWindow,
+            eligible: event.modifierFlags.intersection(modifiers).isEmpty)
+    }
+    override func mouseDragged(with event: NSEvent) { gesture.reset() }
     override func mouseUp(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
-        if QuickHidePolicy.acceptsClick(count: event.clickCount,
-            modified: !event.modifierFlags.intersection(modifiers).isEmpty) {
+        if gesture.up(count: event.clickCount, point: event.locationInWindow,
+            eligible: event.modifierFlags.intersection(modifiers).isEmpty) {
             onDoubleClick?()
         }
     }
