@@ -91,3 +91,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Exercise large Finder selections, slow preflight and slow verification. Confirm the shared elapsed budget refuses subsequent work and preserves the journal after any possible write. Check that temporary unavailable/unverified Finder objects do not archive Undo; a confirmed moved icon can still invalidate Undo. Verify AppleScript syntax on the supported SDK before enabling native operations.
 
 - Change the catalog independently during profile removal; both profiles must survive. Switch monitors during a Finder read and verify automatic profile restoration occurs only after idle. Check registration conflict for a new shortcut with a previously active one. Verify no coordinate writes occur while unrelated modal settings/diagnostics are open.
+
+- Verify oriented JPEG, PNG and single/multi-frame HEIC/TIFF sources, and compare blur on Retina/non-Retina and downsampled screens. Multi-frame sources must refuse the static Quick Hide cover unless the explicitly chosen solid fallback is used. Measure source decoding and CoreImage memory on large images; no runtime claim yet.

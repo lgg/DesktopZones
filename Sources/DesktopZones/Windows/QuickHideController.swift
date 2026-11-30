@@ -68,8 +68,8 @@ final class QuickHideController {
         var remainingPixels = 32_000_000
         for screen in screens {
             let snapshot: WallpaperSnapshot?
-            if let url = NSWorkspace.shared.desktopImageURL(for: screen), WallpaperProvider.isStaticImage(url),
-               let loaded = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale)), loaded.staticImage,
+            if let url = NSWorkspace.shared.desktopImageURL(for: screen),
+               let loaded = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale), requireStatic: true), loaded.staticImage,
                loaded.sourceURL == url, let source = loaded.sourceState,
                WallpaperSourceState.read(for: screen) == source {
                 snapshot = loaded

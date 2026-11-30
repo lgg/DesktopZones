@@ -104,10 +104,38 @@ enum WallpaperLayout {
 final class WallpaperProvider {
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
 
-    static func isStaticImage(_ url: URL) -> Bool {
-        guard ["jpg", "jpeg", "png", "tiff", "tif", "bmp", "heic", "heif"].contains(url.pathExtension.lowercased()),
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
-        return CGImageSourceGetCount(source) == 1
+    struct DecodedFrame {
+        let image: CGImage
+        let staticImage: Bool
+    }
+
+    /// Decode exactly one bounded ImageIO frame. NSImage may create multiple
+    /// representations from a multi-frame source; that is unnecessary here.
+    static func decodeFrame(at url: URL, requireStatic: Bool = false) -> DecodedFrame? {
+        guard url.isFileURL,
+              let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let fileSize = values.fileSize, fileSize > 0, fileSize <= 512 * 1024 * 1024,
+              let source = CGImageSourceCreateWithURL(url as CFURL,
+                [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        let count = CGImageSourceGetCount(source)
+        guard (1...256).contains(count) else { return nil }
+        let staticImage = count == 1 &&
+            ["jpg", "jpeg", "png", "tiff", "tif", "bmp", "heic", "heif"].contains(url.pathExtension.lowercased())
+        guard !requireStatic || staticImage,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+              let width = properties[kCGImagePropertyPixelWidth as String] as? NSNumber,
+              let height = properties[kCGImagePropertyPixelHeight as String] as? NSNumber,
+              QuickHidePolicy.rasterCost(width: width.doubleValue, height: height.doubleValue, budget: 64_000_000) != nil else { return nil }
+        // Keep original pixel dimensions but respect EXIF orientation.
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width.intValue, height.intValue),
+            kCGImageSourceShouldCacheImmediately: true,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              QuickHidePolicy.rasterCost(width: Double(image.width), height: Double(image.height), budget: 64_000_000) != nil else { return nil }
+        return DecodedFrame(image: image, staticImage: staticImage)
     }
 
     func coverCrop(snapshot: WallpaperSnapshot, zone: Zone) -> CGImage? {
@@ -127,35 +155,18 @@ final class WallpaperProvider {
         return snapshot.image.cropping(to: crop)
     }
 
-    func load(for screen: NSScreen, scaleLimit: CGFloat = 1) -> WallpaperSnapshot? {
+    func load(for screen: NSScreen, scaleLimit: CGFloat = 1, requireStatic: Bool = false) -> WallpaperSnapshot? {
         guard let state = WallpaperSourceState.read(for: screen),
               FileManager.default.isReadableFile(atPath: state.url.path) else {
             NSLog("Desktop Zones could not access the current wallpaper file")
             return nil
         }
         let url = state.url
-        // Inspect dimensions before asking AppKit to decode an arbitrarily large wallpaper.
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
-              let width = properties[kCGImagePropertyPixelWidth as String] as? NSNumber,
-              let height = properties[kCGImagePropertyPixelHeight as String] as? NSNumber,
-              QuickHidePolicy.rasterCost(width: width.doubleValue, height: height.doubleValue, budget: 64_000_000) != nil,
-              let sourceImage = NSImage(contentsOf: url) else {
-            NSLog("Desktop Zones could not decode wallpaper within the source image budget")
+        guard let decoded = Self.decodeFrame(at: url, requireStatic: requireStatic) else {
+            NSLog("Desktop Zones could not decode a bounded wallpaper frame")
             return nil
         }
-
-        var proposedRect = NSRect(origin: .zero, size: sourceImage.size)
-        guard let sourceCGImage = sourceImage.cgImage(
-            forProposedRect: &proposedRect,
-            context: nil,
-            hints: nil
-        ) else {
-            NSLog("Desktop Zones could not create a wallpaper CGImage")
-            return nil
-        }
-
-        guard QuickHidePolicy.rasterCost(width: Double(sourceCGImage.width), height: Double(sourceCGImage.height), budget: 64_000_000) != nil else { return nil }
+        let sourceCGImage = decoded.image
         let viewportSize = screen.frame.size
         let backingScale = screen.backingScaleFactor * min(max(scaleLimit, 0.05), 1)
         let scaling = state.scaling
@@ -180,13 +191,12 @@ final class WallpaperProvider {
             return nil
         }
 
-        let staticImage = Self.isStaticImage(url)
         guard WallpaperSourceState.read(for: screen) == state else { return nil }
         return WallpaperSnapshot(
             image: rendered,
             viewportSize: viewportSize,
             backingScale: backingScale,
-            sourceURL: url, sourceState: state, staticImage: staticImage
+            sourceURL: url, sourceState: state, staticImage: decoded.staticImage
         )
     }
 
@@ -198,8 +208,10 @@ final class WallpaperProvider {
     ) -> [String: CGImage] {
         guard pixelBudget > 0, !zones.isEmpty else { return [:] }
         let parameters = WallpaperGlassParameters(settings: settings)
-        let colorSpace = snapshot.image.colorSpace
-            ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        let scaleX = CGFloat(snapshot.image.width) / snapshot.viewportSize.width
+        let scaleY = CGFloat(snapshot.image.height) / snapshot.viewportSize.height
+        guard scaleX.isFinite, scaleY.isFinite, scaleX > 0, scaleY > 0,
+              let colorSpace = snapshot.image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) else { return [:] }
         let baseImage = CIImage(
             cgImage: snapshot.image,
             options: [.colorSpace: colorSpace]
@@ -207,7 +219,7 @@ final class WallpaperProvider {
         let styledImage = baseImage
             .clampedToExtent()
             .applyingFilter("CIGaussianBlur", parameters: [
-                kCIInputRadiusKey: parameters.blurRadius,
+                kCIInputRadiusKey: parameters.blurRadius * min(scaleX, scaleY),
             ])
             .applyingFilter("CIColorControls", parameters: [
                 kCIInputSaturationKey: parameters.saturation,
@@ -216,8 +228,6 @@ final class WallpaperProvider {
             ])
             .cropped(to: baseImage.extent)
 
-        let scaleX = CGFloat(snapshot.image.width) / snapshot.viewportSize.width
-        let scaleY = CGFloat(snapshot.image.height) / snapshot.viewportSize.height
         var result: [String: CGImage] = [:]
         for zone in zones {
             let cropRect = CGRect(
@@ -260,10 +270,9 @@ final class WallpaperProvider {
         let pixelWidth = Int(width)
         let pixelHeight = Int(height)
         let sourceColorSpace = sourceImage.colorSpace
-        let colorSpace = sourceColorSpace?.model == .rgb
-            ? sourceColorSpace!
-            : CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let cgContext = CGContext(
+        guard let colorSpace = (sourceColorSpace?.model == .rgb ? sourceColorSpace : nil)
+            ?? CGColorSpace(name: CGColorSpace.sRGB),
+              let cgContext = CGContext(
             data: nil,
             width: pixelWidth,
             height: pixelHeight,

@@ -157,3 +157,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Profile and settings lifecycle audit
 - Profile removal verifies the exact catalog bytes within the mutation, not only the selected entry. Deferred topology restoration is revisited after a Finder transaction drains. Coordinate authorization rejects unrelated modal windows. General settings validate all selections before updating and restore the prior shortcut if registration of the new one fails. Rejected geometry/name mutations no longer schedule a save that would erase their error. Added source regression for stale catalog removal. No tests run.
+
+### Wallpaper decode and Retina rendering review
+- Wallpaper images now use one bounded ImageIO frame with orientation transform rather than decoding all NSImage representations. The static-cover path rejects multiple frames before raster decoding. Source file size, frame count and raster dimensions are bounded, and blur is scaled from logical points to actual raster pixels for mixed Retina displays. Added PNG and multi-frame TIFF fixture sources. Static classification remains a conservative file heuristic, not a proof of dynamic desktop behavior; tests are unexecuted.

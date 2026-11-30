@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import Darwin
+import ImageIO
 
 @main
 enum DesktopZonesSelfTest {
@@ -662,6 +663,7 @@ enum DesktopZonesSelfTest {
         require(absentGlass.saturation == fullGlass.saturation, "presence does not change color")
         testWallpaperLayout()
         testWallpaperRendering()
+        try testWallpaperFrameDecoding()
         try testSingleInstanceGuard()
         try testLaunchAgentConfiguration()
 
@@ -1299,6 +1301,39 @@ enum DesktopZonesSelfTest {
             allowsClipping: true
         )
         require(stretch == CGRect(origin: .zero, size: viewport), "wallpaper stretch")
+    }
+
+    @MainActor
+    private static func testWallpaperFrameDecoding() throws {
+        try withTemporaryLayout { url in
+            guard let context = CGContext(data: nil, width: 32, height: 16,
+                bitsPerComponent: 8, bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let image = context.makeImage() else {
+                require(false, "wallpaper fixture image created"); return
+            }
+            let png = url.deletingLastPathComponent().appendingPathComponent("wallpaper.png")
+            guard let pngWriter = CGImageDestinationCreateWithURL(png as CFURL, "public.png" as CFString, 1, nil) else {
+                require(false, "PNG fixture writer"); return
+            }
+            CGImageDestinationAddImage(pngWriter, image, nil)
+            require(CGImageDestinationFinalize(pngWriter), "PNG fixture finalized")
+            let decoded = WallpaperProvider.decodeFrame(at: png, requireStatic: true)
+            require(decoded?.staticImage == true && decoded?.image.width == 32 && decoded?.image.height == 16,
+                "single bounded static frame retains dimensions")
+            let tiff = url.deletingLastPathComponent().appendingPathComponent("multiple.tiff")
+            guard let tiffWriter = CGImageDestinationCreateWithURL(tiff as CFURL, "public.tiff" as CFString, 2, nil) else {
+                require(false, "TIFF fixture writer"); return
+            }
+            CGImageDestinationAddImage(tiffWriter, image, nil)
+            CGImageDestinationAddImage(tiffWriter, image, nil)
+            require(CGImageDestinationFinalize(tiffWriter), "multi-frame TIFF fixture finalized")
+            require(WallpaperProvider.decodeFrame(at: tiff, requireStatic: true) == nil,
+                "multi-frame wallpaper cannot become static hide cover")
+            let firstFrame = WallpaperProvider.decodeFrame(at: tiff)
+            require(firstFrame?.staticImage == false && firstFrame?.image.width == 32,
+                "glass can decode a single bounded nonstatic frame")
+        }
     }
 
     @MainActor
