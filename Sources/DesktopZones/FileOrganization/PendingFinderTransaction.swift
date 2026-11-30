@@ -11,7 +11,8 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
               document.isValidForWrites, previousUndo?.isValidForWrites ?? true else { return false }
         if action == "UNDO", let previousUndo {
             return previousUndo.items == originalUndoItems && compatibleUndoTopology(previousUndo) &&
-                previousUndo.groupChange?.reversed == document.groupChange
+                previousUndo.groupChange?.reversed == document.groupChange &&
+                previousUndo.iconMetrics == document.iconMetrics
         }
         if action == "UNDO", document.groupChange != nil { return false }
         return true
@@ -58,7 +59,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
             }
             if actual != item.originalPosition {
                 guard !observed.contains(where: {
-                    !affected.contains($0.name) && FileArrangementPlanner.positionsOverlap($0.position, item.originalPosition)
+                    !affected.contains($0.name) && FileArrangementPlanner.positionsOverlap($0.position, item.originalPosition, metrics: document.iconMetrics ?? .baseline)
                 }) else {
                     throw PersistentMembershipError.conflict(["Recovery target is occupied: \(item.name)"])
                 }

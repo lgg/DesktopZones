@@ -364,7 +364,7 @@ final class FileOrganizationController {
                 zones: zones,
                 observedItems: observed.outsideItems,
                 finderItemCount: observed.finderItemCount,
-                failures: observed.failures
+                failures: observed.failures, iconMetrics: observed.iconMetrics
             )
             let preview = FileArrangementPlanner.plan(
                 snapshot,
@@ -385,7 +385,7 @@ final class FileOrganizationController {
             try ensureCurrent(zones)
             let latest = try requireEnabledScan(zones: [])
             let refreshed = try session.retarget(zones: zones, observedItems: latest.outsideItems,
-                finderItemCount: latest.finderItemCount, failures: latest.failures)
+                finderItemCount: latest.finderItemCount, failures: latest.failures, iconMetrics: latest.iconMetrics)
             let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
             guard refreshedPreview == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
             let result = try executor.apply(refreshedPreview, expectedIdentities: reflowIdentities)

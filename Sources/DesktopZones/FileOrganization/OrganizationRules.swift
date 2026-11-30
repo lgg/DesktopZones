@@ -62,7 +62,7 @@ enum OrganizationRules {
         }
         return FileArrangementPlanner.plan(FileMembershipSnapshot(finderItemCount: items.count,
             memberships: [ZoneFileMembership(zone: targetGeometry, items: members)],
-            outsideItems: remaining, failures: []), groupByType: groupByType)
+            outsideItems: remaining, failures: [], iconMetrics: snapshot.iconMetrics), groupByType: groupByType)
     }
 
     /// The first configured matching zone wins. Exclusions are global vetoes.
@@ -119,7 +119,7 @@ enum OrganizationRules {
         let targetSnapshot = FileMembershipSnapshot(finderItemCount: snapshot.finderItemCount,
             memberships: targets.map { g in
                 ZoneFileMembership(zone: g, items: buckets[g.id] ?? [])
-            }, outsideItems: remaining, failures: [])
+            }, outsideItems: remaining, failures: [], iconMetrics: snapshot.iconMetrics)
         return FileArrangementPlanner.plan(targetSnapshot, groupByType: groupByType)
     }
 }

@@ -80,12 +80,30 @@ struct ZoneFileMembership: Equatable, Sendable {
     let items: [FinderDesktopEntry]
 }
 
+/// Conservative estimate of the desktop icon and its label, in logical points.
+struct FinderIconMetrics: Codable, Equatable, Sendable {
+    let iconSize: Int
+    let textSize: Int
+    let labelsBelow: Bool
+    let showsInfo: Bool
+    let freeArrangement: Bool
+
+    static let baseline = Self(iconSize: 48, textSize: 12, labelsBelow: true, showsInfo: false, freeArrangement: true)
+
+    var isValid: Bool { (16...512).contains(iconSize) && (8...32).contains(textSize) }
+    var supportsCoordinateWrites: Bool { isValid && labelsBelow && freeArrangement }
+    var width: CGFloat { max(80, CGFloat(iconSize) + 8, CGFloat(textSize) * 6) }
+    var height: CGFloat { max(80, CGFloat(iconSize) + CGFloat(textSize) * (showsInfo ? 4 : 2) + 8) }
+    var anchor: CGFloat { max(25, CGFloat(iconSize) / 2 + 1) }
+}
+
 struct FileMembershipSnapshot: Equatable, Sendable {
     let finderItemCount: Int
     let memberships: [ZoneFileMembership]
     let outsideItems: [FinderDesktopEntry]
     let failures: [String]
     var selectedNames: Set<String>? = nil
+    var iconMetrics: FinderIconMetrics? = nil
 
     var allItems: [FinderDesktopEntry] { memberships.flatMap(\.items) + outsideItems }
 
@@ -189,7 +207,8 @@ struct ResizeReflowSession: Equatable, Sendable {
         zones: [Zone],
         observedItems: [FinderDesktopEntry],
         finderItemCount: Int,
-        failures: [String]
+        failures: [String],
+        iconMetrics: FinderIconMetrics? = nil
     ) throws -> FileMembershipSnapshot {
         let geometries = zones.map(FileZoneGeometry.init)
         guard failures.isEmpty, observedItems.count == finderItemCount,
@@ -233,7 +252,7 @@ struct ResizeReflowSession: Equatable, Sendable {
             finderItemCount: finderItemCount,
             memberships: retained,
             outsideItems: FinderMembershipService.rowMajorSorted(outside),
-            failures: failures
+            failures: failures, iconMetrics: iconMetrics
         )
     }
 }
@@ -243,6 +262,8 @@ final class FinderMembershipService {
     static let scanScript = """
     with timeout of 5 seconds
     tell application "Finder"
+        set viewOptions to icon view options of container window of desktop
+        set metricsBefore to {icon size of viewOptions, text size of viewOptions, (label position of viewOptions is equal to bottom), shows item info of viewOptions, (arrangement of viewOptions is equal to (not arranged))}
         set itemNames to name of every item of desktop
         set resultRows to {}
         set failureRows to {}
@@ -272,7 +293,10 @@ final class FinderMembershipService {
                 set end of failureRows to {itemName, errorNumber, errorMessage}
             end try
         end repeat
-        return {count of itemNames, resultRows, failureRows}
+        set viewOptions to icon view options of container window of desktop
+        set metricsAfter to {icon size of viewOptions, text size of viewOptions, (label position of viewOptions is equal to bottom), shows item info of viewOptions, (arrangement of viewOptions is equal to (not arranged))}
+        if metricsBefore is not equal to metricsAfter then error "Finder desktop view options changed during scan." number 7208
+        return {count of itemNames, resultRows, failureRows, metricsBefore}
     end tell
     end timeout
     """
@@ -293,10 +317,10 @@ final class FinderMembershipService {
             set end of selectedURLsAfter to (URL of (contents of selectedItem)) as text
         end repeat
         if selectedURLsBefore is not equal to selectedURLsAfter then error "Finder selection changed during scan." number 7206
-        return {count of itemNames, resultRows, failureRows, selectedURLsBefore}
+        return {count of itemNames, resultRows, failureRows, metricsBefore, selectedURLsBefore}
         """
         return scanScript.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)
-            .replacingOccurrences(of: "return {count of itemNames, resultRows, failureRows}", with: selectionAfter)
+            .replacingOccurrences(of: "return {count of itemNames, resultRows, failureRows, metricsBefore}", with: selectionAfter)
     }
 
     static func runningFinderPID() throws -> pid_t {
@@ -322,12 +346,14 @@ final class FinderMembershipService {
         }
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         let decoded = try Self.decode(descriptor, desktop: desktop)
+        guard let metrics = decoded.iconMetrics, metrics.isValid else { throw FileOrganizationError.malformedFinderResult }
         var snapshot = Self.assign(
             items: decoded.items,
             finderItemCount: decoded.totalCount,
             failures: decoded.failures,
             zones: zones.map(FileZoneGeometry.init)
         )
+        snapshot.iconMetrics = metrics
         if includeSelection {
             guard let urls = decoded.selectedURLs else { throw FileOrganizationError.malformedFinderResult }
             snapshot.selectedNames = Self.selectedNames(urls: urls, items: decoded.items)
@@ -362,9 +388,9 @@ final class FinderMembershipService {
 
     static func decode(
         _ descriptor: NSAppleEventDescriptor, desktop: URL? = nil
-    ) throws -> (totalCount: Int, items: [FinderDesktopEntry], failures: [String], selectedURLs: [String]?) {
+    ) throws -> (totalCount: Int, items: [FinderDesktopEntry], failures: [String], selectedURLs: [String]?, iconMetrics: FinderIconMetrics?) {
         guard descriptor.descriptorType == typeAEList,
-              [3, 4].contains(descriptor.numberOfItems),
+              (3...5).contains(descriptor.numberOfItems),
               let countDescriptor = descriptor.atIndex(1),
               let rowsDescriptor = descriptor.atIndex(2),
               let failuresDescriptor = descriptor.atIndex(3),
@@ -410,9 +436,22 @@ final class FinderMembershipService {
         }
         guard items.count + failures.count == total,
               Set(items.map(\.name)).count == items.count else { throw FileOrganizationError.malformedFinderResult }
+        var metrics: FinderIconMetrics? = nil
+        if descriptor.numberOfItems >= 4 {
+            guard let view = descriptor.atIndex(4), view.descriptorType == typeAEList, view.numberOfItems == 5,
+                  let icon = view.atIndex(1).flatMap(integer), let text = view.atIndex(2).flatMap(integer),
+                  let below = view.atIndex(3), let info = view.atIndex(4), let free = view.atIndex(5),
+                  [below, info, free].allSatisfy({ [typeBoolean, typeTrue, typeFalse].contains($0.descriptorType) }) else {
+                throw FileOrganizationError.malformedFinderResult
+            }
+            let decoded = FinderIconMetrics(iconSize: icon, textSize: text, labelsBelow: below.booleanValue,
+                showsInfo: info.booleanValue, freeArrangement: free.booleanValue)
+            guard decoded.isValid else { throw FileOrganizationError.malformedFinderResult }
+            metrics = decoded
+        }
         var selectedURLs: [String]? = nil
-        if descriptor.numberOfItems == 4 {
-            guard let selection = descriptor.atIndex(4), selection.descriptorType == typeAEList,
+        if descriptor.numberOfItems == 5 {
+            guard let selection = descriptor.atIndex(5), selection.descriptorType == typeAEList,
                   selection.numberOfItems <= total else { throw FileOrganizationError.malformedFinderResult }
             var urls: [String] = []
             if selection.numberOfItems > 0 {
@@ -425,7 +464,7 @@ final class FinderMembershipService {
             }
             selectedURLs = urls
         }
-        return (total, items, failures, selectedURLs)
+        return (total, items, failures, selectedURLs, metrics)
     }
 
     static func assign(
@@ -525,6 +564,7 @@ struct FileArrangementPreview: Equatable, Sendable {
     let zonePlans: [ZoneFileArrangement]
     let warnings: [String]
     let typeGroupingEnabled: Bool
+    var iconMetrics: FinderIconMetrics? = nil
 
     var moves: [PlannedFinderMove] { zonePlans.flatMap(\.moves) }
 
@@ -559,10 +599,10 @@ enum FileArrangementPlanner {
     static let finderAnchorFromVisualTop: CGFloat = 25
     static let minimumVisualGap: CGFloat = 12
 
-    static func positionsOverlap(_ a: [Int], _ b: [Int]) -> Bool {
-        guard a.count == 2, b.count == 2 else { return true }
-        return abs(Double(a[0]) - Double(b[0])) < Double(visualFootprintWidth) &&
-            abs(Double(a[1]) - Double(b[1])) < Double(visualFootprintHeight)
+    static func positionsOverlap(_ a: [Int], _ b: [Int], metrics: FinderIconMetrics = .baseline) -> Bool {
+        guard a.count == 2, b.count == 2, metrics.isValid else { return true }
+        return abs(Double(a[0]) - Double(b[0])) < Double(metrics.width) &&
+            abs(Double(a[1]) - Double(b[1])) < Double(metrics.height)
     }
 
     static func plan(
@@ -571,6 +611,15 @@ enum FileArrangementPlanner {
     ) -> FileArrangementPreview {
         var plans: [ZoneFileArrangement] = []
         var warnings: [String] = []
+        let metrics = snapshot.iconMetrics ?? .baseline
+        guard metrics.supportsCoordinateWrites else {
+            return FileArrangementPreview(zonePlans: [],
+                warnings: ["Finder requires Sort By None and labels below icons for verified arrangement."],
+                typeGroupingEnabled: groupByType, iconMetrics: snapshot.iconMetrics)
+        }
+        let visualFootprintWidth = metrics.width
+        let visualFootprintHeight = metrics.height
+        let finderAnchorFromVisualTop = metrics.anchor
         if !snapshot.failures.isEmpty {
             warnings.append("Finder position failures must be resolved before Apply.")
         }
@@ -684,10 +733,10 @@ enum FileArrangementPlanner {
         }
         let moves = plans.flatMap(\.moves)
         for (index, move) in moves.enumerated() {
-            if snapshot.outsideItems.contains(where: { positionsOverlap($0.position, move.targetPosition) }) {
+            if snapshot.outsideItems.contains(where: { positionsOverlap($0.position, move.targetPosition, metrics: metrics) }) {
                 warnings.append("Target is near an unrelated icon: \(move.name)")
             }
-            if moves.dropFirst(index + 1).contains(where: { positionsOverlap($0.targetPosition, move.targetPosition) }) {
+            if moves.dropFirst(index + 1).contains(where: { positionsOverlap($0.targetPosition, move.targetPosition, metrics: metrics) }) {
                 warnings.append("Planned icon footprints overlap: \(move.name)")
             }
         }
@@ -700,7 +749,7 @@ enum FileArrangementPlanner {
         return FileArrangementPreview(
             zonePlans: plans,
             warnings: warnings,
-            typeGroupingEnabled: groupByType
+            typeGroupingEnabled: groupByType, iconMetrics: snapshot.iconMetrics
         )
     }
 

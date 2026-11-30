@@ -734,10 +734,21 @@ enum DesktopZonesSelfTest {
         require(FinderMembershipService.selectedNames(urls: [direct], items: actual.items) == ["test.txt"], "exact selected Finder URL matches direct item")
         require(FinderMembershipService.selectedNames(urls: [direct, direct], items: actual.items) == nil, "ambiguous duplicate selection rejected")
         require(FinderMembershipService.selectedNames(urls: ["file:///Volumes/test.txt"], items: actual.items) == nil, "external Finder selection rejected")
+        let metricsDescriptor = list([NSAppleEventDescriptor(int32: 96), NSAppleEventDescriptor(int32: 14),
+            NSAppleEventDescriptor(boolean: true), NSAppleEventDescriptor(boolean: false), NSAppleEventDescriptor(boolean: true)])
         let selectedScan = list([NSAppleEventDescriptor(int32: 1), list([scanRow]), list([]),
-            list([NSAppleEventDescriptor(string: direct)])])
+            metricsDescriptor, list([NSAppleEventDescriptor(string: direct)])])
         let selectedDecoded = try FinderMembershipService.decode(selectedScan, desktop: desktop)
         require(selectedDecoded.selectedURLs == [direct], "selected URL list decoded")
+        require(selectedDecoded.iconMetrics?.iconSize == 96 && selectedDecoded.iconMetrics?.textSize == 14, "actual Finder view metrics decoded")
+        let largeMetrics = FinderIconMetrics(iconSize: 128, textSize: 16, labelsBelow: true, showsInfo: true, freeArrangement: true)
+        require(largeMetrics.width > FinderIconMetrics.baseline.width && largeMetrics.height > FinderIconMetrics.baseline.height,
+            "large icon and info labels expand estimated footprint")
+        require(FileArrangementPlanner.positionsOverlap([0, 0], [100, 0], metrics: largeMetrics), "large icons use wider collision distance")
+        require(!FileArrangementPlanner.positionsOverlap([0, 0], [100, 0]), "baseline does not need large spacing")
+        let sorted = FinderIconMetrics(iconSize: 48, textSize: 12, labelsBelow: true, showsInfo: false, freeArrangement: false)
+        let unsupported = FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: [], iconMetrics: sorted)
+        require(!FileArrangementPlanner.plan(unsupported).warnings.isEmpty, "sorted Finder blocks coordinate planning")
         let malformedScan = list([NSAppleEventDescriptor(int32: 0), name, list([])])
         do { _ = try FinderMembershipService.decode(malformedScan); require(false, "non-list scan rows rejected") }
         catch {}

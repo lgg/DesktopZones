@@ -16,6 +16,7 @@ struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
     let items: [FileArrangementUndoItem]
     var topology: LayoutTopology? = nil
     var groupChange: PersistentGroupTransition? = nil
+    var iconMetrics: FinderIconMetrics? = nil
 
     var isValidForWrites: Bool {
         let identities = items.compactMap(\.identity)
@@ -23,6 +24,7 @@ struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
             Set(items.map(\.name)).count == items.count && identities.count == items.count &&
             Set(identities).count == identities.count && (topology?.isValid ?? true) &&
             (groupChange?.isValid(for: Set(identities)) ?? true) &&
+            (iconMetrics?.isValid ?? true) &&
             items.allSatisfy { PersistentMembershipStore.isSafeName($0.name) &&
                 $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
                 ($0.originalPosition + $0.targetPosition).allSatisfy { Int32(exactly: $0) != nil } }
@@ -151,7 +153,7 @@ final class FileArrangementExecutor {
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
         if !moves.isEmpty {
-            _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology) {
+            _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: transaction.document.iconMetrics) {
                 try self.requireUndoBytes(expectedUndo)
                 guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let change = transaction.document.groupChange { try self.groupStore.requireTransitionEndpoint(change) }
@@ -229,7 +231,7 @@ final class FileArrangementExecutor {
               items.allSatisfy({ !$0.name.isEmpty && $0.originalPosition.count == 2 && $0.targetPosition.count == 2 }) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
-        try preflight(items: items, topology: topology, action: "ARRANGE")
+        let verified = try preflight(items: items, topology: topology, action: "ARRANGE", expectedMetrics: preview.iconMetrics)
         if let groupChange {
             guard groupChange.isValid(for: Set(expectedIdentities.values)) else { throw FileOrganizationError.invalidUndoSnapshot }
             try groupStore.requireTransitionSource(groupChange)
@@ -259,14 +261,14 @@ final class FileArrangementExecutor {
         let document = FileArrangementUndoDocument(
             version: FileArrangementUndoDocument.currentVersion,
             createdAt: ISO8601DateFormatter().string(from: Date()),
-            items: items, topology: topology, groupChange: groupChange)
+            items: items, topology: topology, groupChange: groupChange, iconMetrics: verified.metrics)
         let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE", document: document, previousUndo: previousUndo)
         try requireUndoBytes(expectedUndoBytes)
         if let groupChange { try groupStore.requireTransitionSource(groupChange) }
         let journal = try writePending(transaction)
         do {
             try requireUndoBytes(expectedUndoBytes)
-            let result = try execute(items: items, action: "ARRANGE", topology: topology) {
+            let result = try execute(items: items, action: "ARRANGE", topology: topology, expectedMetrics: document.iconMetrics) {
                 try self.requireUndoBytes(expectedUndoBytes)
                 guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let groupChange { try self.groupStore.requireTransitionSource(groupChange) }
@@ -324,8 +326,8 @@ final class FileArrangementExecutor {
         }
         let pending = FileArrangementUndoDocument(version: document.version,
             createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: baseline,
-            groupChange: document.groupChange?.reversed)
-        try preflight(items: reversed, topology: pending.topology, action: "UNDO")
+            groupChange: document.groupChange?.reversed, iconMetrics: document.iconMetrics)
+        try preflight(items: reversed, topology: pending.topology, action: "UNDO", expectedMetrics: document.iconMetrics)
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         let transaction = PendingFinderTransaction(version: 1, action: "UNDO", document: pending, previousUndo: document)
         try requireUndoBytes(baselineBytes)
@@ -333,7 +335,7 @@ final class FileArrangementExecutor {
         let journal = try writePending(transaction)
         do {
             try requireUndoBytes(baselineBytes)
-            let result = try execute(items: reversed, action: "UNDO", topology: pending.topology) {
+            let result = try execute(items: reversed, action: "UNDO", topology: pending.topology, expectedMetrics: pending.iconMetrics) {
                 try self.requireUndoBytes(baselineBytes)
                 guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let change = pending.groupChange { try self.groupStore.requireTransitionSource(change) }
@@ -423,18 +425,25 @@ final class FileArrangementExecutor {
     private struct VerifiedPreflight {
         let urls: [String: String]
         let entries: [FinderDesktopEntry]
+        let metrics: FinderIconMetrics
     }
 
     @discardableResult
-    private func preflight(items: [FileArrangementUndoItem], topology: LayoutTopology?, action: String) throws -> VerifiedPreflight {
+    private func preflight(items: [FileArrangementUndoItem], topology: LayoutTopology?, action: String,
+                           expectedMetrics: FinderIconMetrics? = nil) throws -> VerifiedPreflight {
         try checkedTopology(topology)
         try verifyIdentities(items)
         let snapshot = try FinderMembershipService().scan(zones: [])
         guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
+        guard let metrics = snapshot.iconMetrics, metrics.isValid,
+              expectedMetrics == nil || expectedMetrics == metrics,
+              metrics.supportsCoordinateWrites || items.allSatisfy({ $0.originalPosition == $0.targetPosition }) else {
+            throw PersistentMembershipError.conflict(["Finder icon appearance or arrangement changed. Restore the original view options before continuing."])
+        }
         let warnings = Self.positionConflicts(items: items, observed: snapshot.outsideItems, topology: topology,
-            checkTargetOverlap: action == "ARRANGE")
+            checkTargetOverlap: action == "ARRANGE", metrics: metrics)
         guard warnings.isEmpty else { throw FileOrganizationError.unsafePreview(warnings) }
         let affected = Set(items.map(\.name))
         let verified = snapshot.outsideItems.filter { affected.contains($0.name) }
@@ -445,11 +454,12 @@ final class FileArrangementExecutor {
         try verifyIdentities(items)
         return VerifiedPreflight(urls: Dictionary(uniqueKeysWithValues: verified.compactMap { item in
             item.finderURL.map { (item.name, $0) }
-        }), entries: snapshot.outsideItems)
+        }), entries: snapshot.outsideItems, metrics: metrics)
     }
 
     static func positionConflicts(items: [FileArrangementUndoItem], observed: [FinderDesktopEntry],
-                                  topology: LayoutTopology?, checkTargetOverlap: Bool) -> [String] {
+                                  topology: LayoutTopology?, checkTargetOverlap: Bool,
+                                  metrics: FinderIconMetrics = .baseline) -> [String] {
         guard !items.isEmpty, Set(items.map(\.name)).count == items.count,
               Set(observed.map(\.name)).count == observed.count,
               items.allSatisfy({ $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
@@ -464,10 +474,10 @@ final class FileArrangementExecutor {
             if let topology, !FinderCoordinateMapper.accepts(position: item.targetPosition, topology: topology) {
                 issues.append("Target is outside connected displays: " + item.name)
             }
-            if untouched.contains(where: { FileArrangementPlanner.positionsOverlap($0.position, item.targetPosition) }) {
+            if untouched.contains(where: { FileArrangementPlanner.positionsOverlap($0.position, item.targetPosition, metrics: metrics) }) {
                 issues.append("Target is near an unrelated icon: " + item.name)
             }
-            if checkTargetOverlap, items.dropFirst(index + 1).contains(where: { FileArrangementPlanner.positionsOverlap($0.targetPosition, item.targetPosition) }) {
+            if checkTargetOverlap, items.dropFirst(index + 1).contains(where: { FileArrangementPlanner.positionsOverlap($0.targetPosition, item.targetPosition, metrics: metrics) }) {
                 issues.append("Planned icon footprints overlap: " + item.name)
             }
         }
@@ -478,16 +488,17 @@ final class FileArrangementExecutor {
         items: [FileArrangementUndoItem],
         action: String,
         topology: LayoutTopology?,
+        expectedMetrics: FinderIconMetrics?,
         authorizeWrite: () throws -> Void
     ) throws -> FileArrangementExecutionResult {
         let finderPID = try FinderMembershipService.runningFinderPID()
-        let before = try preflight(items: items, topology: topology, action: action)
+        let before = try preflight(items: items, topology: topology, action: action, expectedMetrics: expectedMetrics)
         guard try FinderMembershipService.runningFinderPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
         }
         // Never automatically roll back by name inside AppleScript: a file may
         // have been replaced mid-operation. The journal allows verified recovery.
-        let script = NSAppleScript(source: Self.appleScript(items: items, expectedURLs: before.urls))
+        let script = NSAppleScript(source: Self.appleScript(items: items, expectedURLs: before.urls, metrics: before.metrics))
         var errorInfo: NSDictionary?
         guard let script, script.compileAndReturnError(&errorInfo) else {
             throw FileOrganizationError.finder(message: errorInfo?[NSAppleScript.errorMessage] as? String ?? "Could not compile Finder operation.", number: errorInfo?[NSAppleScript.errorNumber] as? Int)
@@ -519,7 +530,7 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.malformedFinderResult
         }
         let final = try FinderMembershipService().scan(zones: [])
-        guard final.isComplete else { throw FileOrganizationError.malformedFinderResult }
+        guard final.isComplete, final.iconMetrics == before.metrics else { throw FileOrganizationError.malformedFinderResult }
         let conflicts = Self.postflightConflicts(items: items, before: before.entries, after: final.outsideItems)
         guard conflicts.isEmpty else { throw FileOrganizationError.unsafePreview(conflicts) }
         guard try FinderMembershipService.runningFinderPID() == finderPID else {
@@ -561,7 +572,15 @@ final class FileArrangementExecutor {
         return issues
     }
 
-    static func appleScript(items: [FileArrangementUndoItem], expectedURLs: [String: String] = [:]) -> String {
+    static func appleScript(items: [FileArrangementUndoItem], expectedURLs: [String: String] = [:],
+                            metrics: FinderIconMetrics? = nil) -> String {
+        let viewCheck: String
+        if let metrics {
+            viewCheck = """
+            set currentOptions to icon view options of container window of desktop
+            if (icon size of currentOptions is not equal to \(metrics.iconSize)) or (text size of currentOptions is not equal to \(metrics.textSize)) or (label position of currentOptions is not equal to bottom) or (shows item info of currentOptions is not equal to \(metrics.showsInfo ? "true" : "false")) then error "Finder icon view changed." number 7208
+            """
+        } else { viewCheck = "" }
         func checkURL(_ item: FileArrangementUndoItem) -> String {
             guard let url = expectedURLs[item.name] else { return "" }
             return "if (URL of item \(quote(item.name)) of desktop as text) is not equal to \(quote(url)) then error \"Finder item URL changed.\" number 7205"
@@ -598,9 +617,12 @@ final class FileArrangementExecutor {
         tell application "Finder"
             set desktopArrangement to arrangement of icon view options of container window of desktop
             if desktopArrangement is not equal to (not arranged) then error "Disable Finder Sort By and Snap to Grid before arranging icons." number 7203
+            \(viewCheck)
             \(preflight)
+            \(viewCheck)
             \(writes)
             delay 0.8
+            \(viewCheck)
             set observedRows to {}
             \(checks)
             return observedRows

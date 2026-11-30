@@ -256,7 +256,8 @@ final class PersistentMembershipStore {
         let latest = Dictionary(uniqueKeysWithValues: after.allItems.map { ($0.name, $0) })
         // A drop onto a folder, a copy, rename or concurrent directory change
         // is not a pure desktop repositioning. Do not infer group assignments.
-        guard Set(old.keys) == Set(latest.keys), Set(identities.keys).isSubset(of: Set(old.keys)),
+        guard before.iconMetrics == after.iconMetrics,
+              Set(old.keys) == Set(latest.keys), Set(identities.keys).isSubset(of: Set(old.keys)),
               !selectedNames.isEmpty, selectedNames.isSubset(of: Set(identities.keys)) else { return previous }
         let changed = after.allItems.filter { old[$0.name]?.position != $0.position }
         guard !changed.isEmpty, Set(changed.map(\.name)).isSubset(of: selectedNames) else { return previous }
@@ -450,6 +451,6 @@ final class PersistentMembershipStore {
         return FileMembershipSnapshot(finderItemCount: observed.finderItemCount,
             memberships: geometries.map { geometry in
                 ZoneFileMembership(zone: geometry, items: FinderMembershipService.rowMajorSorted(assigned[geometry.id] ?? []))
-            }, outsideItems: outside, failures: [])
+            }, outsideItems: outside, failures: [], iconMetrics: observed.iconMetrics)
     }
 }

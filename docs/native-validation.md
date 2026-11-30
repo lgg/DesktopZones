@@ -45,3 +45,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Test rapid enable/disable of drag tracking, option/control modifier changes mid-drag, missing mouse-up, stale input and long drags. Verify newly written managed state permissions and recovery under interrupted filesystem publication.
 
 - Verify group-only changes when no coordinate write is needed; test a concurrent external icon move/add/remove during an arrangement and ensure the journal is retained, no automatic unrelated rollback occurs, and recovery reports the conflict. Test symlink and mounted-volume icons as unmovable obstacles.
+
+- Verify icon sizes (small through largest supported), text sizes and item-info labels against the estimated footprint; side labels and non-free arrangement must fail closed. Changing view options after preview or before Undo must retain the journal and refuse incompatible writes. Check actual metrics AppleScript descriptors and native anchor calibration.
