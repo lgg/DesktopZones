@@ -119,6 +119,32 @@ final class PersistentMembershipStore {
         return document.members.count
     }
 
+    /// Persist only the explicitly selected identities, after a verified
+    /// coordinate transaction. Never replace unrelated or unavailable members.
+    func assignExplicit(_ identities: [String: DesktopFileIdentity], targetID: String,
+                        expectedBaseline: Data?) throws {
+        guard try stateBytes() == expectedBaseline else {
+            throw PersistentMembershipError.conflict(["Saved groups changed after drop confirmation."])
+        }
+        try Self.verify(identities, identify: identity(for:))
+        let previous = try expectedBaseline.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
+        let document = try Self.mergeExplicit(previous: previous, identities: Array(identities.values), targetID: targetID)
+        guard Set(document.members) != Set(previous.members) else { return }
+        try write(document, replacing: expectedBaseline, backup: true)
+    }
+
+    static func mergeExplicit(previous: PersistentZoneDocument, identities: [DesktopFileIdentity],
+                              targetID: String) throws -> PersistentZoneDocument {
+        guard valid(previous), !identities.isEmpty, Set(identities).count == identities.count,
+              !targetID.isEmpty, targetID.count <= 256 else { throw PersistentMembershipError.invalidDocument }
+        let selected = Set(identities)
+        let document = PersistentZoneDocument(version: 1,
+            members: previous.members.filter { !selected.contains($0.identity) } +
+                identities.map { PersistentZoneMember(identity: $0, zoneID: targetID) })
+        guard valid(document) else { throw PersistentMembershipError.invalidDocument }
+        return document
+    }
+
     func synchronizeDrag(_ baseline: NativeDragBaseline, after: FileMembershipSnapshot) throws {
         guard try stateBytes() == baseline.state else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the drag."])

@@ -291,6 +291,15 @@ enum DesktopZonesSelfTest {
             return found
         }
         require(collapsedDrag == prior, "native drag into collapsed zone does not change membership")
+        let explicit = try PersistentMembershipStore.mergeExplicit(previous: prior, identities: [identity], targetID: secondZone.id)
+        require(Set(explicit.members) == Set([
+            PersistentZoneMember(identity: identity, zoneID: secondZone.id),
+            PersistentZoneMember(identity: unrelatedIdentity, zoneID: defaultZone.id)
+        ]), "explicit drop persists selected member and preserves unrelated groups")
+        do {
+            _ = try PersistentMembershipStore.mergeExplicit(previous: prior, identities: [identity, identity], targetID: secondZone.id)
+            require(false, "explicit drop rejects ambiguous identity")
+        } catch {}
         do {
             _ = try OrganizationRules.dropPreview(snapshot: multiBefore, zones: [defaultZone, secondZone],
                 names: [fileStart.name], targetID: secondZone.id, eligible: { _ in true }, groupByType: false)

@@ -113,7 +113,18 @@ final class QuickHideController {
     private func startMonitor() {
         guard monitor == nil else { return }
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
-            MainActor.assumeIsolated { self?.gesture.reset() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.gesture.reset()
+                for window in self.coverWindows where event.type != .leftMouseDown || event.window !== window {
+                    (window.contentView as? QuickHideCoverView)?.resetGesture()
+                }
+                if !AXIsProcessTrusted() {
+                    self.restore()
+                    self.stopMonitor()
+                    self.onGestureUnavailable?()
+                }
+            }
             return event
         }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
@@ -134,7 +145,14 @@ final class QuickHideController {
 
     private func handle(_ event: NSEvent) {
         guard AXIsProcessTrusted() else { restore(); stopMonitor(); onGestureUnavailable?(); return }
-        guard !isHidden, canHide?() == true else { gesture.reset(); return }
+        if isHidden {
+            // Global events belong to another window/application, not our
+            // covers. They invalidate an incomplete local double-click.
+            for window in coverWindows { (window.contentView as? QuickHideCoverView)?.resetGesture() }
+            gesture.reset()
+            return
+        }
+        guard canHide?() == true else { gesture.reset(); return }
         if event.type == .keyDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
             gesture.reset()
             return
@@ -162,6 +180,7 @@ final class QuickHideController {
 private final class QuickHideCoverView: NSImageView {
     var onDoubleClick: (() -> Void)?
     private var gesture = DesktopDoubleClickState()
+    func resetGesture() { gesture.reset() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]

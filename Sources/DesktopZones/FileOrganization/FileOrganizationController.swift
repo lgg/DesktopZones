@@ -239,6 +239,7 @@ final class FileOrganizationController {
             guard Set(expectedDrop.keys) == names else { throw PersistentMembershipError.invalidDocument }
             try PersistentMembershipStore.verify(expectedDrop, identify: persistentGroups.identity(for:))
             let identities = expectedDrop
+            let groupBaseline = try persistentGroups.captureBaseline()
             func plan() throws -> FileArrangementPreview {
                 for (name, identity) in identities {
                     guard try persistentGroups.identity(for: name) == identity else {
@@ -256,14 +257,36 @@ final class FileOrganizationController {
             let expected = try self.identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Assign \(names.count) Desktop items to this zone?"
-            alert.informativeText = L10n.text("Only Finder icon coordinates change. Existing target members may be reflowed. Saved membership can be refreshed with Save Current Groups.\n\n") + String(preview.report.prefix(2800))
+            alert.informativeText = L10n.text("Finder icon coordinates change and selected items are saved in the receiving group. Existing target members may be reflowed. Undo restores coordinates only; saved groups can be refreshed separately.\n\n") + String(preview.report.prefix(2800))
             alert.addButton(withTitle: L10n.text("Assign"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
             let refreshed = try plan()
             guard refreshed == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
-            _ = try executor.apply(refreshed, expectedIdentities: expected)
+            guard try persistentGroups.captureBaseline() == groupBaseline else {
+                throw PersistentMembershipError.conflict(["Saved groups changed after preview; try again."])
+            }
+            let result = try executor.apply(refreshed, expectedIdentities: expected)
+            do {
+                try ensureCurrent(zones)
+                guard let target = zones.first(where: { $0.id == targetID && $0.collapsed != true }) else {
+                    throw PersistentMembershipError.invalidDocument
+                }
+                let rect = FileZoneGeometry(zone: target).rect
+                let selected = result.items.filter { names.contains($0.name) }
+                guard Set(selected.map(\.name)) == names, selected.allSatisfy({
+                    $0.position.count == 2 && rect.contains(CGPoint(x: $0.position[0], y: $0.position[1]))
+                }) else { throw PersistentMembershipError.invalidDocument }
+                try persistentGroups.assignExplicit(identities, targetID: targetID, expectedBaseline: groupBaseline)
+            } catch {
+                // Coordinate writes already committed and verified; do not report
+                // a full rollback or overwrite newer membership state.
+                throw PersistentMembershipError.conflict([
+                    "Finder coordinate operation completed, but group assignment was not saved. Review Save Current Groups or Undo Coordinates.",
+                    error.localizedDescription
+                ])
+            }
             onStateChanged?()
         }
     }
