@@ -93,12 +93,20 @@ final class PersistentMembershipStore {
         }
     }
 
-    func capture(_ snapshot: FileMembershipSnapshot) throws -> Int {
+    func captureBaseline() throws -> Data? {
         let baseline = try stateBytes()
-        let previous = try baseline.map(Self.decodeDocument)
-        let document = try Self.makeDocument(snapshot: snapshot, identify: identity(for:))
-        if let previous, Set(previous.members) == Set(document.members) { return document.members.count }
-        try write(document, replacing: baseline, backup: true)
+        if let baseline { _ = try Self.decodeDocument(baseline) }
+        return baseline
+    }
+
+    func capture(_ snapshot: FileMembershipSnapshot, expectedBaseline: Data?) throws -> Int {
+        guard try stateBytes() == expectedBaseline else {
+            throw PersistentMembershipError.conflict(["Saved groups changed after confirmation was opened."])
+        }
+        let previous = try expectedBaseline.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
+        let document = try Self.mergeVisible(previous: previous, snapshot: snapshot, identify: identity(for:))
+        if expectedBaseline != nil, Set(previous.members) == Set(document.members) { return document.members.count }
+        try write(document, replacing: expectedBaseline, backup: true)
         return document.members.count
     }
 

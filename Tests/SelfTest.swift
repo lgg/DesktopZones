@@ -231,6 +231,19 @@ enum DesktopZonesSelfTest {
         require(remembered.members.isEmpty, "native drag outside removes visible assignment")
         let disconnectedRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: observed) { _ in identity }
         require(disconnectedRetained == saved, "disconnected group assignment retained")
+        try withTemporaryLayout { url in
+            let groups = PersistentMembershipStore(url: url, desktop: nil)
+            let baseline = try groups.captureBaseline()
+            require(baseline == nil, "missing group state baseline")
+            let existing = try JSONEncoder().encode(saved)
+            try existing.write(to: url)
+            do {
+                _ = try groups.capture(FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: []), expectedBaseline: baseline)
+                require(false, "stale capture baseline rejected")
+            } catch {}
+            let preserved = try Data(contentsOf: url)
+            require(preserved == existing, "capture preserves externally changed group state")
+        }
         let missingSnapshot = FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: [])
         let missingRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: missingSnapshot) { _ in identity }
         require(missingRetained == saved, "native drag sync retains unavailable members")

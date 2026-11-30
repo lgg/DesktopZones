@@ -54,7 +54,7 @@ final class FileOrganizationController {
     }
 
     func showMembership(zones: [Zone]) {
-        perform(allowDuringReflow: true) {
+        perform(allowDuringReflow: true, allowPendingRecovery: true) {
             let snapshot = try requireEnabledScan(zones: zones)
             showReport(title: L10n.text("Zone Membership — Read Only"), text: snapshot.report)
         }
@@ -115,13 +115,14 @@ final class FileOrganizationController {
 
     func capturePersistentGroups(zones: [Zone]) {
         perform {
+            let baseline = try persistentGroups.captureBaseline()
             let snapshot = try requireEnabledScan(zones: zones)
             let expected = try PersistentMembershipStore.identities(names: snapshot.memberships.flatMap(\.items).map(\.name), identify: persistentGroups.identity(for:))
             guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
             let count = snapshot.memberships.reduce(0) { $0 + $1.items.count }
             let alert = NSAlert()
             alert.messageText = "Save \(count) current group memberships?"
-            alert.informativeText = L10n.text("This replaces the previous saved membership. Files and icon coordinates are unchanged. Re-capture after manually changing group membership.")
+            alert.informativeText = L10n.text("Update visible group assignments while retaining unavailable members and disconnected zones. Files and icon coordinates are unchanged.")
             alert.addButton(withTitle: L10n.text("Save Groups"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -129,7 +130,8 @@ final class FileOrganizationController {
             let latest = try requireEnabledScan(zones: zones)
             guard latest == snapshot else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
             try PersistentMembershipStore.verify(expected, identify: persistentGroups.identity(for:))
-            let saved = try persistentGroups.capture(latest)
+            try ensureCurrent(zones)
+            let saved = try persistentGroups.capture(latest, expectedBaseline: baseline)
             showReport(title: L10n.text("Saved Groups"), text: "Saved \(saved) file identities. No files or icons moved.")
             onStateChanged?()
         }
@@ -320,6 +322,7 @@ final class FileOrganizationController {
         defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
         do {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
+            guard !executor.hasPendingRecovery else { throw FileOrganizationError.recoveryRequired("Recover or archive the previous operation first.") }
             try ensureCurrent(zones)
             try PersistentMembershipStore.verify(reflowIdentities, identify: persistentGroups.identity(for:))
             let observed = try requireEnabledScan(zones: [])
@@ -363,7 +366,7 @@ final class FileOrganizationController {
     }
 
     func archiveInterruptedOperation() {
-        perform(allowDuringReflow: true) {
+        perform(allowDuringReflow: true, allowPendingRecovery: true) {
             let alert = NSAlert()
             alert.messageText = L10n.text("Archive unresolved operation?")
             alert.informativeText = L10n.text("No icon positions will be changed. The pending journal and active Undo will be archived, not deleted. Use only if recovery is impossible or you have manually restored your layout.")
@@ -376,7 +379,7 @@ final class FileOrganizationController {
     }
 
     func recoverInterruptedOperation() {
-        perform(allowDuringReflow: true) {
+        perform(allowDuringReflow: true, allowPendingRecovery: true) {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
             let alert = NSAlert()
             alert.messageText = L10n.text("Recover interrupted icon arrangement?")
@@ -424,8 +427,12 @@ final class FileOrganizationController {
         return snapshot
     }
 
-    private func perform(allowDuringReflow: Bool = false, _ operation: () throws -> Void) {
+    private func perform(allowDuringReflow: Bool = false, allowPendingRecovery: Bool = false, _ operation: () throws -> Void) {
         guard !performingOperation else { return }
+        guard allowPendingRecovery || !executor.hasPendingRecovery else {
+            NSAlert(error: FileOrganizationError.recoveryRequired("Recover or archive the previous operation first.")).runModal()
+            return
+        }
         guard allowDuringReflow || resizeReflowSession == nil else {
             NSAlert(error: FileOrganizationError.invalidResizeReflow(["Finish or cancel the pending resize session first."])).runModal()
             return

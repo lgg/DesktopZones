@@ -21,6 +21,7 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
+        "Update visible group assignments while retaining unavailable members and disconnected zones. Files and icon coordinates are unchanged.": "Обновить состав видимых групп, сохранив отсутствующие файлы и зоны отключённых мониторов. Файлы и координаты значков не изменятся.",
         "Lock the layout and finish any active Finder operation before hiding the desktop.": "Закрепи раскладку и заверши активную операцию Finder перед скрытием рабочего стола.",
         "The display configuration changed or is unavailable. Try again after displays settle.": "Конфигурация мониторов изменилась или недоступна. Повтори попытку после её стабилизации.",
         "The display configuration exceeds the wallpaper snapshot budget.": "Конфигурация мониторов превышает лимит памяти для снимков обоев.",
