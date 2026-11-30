@@ -51,6 +51,7 @@ final class ResizeHandleView: NSView {
     }
 
     private func pointInZone(for event: NSEvent) -> NSPoint {
-        superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        // The zone origin can move while resizing a partially offscreen panel.
+        superview?.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
     }
 }

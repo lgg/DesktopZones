@@ -97,3 +97,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Rule precedence and collapsed-zone audit
 - Rules do not implicitly relocate explicitly saved members outside their assigned zones; a conflicting saved member inside a target blocks that reflow. Saved membership baselines are checked before/after plan confirmation and around coordinate execution. All interactive arrangement paths revalidate live layout state at executor boundaries. Populated collapsed zones block generic arrangement and resize capture. Native multi-selection drag evidence rejects selected items moving independently. These are conservative safety decisions; source tests added, not run.
+
+### Editor lifecycle and stale UI actions
+- Edit gestures are canceled when mode, display, window or session changes; resizing uses stable canvas coordinates rather than the changing zone origin. Editor drops use the same direct-file eligibility checks during hover as locked drop targets. Mutations are disabled during active coordinate transactions or pending recovery, while pending resize reflow can still be edited. Reset, profile restore/remove and import guard captured layout/catalog inputs. Expanded/collapsed actions validate current zone state, and accessible names label icon-only controls. Source only; no native UI events exercised.

@@ -124,6 +124,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.appearancePanelController = appearancePanelController
         self.fileOrganizationController = fileOrganizationController
 
+        overlayCoordinator.canMutateLayout = { [weak self] in
+            guard let self else { return false }
+            return self.visibility.visible && !self.dropQueued &&
+                self.fileOrganizationController?.isPerformingOperation != true &&
+                self.fileOrganizationController?.hasPendingRecovery != true
+        }
         overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
         overlayCoordinator.canAcceptDrop = { [weak self] id, urls in self?.dropContext(id: id, urls: urls) != nil }
         fileOrganizationController?.currentZones = { [weak self] in
@@ -263,11 +269,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func addZone() {
+        cancelDeferredOrganization()
         overlayCoordinator?.addZone()
     }
 
     @objc func addZoneOnDisplay(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
+        cancelDeferredOrganization()
         overlayCoordinator?.addZone(on: id)
     }
 
@@ -275,14 +283,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true else { return }
         quickHide?.restore()
         let alert = NSAlert()
+        let layoutBaseline = store?.zones
+        let topology = DisplayIdentity.topology
         alert.messageText = L10n.text("Reset all zone layouts?")
         alert.informativeText = L10n.text("This also removes zones belonging to disconnected displays. Files remain unchanged.")
         alert.addButton(withTitle: L10n.text("Reset"))
         alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn, visibility.visible,
               fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
-              !dropQueued else { return }
+              !dropQueued, store?.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
         cancelDeferredOrganization()
+        overlayCoordinator?.cancelEditInteractions()
         overlayCoordinator?.resetLayout()
         if let error = store?.lastPersistenceError {
             let notice = NSAlert()
@@ -324,6 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
         do {
+            let layoutBaseline = store.zones
+            let profileBaseline = try profiles.captureBaseline()
             let available = try profiles.matching(topology)
             guard !available.isEmpty else {
                 let alert = NSAlert()
@@ -345,8 +358,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let profile = available[choices.indexOfSelectedItem]
             if choice == .alertFirstButtonReturn {
                 guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
-                      visibility.visible else { return }
-                guard try profiles.matching(topology).contains(profile) else { throw LayoutProfileError.invalid }
+                      visibility.visible, !dropQueued, store.zones == layoutBaseline else { return }
+                guard try profiles.captureBaseline().bytes == profileBaseline.bytes,
+                      try profiles.matching(topology).contains(profile) else { throw LayoutProfileError.invalid }
+                cancelDeferredOrganization()
+                overlayCoordinator?.cancelEditInteractions()
                 try store.restoreProfile(profile, topology: topology)
                 overlayCoordinator?.refreshScreen()
             } else if choice == .alertThirdButtonReturn {
@@ -354,7 +370,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 confirm.messageText = L10n.text("Remove saved profile?")
                 confirm.addButton(withTitle: L10n.text("Remove"))
                 confirm.addButton(withTitle: L10n.text("Cancel"))
-                if confirm.runModal() == .alertFirstButtonReturn { try profiles.remove(id: profile.id, expected: profile) }
+                if confirm.runModal() == .alertFirstButtonReturn, visibility.visible,
+                   try profiles.captureBaseline().bytes == profileBaseline.bytes {
+                    try profiles.remove(id: profile.id, expected: profile)
+                }
             }
         } catch { NSAlert(error: error).runModal() }
     }
@@ -421,6 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
               store.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
         cancelDeferredOrganization()
+        overlayCoordinator?.cancelEditInteractions()
         do {
             try store.importLayout(from: url, expected: input)
             overlayCoordinator?.refreshScreen()
@@ -791,6 +811,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.cancelDeferredOrganization()
+                    self?.overlayCoordinator?.cancelEditInteractions()
                     self?.quickHide?.restore()
                     self?.scheduleOverlayRefresh(after: 0.3)
                 }
@@ -805,6 +826,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.cancelDeferredOrganization()
+                    self?.overlayCoordinator?.cancelEditInteractions()
                     self?.quickHide?.restore()
                     self?.scheduleOverlayRefresh(after: 0.25)
                 }

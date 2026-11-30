@@ -172,6 +172,7 @@ final class LayoutStore {
     }
 
     func move(id: String, x: CGFloat, y: CGFloat) {
+        guard x.isFinite, y.isFinite else { return }
         update(id: id) { zone in
             let size = viewportFor(zone)
             return ZoneLayout.move(ZoneLayout.clamp(zone, to: size), toX: x, y: y, in: size)
@@ -180,6 +181,7 @@ final class LayoutStore {
     }
 
     func resize(id: String, width: CGFloat, height: CGFloat) {
+        guard width.isFinite, height.isFinite else { return }
         update(id: id) { zone in
             let size = viewportFor(zone)
             return ZoneLayout.resize(ZoneLayout.clamp(zone, to: size), width: width, height: height, in: size)

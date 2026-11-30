@@ -8,6 +8,7 @@ final class OverlayCanvasView: NSView {
     var onTransfer: ((String) -> Void)?
     var onConfigure: ((String) -> Void)?
     var onDropFiles: ((String, [URL]) -> Bool)?
+    var canAcceptDrop: ((String, [URL]) -> Bool)?
     var onToggleCollapse: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
@@ -30,6 +31,10 @@ final class OverlayCanvasView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.clear.setFill()
         dirtyRect.fill(using: .copy)
+    }
+
+    func cancelInteractions() {
+        zoneViews.values.forEach { $0.cancelInteraction() }
     }
 
     func render(
@@ -57,6 +62,7 @@ final class OverlayCanvasView: NSView {
                 zoneView.onTransfer = { [weak self] in self?.onTransfer?($0) }
                 zoneView.onConfigure = { [weak self] in self?.onConfigure?($0) }
                 zoneView.onDropFiles = { [weak self] in self?.onDropFiles?($0, $1) ?? false }
+                zoneView.canAcceptDrop = { [weak self] in self?.canAcceptDrop?($0, $1) ?? false }
                 zoneView.onToggleCollapse = { [weak self] in self?.onToggleCollapse?($0) }
                 zoneView.onOperationEnded = { [weak self] in self?.onOperationEnded?() }
                 zoneViews[zone.id] = zoneView

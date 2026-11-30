@@ -16,6 +16,7 @@ final class ZoneView: NSView {
     var onTransfer: ((String) -> Void)?
     var onConfigure: ((String) -> Void)?
     var onDropFiles: ((String, [URL]) -> Bool)?
+    var canAcceptDrop: ((String, [URL]) -> Bool)?
     var onToggleCollapse: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
@@ -57,6 +58,7 @@ final class ZoneView: NSView {
         appearance: AppearanceSettings,
         wallpaperImage: CGImage?
     ) {
+        if !editing || self.zone.displayID != zone.displayID || self.zone.id != zone.id { cancelInteraction() }
         self.zone = zone
         self.editing = editing
         let glassStyle = GlassStyle.current(settings: appearance)
@@ -126,7 +128,20 @@ final class ZoneView: NSView {
         )
     }
 
+    func cancelInteraction() {
+        dragStartPoint = nil
+        dragStartZone = nil
+        resizeStartPoint = nil
+        resizeStartZone = nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { cancelInteraction() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func mouseDown(with event: NSEvent) {
+        cancelInteraction()
         guard editing, let canvas = superview else { return }
         dragStartPoint = canvas.convert(event.locationInWindow, from: nil)
         dragStartZone = zone
@@ -166,6 +181,8 @@ final class ZoneView: NSView {
         addSubview(tintView)
 
         deleteButton.title = "×"
+        deleteButton.toolTip = L10n.text("Delete Zone")
+        deleteButton.setAccessibilityLabel(L10n.text("Delete Zone"))
         deleteButton.font = .systemFont(ofSize: 20, weight: .medium)
         deleteButton.contentTintColor = .white
         deleteButton.isBordered = false
@@ -184,17 +201,19 @@ final class ZoneView: NSView {
         renameButton.title = "✎"
         renameButton.isBordered = false
         renameButton.toolTip = L10n.text("Rename Zone")
+        renameButton.setAccessibilityLabel(L10n.text("Rename Zone"))
         renameButton.target = self
         renameButton.action = #selector(renameZone)
         addSubview(renameButton)
 
         resizeHandle.onBegin = { [weak self] point in
-            guard let self else { return }
+            guard let self, self.editing else { return }
+            self.cancelInteraction()
             self.resizeStartPoint = point
             self.resizeStartZone = self.zone
         }
         resizeHandle.onChange = { [weak self] point in
-            guard let self,
+            guard let self, self.editing,
                   let startPoint = self.resizeStartPoint,
                   let startZone = self.resizeStartZone else { return }
             self.onResize?(
@@ -218,9 +237,9 @@ final class ZoneView: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard editing, onDropFiles != nil, sender.draggingSourceOperationMask.contains(.copy),
-              !draggedURLs(sender).isEmpty else { return [] }
-        return .copy
+        guard editing, onDropFiles != nil, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
+        let urls = draggedURLs(sender)
+        return !urls.isEmpty && canAcceptDrop?(zone.id, urls) == true ? .copy : []
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -230,7 +249,7 @@ final class ZoneView: NSView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard editing, sender.draggingSourceOperationMask.contains(.copy) else { return false }
         let urls = draggedURLs(sender)
-        guard !urls.isEmpty else { return false }
+        guard !urls.isEmpty, canAcceptDrop?(zone.id, urls) == true else { return false }
         return onDropFiles?(zone.id, urls) ?? false
     }
 
@@ -253,15 +272,15 @@ final class ZoneView: NSView {
         return menu
     }
 
-    @objc private func toggleCollapse() { onToggleCollapse?(zone.id) }
+    @objc private func toggleCollapse() { if editing { onToggleCollapse?(zone.id) } }
 
-    @objc private func configureZone() { onConfigure?(zone.id) }
+    @objc private func configureZone() { if editing { onConfigure?(zone.id) } }
 
-    @objc private func transferZone() { onTransfer?(zone.id) }
+    @objc private func transferZone() { if editing { onTransfer?(zone.id) } }
 
-    @objc private func renameZone() { onRename?(zone.id) }
+    @objc private func renameZone() { if editing { onRename?(zone.id) } }
 
     @objc private func deleteZone() {
-        onDelete?(zone.id)
+        if editing { onDelete?(zone.id) }
     }
 }

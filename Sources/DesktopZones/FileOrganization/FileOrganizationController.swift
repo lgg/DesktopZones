@@ -31,6 +31,7 @@ final class FileOrganizationController {
     var hasPendingRecovery: Bool { executor.hasPendingRecovery }
     var canUndo: Bool { settings.isEnabled && executor.canUndo }
     var isBusy: Bool { performingOperation || resizeReflowSession != nil }
+    var isPerformingOperation: Bool { performingOperation }
     var hasPendingResizeReflow: Bool { resizeReflowSession != nil }
 
     func toggleEnabled() {

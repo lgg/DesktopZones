@@ -51,3 +51,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Confirm source-icon anchor matching and endpoint tolerance on real hardware, including mixed-scale/offset screens, quick mouse release, overlapping icon images, selection changes and Stacks. If the synchronous scan does not finish before release, drag tracking must skip membership persistence without interfering with Finder.
 
 - Verify automatic/manual rules leave saved members of disconnected/deleted zones untouched; conflicting members in a rule target block reflow. Expand populated collapsed zones before arranging. Confirm selected-icon displacements for multi-selection drags and refusal if layout/group data changes during preflight.
+
+- Verify resize from partially offscreen positions without oscillation, interrupted editing during screen/Space changes, stale context menu actions, and external file drops showing a prohibited cursor. Check VoiceOver labels on rename/delete controls and profile/reset confirmation after an independent layout change.

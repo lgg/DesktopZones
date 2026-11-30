@@ -80,6 +80,7 @@ enum L10n {
         "Remember Native Desktop Drags (This Session)": "Запоминать перенос значков (на этот сеанс)",
         "Quit Desktop Zones": "Выйти из Desktop Zones",
         "Rename Zone": "Переименовать зону",
+        "Delete Zone": "Удалить зону",
         "Rename Zone…": "Переименовать зону…",
         "Move Zone to Display…": "Перенести зону на монитор…",
         "Zone Settings…": "Настройки зоны…",

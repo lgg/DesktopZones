@@ -31,6 +31,7 @@ final class OverlayCoordinator {
     var onPanelVisibilityChanged: ((Bool) -> Void)?
     var onDropFiles: ((String, [URL]) -> Bool)?
     var canAcceptDrop: ((String, [URL]) -> Bool)?
+    var canMutateLayout: (() -> Bool)?
 
     init(store: LayoutStore, appearance: AppearanceSettings) {
         self.store = store
@@ -54,6 +55,7 @@ final class OverlayCoordinator {
             panelsHidden = false
             onPanelVisibilityChanged?(false)
         }
+        cancelEditInteractions()
         mode = newMode
         render()
         showCurrentMode(activateEditor: newMode == .editing)
@@ -75,13 +77,14 @@ final class OverlayCoordinator {
     }
 
     func addZone() {
+        guard sessionVisible, canMutateLayout?() != false, store.confirmDiskBaseline() else { return }
         guard let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) else { return }
         store.addZone(on: id)
         render()
     }
 
     func addZone(on displayID: String) {
-        guard displays[displayID] != nil else { return }
+        guard sessionVisible, canMutateLayout?() != false, store.confirmDiskBaseline(), displays[displayID] != nil else { return }
         store.addZone(on: displayID)
         render()
     }
@@ -95,11 +98,17 @@ final class OverlayCoordinator {
     func setSessionVisible(_ visible: Bool) {
         guard sessionVisible != visible else { return }
         sessionVisible = visible
+        cancelEditInteractions()
         if visible { syncDisplays(); render() }
         showCurrentMode()
     }
 
+    func cancelEditInteractions() {
+        displays.values.forEach { $0.canvas.cancelInteractions() }
+    }
+
     func refreshScreen() {
+        cancelEditInteractions()
         syncDisplays()
         render()
         showCurrentMode()
@@ -176,20 +185,21 @@ final class OverlayCoordinator {
         }
     }
 
-    private func canEdit(_ zone: Zone) -> Bool {
+    private func canEdit(_ zone: Zone, verifyDisk: Bool = true) -> Bool {
         mode == .editing && sessionVisible && !store.writesBlocked &&
+            canMutateLayout?() != false && (!verifyDisk || store.confirmDiskBaseline()) &&
             store.zones.first(where: { $0.id == zone.id }) == zone &&
             zone.displayID.map { displays[$0] != nil } == true
     }
 
     private func configureEditCallbacks(_ canvas: OverlayCanvasView) {
         canvas.onMove = { [weak self] id, x, y in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone) else { return }
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, verifyDisk: false) else { return }
             self.store.move(id: id, x: x, y: y)
             self.render()
         }
         canvas.onResize = { [weak self] id, width, height in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone) else { return }
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, verifyDisk: false) else { return }
             self.store.resize(id: id, width: width, height: height)
             self.render()
         }
@@ -295,6 +305,7 @@ final class OverlayCoordinator {
             self.render()
         }
         canvas.onDropFiles = { [weak self] in self?.onDropFiles?($0, $1) ?? false }
+        canvas.canAcceptDrop = { [weak self] in self?.canAcceptDrop?($0, $1) == true }
         canvas.onOperationEnded = { [weak self] in self?.store.flushSave() }
     }
 
@@ -400,7 +411,10 @@ final class OverlayCoordinator {
         let view = CollapsedZoneView(frame: NSRect(origin: .zero, size: rect.size), image: image,
             title: zone.name ?? L10n.text("Zone"))
         view.onExpand = { [weak self] in
-            guard let self else { return }
+            guard let self, self.mode == .locked, self.sessionVisible,
+                  !self.panelsHidden, !self.desktopCovered, self.canMutateLayout?() != false,
+                  self.store.confirmDiskBaseline(),
+                  self.store.zones(on: zone.displayID ?? "").contains(zone) else { return }
             self.store.setCollapsed(id: zone.id, collapsed: false)
             self.store.flushSave()
             self.render()
