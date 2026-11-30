@@ -739,6 +739,8 @@ enum DesktopZonesSelfTest {
             try ManagedStateFile.replace(second, at: url, expected: first)
             let replaced = try ManagedStateFile.read(url)
             require(replaced == second, "exact baseline allows state replacement")
+            let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
+            require(permissions?.intValue == 0o600, "new managed state is private to the current user")
             let dangling = url.deletingLastPathComponent().appendingPathComponent("dangling.json")
             try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: url.deletingLastPathComponent().appendingPathComponent("missing.json"))
             require(ManagedStateFile.existsOrUncertain(dangling), "dangling journal is not absent")
@@ -1039,6 +1041,11 @@ enum DesktopZonesSelfTest {
         let scanCompiles = NSAppleScript(source: FinderMembershipService.scanScript)?
             .compileAndReturnError(&scanCompileError) == true
         require(scanCompiles, "Finder membership scan compiles")
+        var selectionCompileError: NSDictionary?
+        let selectionCompiles = NSAppleScript(source: FinderMembershipService.scanScriptWithSelection)?
+            .compileAndReturnError(&selectionCompileError) == true
+        require(selectionCompiles, "Finder selection scan compiles")
+        require(!FinderMembershipService.scanScriptWithSelection.contains("set desktop position"), "selection scan is read only")
         require(!FinderMembershipService.scanScript.contains("set desktop position"), "membership scan is read only")
         require(FinderMembershipService.scanScript.contains("with timeout of 5 seconds"), "Finder scan bounds each AppleEvent wait")
         require(FinderMembershipService.scanScript.contains("errorNumber is -1712"), "Finder timeout aborts scan")

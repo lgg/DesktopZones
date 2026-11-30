@@ -55,7 +55,15 @@ enum ManagedStateFile {
             throw CocoaError(.fileWriteUnknown)
         }
         if expected == nil { try createExclusive(bytes, at: url) }
-        else { try bytes.write(to: url, options: .atomic) }
+        else {
+            let staged = try stage(bytes, beside: url)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            guard try read(url) == expected else { throw CocoaError(.fileWriteUnknown) }
+            guard Darwin.rename(staged.path, url.path) == 0 else {
+                let code = errno
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+        }
     }
 
     /// Publish a complete new journal without replacing an existing entry.
@@ -63,12 +71,31 @@ enum ManagedStateFile {
     /// until the link succeeds.
     static func createExclusive(_ bytes: Data, at url: URL) throws {
         guard bytes.count <= maximumBytes else { throw CocoaError(.fileWriteUnknown) }
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".state-\(UUID().uuidString).tmp")
-        try bytes.write(to: temp, options: .withoutOverwriting)
+        let temp = try stage(bytes, beside: url)
         defer { try? FileManager.default.removeItem(at: temp) }
         guard link(temp.path, url.path) == 0 else {
             let code = errno
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+
+    private static func stage(_ bytes: Data, beside url: URL) throws -> URL {
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".state-\(UUID().uuidString).tmp")
+        let fd = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else {
+            let code = errno
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: bytes)
+            try handle.synchronize()
+            try handle.close()
+            return temp
+        } catch {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: temp)
+            throw error
         }
     }
 }

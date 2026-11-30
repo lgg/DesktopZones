@@ -41,3 +41,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Test clean staged build, signature verification, upgrade with existing backup, invalid bundle identity, running app refusal, failed staged copy and rollback after replacement interruption. No installer/build script was executed during the source phase.
 
 - Check that Finder exposes the actual desktop selection before and after the baseline scan. Confirm multiple selected icons update their groups, and unselected icons that change position independently cause no membership write.
+
+- Test rapid enable/disable of drag tracking, option/control modifier changes mid-drag, missing mouse-up, stale input and long drags. Verify newly written managed state permissions and recovery under interrupted filesystem publication.

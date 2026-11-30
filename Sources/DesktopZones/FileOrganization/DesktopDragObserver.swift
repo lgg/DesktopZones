@@ -8,6 +8,8 @@ final class DesktopDragObserver {
     private var monitor: Any?
     private var localMonitor: Any?
     private var startPoint: CGPoint?
+    private var startTimestamp: TimeInterval?
+    private var monitorGeneration = 0
     private var checkedSource = false
     private var sourceWasDesktopIcon = false
     private var baseline: NativeDragBaseline?
@@ -23,18 +25,29 @@ final class DesktopDragObserver {
     func start() -> Bool {
         guard monitor == nil else { return true }
         guard AXIsProcessTrusted() else { return false }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
-            MainActor.assumeIsolated { self?.cancelPending() }
+        monitorGeneration += 1
+        let token = monitorGeneration
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.monitorGeneration == token else { return }
+                if event.type != .flagsChanged || !event.modifierFlags.intersection([.option, .control]).isEmpty {
+                    self.cancelPending()
+                }
+            }
             return event
         }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) }
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.monitorGeneration == token else { return }
+                self.handle(event)
+            }
         }
         if monitor == nil { stop() }
         return monitor != nil
     }
 
     func stop() {
+        monitorGeneration += 1
         if let monitor { NSEvent.removeMonitor(monitor) }
         if let localMonitor { NSEvent.removeMonitor(localMonitor) }
         localMonitor = nil
@@ -52,6 +65,7 @@ final class DesktopDragObserver {
 
     private func reset() {
         startPoint = nil
+        startTimestamp = nil
         checkedSource = false
         sourceWasDesktopIcon = false
         baseline = nil
@@ -65,6 +79,17 @@ final class DesktopDragObserver {
             cancelPending()
             return
         }
+        if event.type == .flagsChanged {
+            if !event.modifierFlags.intersection([.option, .control]).isEmpty { cancelPending() }
+            return
+        }
+        // Reject stale gestures and modifier-copy even when a release event
+        // is missing. This never intercepts the underlying Finder drag.
+        if event.type == .leftMouseDragged || event.type == .leftMouseUp {
+            guard let startTimestamp, event.timestamp.isFinite,
+                  event.timestamp >= startTimestamp, event.timestamp - startTimestamp <= 60,
+                  event.modifierFlags.intersection([.option, .control]).isEmpty else { cancelPending(); return }
+        }
         // Avoid remapping display/zone geometry on every mouseDragged event.
         if event.type == .leftMouseDragged, checkedSource || startPoint == nil { return }
         guard canObserve?() == true,
@@ -77,7 +102,9 @@ final class DesktopDragObserver {
             guard event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
             sourceWasDesktopIcon = FinderDesktopHit.at(point)?.isDesktopIcon == true
             guard sourceWasDesktopIcon else { return }
+            guard event.timestamp.isFinite else { return }
             startPoint = point
+            startTimestamp = event.timestamp
         case .leftMouseDragged:
             guard let startPoint, !checkedSource,
                   hypot(point.x - startPoint.x, point.y - startPoint.y) >= 8 else { return }

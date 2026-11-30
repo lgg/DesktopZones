@@ -76,3 +76,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Native drag selection audit
 - Optional drag tracking now reads the Finder selection around the pre-drop scan, requires exact direct-item URLs and stable nonempty selected names, and refuses membership changes when any unselected icon changed coordinates. No selection is read in ordinary membership scans. Added source regressions for selection descriptors, unrelated moved items and ambiguous URLs. Whether Finder exposes a stable selection during a real drag remains an acceptance dependency.
+
+### Final targeted hardening in this pass
+- Journal and managed-state staging uses exclusive owner-only files, synchronizes file contents before publication and rechecks the expected baseline before local rename. This does not claim power-loss atomicity across Finder and filesystem state. Native drag monitor callbacks are scoped to one registration generation, cancel on modifier-copy and reject stale/invalid timestamps. Added source checks for permissions and selection AppleScript compilation; no compilation or test execution.
