@@ -96,3 +96,7 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 ## Seventeenth source pass — not built or tested
 - Shared conservative Finder AX desktop hit test; opt-in session-only native locked-mode drag observer, without intercepting clicks or moving icons. Confirmed desktop-icon drags rescan current spatial memberships and persist identifiable assignments; missing members retained and ambiguous/failed scans stop tracking. Requires Accessibility; currently single-display only. Actual Finder AX roles need native validation. This is native drag tracking, not a custom drag destination in locked mode.
 - Added source tests for visible assignment removal and missing-member preservation.
+
+## Eighteenth source pass — not built or tested
+- Russian/English/system UI language preference, Russian translations for menu, zone/appearance/general settings and most static confirmation prompts; restart required for existing UI. Technical reports, some dynamic prompts and diagnostics remain English. Translation uses a source catalog (no external resources/build change).
+- Added source-only translation and preference tests.

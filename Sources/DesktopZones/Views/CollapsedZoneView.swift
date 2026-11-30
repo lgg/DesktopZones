@@ -13,7 +13,7 @@ final class CollapsedZoneView: NSView {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("Expand " + title)
+        setAccessibilityLabel(L10n.text("Expand ") + title)
     }
 
     @available(*, unavailable)

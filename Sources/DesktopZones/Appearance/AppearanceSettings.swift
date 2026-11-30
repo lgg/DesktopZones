@@ -6,8 +6,8 @@ enum GlassRenderer: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .nativeMaterial: "Native"
-        case .wallpaperGlass: "Wallpaper Glass"
+        case .nativeMaterial: L10n.text("Native")
+        case .wallpaperGlass: L10n.text("Wallpaper Glass")
         }
     }
 
@@ -29,8 +29,8 @@ enum WallpaperTone: String, CaseIterable, Sendable {
 
     var displayName: String {
         switch self {
-        case .light: "Light Wallpaper"
-        case .dark: "Dark Wallpaper"
+        case .light: L10n.text("Light Wallpaper")
+        case .dark: L10n.text("Dark Wallpaper")
         }
     }
 }

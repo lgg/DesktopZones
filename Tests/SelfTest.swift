@@ -16,11 +16,15 @@ enum DesktopZonesSelfTest {
         defer { preferenceDefaults.removePersistentDomain(forName: preferenceSuite) }
         let general = GeneralSettings(defaults: preferenceDefaults)
         require(general.fallback == .refuse && !general.shortcutEnabled, "safe preference defaults")
+        require(L10n.text("Edit Layout", language: .russian) == "Редактировать раскладку", "Russian UI translation")
+        require(L10n.text("Edit Layout", language: .english) == "Edit Layout", "English UI translation")
+        require(L10n.text("unknown", language: .russian) == "unknown", "unknown translation fallback")
+        general.language = .russian
         general.fallback = .solid
         general.shortcut = .controlShiftH
         general.shortcutEnabled = true
         let reopened = GeneralSettings(defaults: preferenceDefaults)
-        require(reopened.fallback == .solid && reopened.shortcut == .controlShiftH && reopened.shortcutEnabled, "preferences persist")
+        require(reopened.fallback == .solid && reopened.shortcut == .controlShiftH && reopened.shortcutEnabled && reopened.language == .russian, "preferences persist")
         require(!QuickHidePolicy.acceptsClick(count: 3, modified: false), "triple click rejected")
         require(!QuickHidePolicy.acceptsClick(count: 2, modified: true), "modified click rejected")
         require(QuickHidePolicy.acceptsDesktopHit(role: "AXDesktop", hasDesktopAncestor: false), "desktop role")

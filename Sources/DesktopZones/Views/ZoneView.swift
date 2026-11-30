@@ -183,7 +183,7 @@ final class ZoneView: NSView {
 
         renameButton.title = "✎"
         renameButton.isBordered = false
-        renameButton.toolTip = "Rename Zone"
+        renameButton.toolTip = L10n.text("Rename Zone")
         renameButton.target = self
         renameButton.action = #selector(renameZone)
         addSubview(renameButton)
@@ -237,16 +237,16 @@ final class ZoneView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard editing else { return nil }
         let menu = NSMenu()
-        let rename = NSMenuItem(title: "Rename Zone…", action: #selector(renameZone), keyEquivalent: "")
+        let rename = NSMenuItem(title: L10n.text("Rename Zone…"), action: #selector(renameZone), keyEquivalent: "")
         rename.target = self
         menu.addItem(rename)
-        let move = NSMenuItem(title: "Move Zone to Display…", action: #selector(transferZone), keyEquivalent: "")
+        let move = NSMenuItem(title: L10n.text("Move Zone to Display…"), action: #selector(transferZone), keyEquivalent: "")
         move.target = self
         menu.addItem(move)
-        let settings = NSMenuItem(title: "Zone Settings…", action: #selector(configureZone), keyEquivalent: "")
+        let settings = NSMenuItem(title: L10n.text("Zone Settings…"), action: #selector(configureZone), keyEquivalent: "")
         settings.target = self
         menu.addItem(settings)
-        let collapse = NSMenuItem(title: zone.collapsed == true ? "Expand Zone When Locked" : "Collapse Zone When Locked",
+        let collapse = NSMenuItem(title: zone.collapsed == true ? L10n.text("Expand Zone When Locked") : L10n.text("Collapse Zone When Locked"),
             action: #selector(toggleCollapse), keyEquivalent: "")
         collapse.target = self
         menu.addItem(collapse)

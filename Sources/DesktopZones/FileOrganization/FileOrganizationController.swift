@@ -39,10 +39,10 @@ final class FileOrganizationController {
             return
         }
         let alert = NSAlert()
-        alert.messageText = "Enable experimental Finder integration?"
-        alert.informativeText = "When you explicitly choose Preview or Arrange, Desktop Zones will ask Finder for Desktop item names and positions. Arrange changes Finder icon coordinates only; it never moves, renames, or deletes files. Stacks must be off and Sort By must be None."
-        alert.addButton(withTitle: "Enable")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = L10n.text("Enable experimental Finder integration?")
+        alert.informativeText = L10n.text("When you explicitly choose Preview or Arrange, Desktop Zones will ask Finder for Desktop item names and positions. Arrange changes Finder icon coordinates only; it never moves, renames, or deletes files. Stacks must be off and Sort By must be None.")
+        alert.addButton(withTitle: L10n.text("Enable"))
+        alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         settings.isEnabled = true
         onStateChanged?()
@@ -51,7 +51,7 @@ final class FileOrganizationController {
     func showMembership(zones: [Zone]) {
         perform {
             let snapshot = try requireEnabledScan(zones: zones)
-            showReport(title: "Zone Membership — Read Only", text: snapshot.report)
+            showReport(title: L10n.text("Zone Membership — Read Only"), text: snapshot.report)
         }
     }
 
@@ -76,9 +76,9 @@ final class FileOrganizationController {
             }
             let alert = NSAlert()
             alert.messageText = "Arrange \(preview.moves.count) Finder icons in Zones?"
-            alert.informativeText = "A complete Undo snapshot will be saved first. Finder icon coordinates will change, but files will not be moved or renamed.\n\n" + String(preview.report.prefix(2800))
-            alert.addButton(withTitle: "Arrange Icons")
-            alert.addButton(withTitle: "Cancel")
+            alert.informativeText = L10n.text("A complete Undo snapshot will be saved first. Finder icon coordinates will change, but files will not be moved or renamed.\n\n") + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: L10n.text("Arrange Icons"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
             let latest = try requireEnabledScan(zones: zones)
@@ -87,7 +87,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview."])
             }
             let result = try executor.apply(refreshed)
-            showReport(title: "Zone Arrangement Result", text: result.report)
+            showReport(title: L10n.text("Zone Arrangement Result"), text: result.report)
             onStateChanged?()
         }
     }
@@ -108,15 +108,15 @@ final class FileOrganizationController {
             let count = snapshot.memberships.reduce(0) { $0 + $1.items.count }
             let alert = NSAlert()
             alert.messageText = "Save \(count) current group memberships?"
-            alert.informativeText = "This replaces the previous saved membership. Files and icon coordinates are unchanged. Re-capture after manually changing group membership."
-            alert.addButton(withTitle: "Save Groups")
-            alert.addButton(withTitle: "Cancel")
+            alert.informativeText = L10n.text("This replaces the previous saved membership. Files and icon coordinates are unchanged. Re-capture after manually changing group membership.")
+            alert.addButton(withTitle: L10n.text("Save Groups"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
             let latest = try requireEnabledScan(zones: zones)
             guard latest == snapshot else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
             let saved = try persistentGroups.capture(latest)
-            showReport(title: "Saved Groups", text: "Saved \(saved) file identities. No files or icons moved.")
+            showReport(title: L10n.text("Saved Groups"), text: "Saved \(saved) file identities. No files or icons moved.")
             onStateChanged?()
         }
     }
@@ -131,9 +131,9 @@ final class FileOrganizationController {
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
             let alert = NSAlert()
             alert.messageText = "Restore \(preview.moves.count) saved group members?"
-            alert.informativeText = "Only currently available, positively identified members will be arranged. Missing files stay recorded. Files are not moved or renamed.\n\n" + String(preview.report.prefix(2800))
-            alert.addButton(withTitle: "Restore Groups")
-            alert.addButton(withTitle: "Cancel")
+            alert.informativeText = L10n.text("Only currently available, positively identified members will be arranged. Missing files stay recorded. Files are not moved or renamed.\n\n") + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: L10n.text("Restore Groups"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             // Revalidate identities and geometry-derived plan after the modal
             // confirmation. A same-name replacement must not receive the old assignment.
@@ -146,7 +146,7 @@ final class FileOrganizationController {
             }
             try ensureCurrent(zones)
             let result = try executor.apply(refreshedPreview)
-            showReport(title: "Restored Groups", text: result.report)
+            showReport(title: L10n.text("Restored Groups"), text: result.report)
             onStateChanged?()
         }
     }
@@ -162,14 +162,14 @@ final class FileOrganizationController {
             let preview = try plan()
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
             guard !preview.moves.isEmpty else {
-                showReport(title: "Organization Rules", text: "No eligible outside icons matched a configured zone.")
+                showReport(title: L10n.text("Organization Rules"), text: L10n.text("No eligible outside icons matched a configured zone."))
                 return
             }
             let alert = NSAlert()
-            alert.messageText = "Apply organization rules?"
-            alert.informativeText = "Only matching outside icons and existing members of their target zones will be arranged. No files are moved.\n\n" + String(preview.report.prefix(2800))
-            alert.addButton(withTitle: "Arrange Icons")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = L10n.text("Apply organization rules?")
+            alert.informativeText = L10n.text("Only matching outside icons and existing members of their target zones will be arranged. No files are moved.\n\n") + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: L10n.text("Arrange Icons"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             let refreshed = try plan()
             guard refreshed == preview else {
@@ -177,7 +177,7 @@ final class FileOrganizationController {
             }
             try ensureCurrent(zones)
             let result = try executor.apply(refreshed)
-            showReport(title: "Organization Rules", text: result.report)
+            showReport(title: L10n.text("Organization Rules"), text: result.report)
             onStateChanged?()
         }
     }
@@ -211,9 +211,9 @@ final class FileOrganizationController {
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
             let alert = NSAlert()
             alert.messageText = "Assign \(names.count) Desktop items to this zone?"
-            alert.informativeText = "Only Finder icon coordinates change. Existing target members may be reflowed. Saved membership can be refreshed with Save Current Groups.\n\n" + String(preview.report.prefix(2800))
-            alert.addButton(withTitle: "Assign")
-            alert.addButton(withTitle: "Cancel")
+            alert.informativeText = L10n.text("Only Finder icon coordinates change. Existing target members may be reflowed. Saved membership can be refreshed with Save Current Groups.\n\n") + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: L10n.text("Assign"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
             let refreshed = try plan()
@@ -254,10 +254,10 @@ final class FileOrganizationController {
         }
         if resizeReflowSession != nil {
             let alert = NSAlert()
-            alert.messageText = "Cancel pending Resize Reflow?"
-            alert.informativeText = "The temporary member snapshot will be discarded. Finder icon coordinates and Zone geometry will not be changed."
-            alert.addButton(withTitle: "Cancel Reflow")
-            alert.addButton(withTitle: "Keep Session")
+            alert.messageText = L10n.text("Cancel pending Resize Reflow?")
+            alert.informativeText = L10n.text("The temporary member snapshot will be discarded. Finder icon coordinates and Zone geometry will not be changed.")
+            alert.addButton(withTitle: L10n.text("Cancel Reflow"))
+            alert.addButton(withTitle: L10n.text("Keep Session"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             resizeReflowSession = nil
             onStateChanged?()
@@ -271,8 +271,8 @@ final class FileOrganizationController {
             let alert = NSAlert()
             alert.messageText = "Resize Zones and reflow \(session.memberCount) icons?"
             alert.informativeText = "Desktop Zones will temporarily preserve the current members of \(populatedZones) populated Zone(s), then enter Edit Layout. Resize or move the Zones and choose Lock Layout. A complete reflow preview will appear before any Finder coordinates change. New items that enter a Zone during editing will not be added."
-            alert.addButton(withTitle: "Capture Members & Edit")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: L10n.text("Capture Members & Edit"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             resizeReflowSession = session
             reflowTopology = currentTopology?()
@@ -305,9 +305,9 @@ final class FileOrganizationController {
             }
             let alert = NSAlert()
             alert.messageText = "Reflow \(preview.moves.count) captured icons into the resized Zones?"
-            alert.informativeText = "The captured member count is unchanged. A complete Undo snapshot will be saved first. Files will not be moved or renamed.\n\n" + String(preview.report.prefix(2800))
-            alert.addButton(withTitle: "Reflow Icons")
-            alert.addButton(withTitle: "Continue Editing")
+            alert.informativeText = L10n.text("The captured member count is unchanged. A complete Undo snapshot will be saved first. Files will not be moved or renamed.\n\n") + String(preview.report.prefix(2800))
+            alert.addButton(withTitle: L10n.text("Reflow Icons"))
+            alert.addButton(withTitle: L10n.text("Continue Editing"))
             guard alert.runModal() == .alertFirstButtonReturn else {
                 onBeginResizeReflow?()
                 return
@@ -315,7 +315,7 @@ final class FileOrganizationController {
             try ensureCurrent(zones)
             let result = try executor.apply(preview)
             resizeReflowSession = nil
-            showReport(title: "Resize Reflow Result", text: result.report)
+            showReport(title: L10n.text("Resize Reflow Result"), text: result.report)
         } catch {
             NSAlert(error: error).runModal()
             onBeginResizeReflow?()
@@ -326,13 +326,13 @@ final class FileOrganizationController {
         perform {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
             let alert = NSAlert()
-            alert.messageText = "Recover interrupted icon arrangement?"
-            alert.informativeText = "Restore pre-operation coordinates only for positively identified files still at recorded positions. Missing, moved or obstructed icons block recovery. No files are moved."
-            alert.addButton(withTitle: "Recover")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = L10n.text("Recover interrupted icon arrangement?")
+            alert.informativeText = L10n.text("Restore pre-operation coordinates only for positively identified files still at recorded positions. Missing, moved or obstructed icons block recovery. No files are moved.")
+            alert.addButton(withTitle: L10n.text("Recover"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             let result = try executor.recoverPending()
-            showReport(title: "Recovery Result", text: result.report)
+            showReport(title: L10n.text("Recovery Result"), text: result.report)
         }
         onStateChanged?()
     }
@@ -342,16 +342,16 @@ final class FileOrganizationController {
         perform {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
             let alert = NSAlert()
-            alert.messageText = "Undo the last Zone arrangement?"
-            alert.informativeText = "Finder icon coordinates will be restored from the last verified snapshot. Files will not be moved or renamed."
-            alert.addButton(withTitle: "Restore Positions")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = L10n.text("Undo the last Zone arrangement?")
+            alert.informativeText = L10n.text("Finder icon coordinates will be restored from the last verified snapshot. Files will not be moved or renamed.")
+            alert.addButton(withTitle: L10n.text("Restore Positions"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             guard settings.isEnabled, let baseline = operationTopology, currentTopology?() == baseline, currentZones?() != nil else {
                 throw PersistentMembershipError.conflict(["Display configuration changed."])
             }
             let result = try executor.undo()
-            showReport(title: "Zone Arrangement Undo", text: result.report)
+            showReport(title: L10n.text("Zone Arrangement Undo"), text: result.report)
         }
     }
 

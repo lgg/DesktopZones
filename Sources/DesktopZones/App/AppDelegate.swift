@@ -116,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.currentTopology = { DisplayIdentity.topology }
         desktopWatcher.onChange = { [weak self] in self?.handleDesktopDirectoryChange() }
         desktopWatcher.onInvalidated = { [weak self] in
-            self?.autoSortError = "Desktop folder changed or became inaccessible."
+            self?.autoSortError = L10n.text("Desktop folder changed or became inaccessible.")
             self?.refreshMenuState()
         }
         dragObserver.canObserve = { [weak self] in self?.canTrackNativeDrag == true }
@@ -154,10 +154,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             multiDisplayFinderEnabled = false
         } else {
             let alert = NSAlert()
-            alert.messageText = "Enable experimental multi-display Finder organization?"
-            alert.informativeText = "Coordinate mapping has not yet been verified on real multi-monitor hardware. The app changes icon positions only, verifies results and keeps undo snapshots. Keep Stacks off and Sort By None. This option resets when you quit."
-            alert.addButton(withTitle: "Enable for This Session")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = L10n.text("Enable experimental multi-display Finder organization?")
+            alert.informativeText = L10n.text("Coordinate mapping has not yet been verified on real multi-monitor hardware. The app changes icon positions only, verifies results and keeps undo snapshots. Keep Stacks off and Sort By None. This option resets when you quit.")
+            alert.addButton(withTitle: L10n.text("Enable for This Session"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             multiDisplayFinderEnabled = true
         }
@@ -169,8 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let zones = currentOrganizationZones() else {
             if showAlert {
                 let alert = NSAlert()
-                alert.messageText = "Finder organization is unavailable for this layout."
-                alert.informativeText = "Use one display, or explicitly enable experimental multi-display Finder organization. Every zone must have a valid visible area."
+                alert.messageText = L10n.text("Finder organization is unavailable for this layout.")
+                alert.informativeText = L10n.text("Use one display, or explicitly enable experimental multi-display Finder organization. Every zone must have a valid visible area.")
                 alert.runModal()
             }
             return nil
@@ -182,8 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let quickHide else { return }
         if !quickHide.toggle() {
             let alert = NSAlert()
-            alert.messageText = "Quick Hide unavailable"
-            alert.informativeText = "Lock the layout and use readable static wallpaper on every display, or enable the optional solid-color fallback in General Settings. Dynamic wallpaper cannot be reproduced by this cover method."
+            alert.messageText = L10n.text("Quick Hide unavailable")
+            alert.informativeText = L10n.text("Lock the layout and use readable static wallpaper on every display, or enable the optional solid-color fallback in General Settings. Dynamic wallpaper cannot be reproduced by this cover method.")
             alert.runModal()
         }
     }
@@ -197,8 +197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             general.shortcutEnabled = false
             let alert = NSAlert()
-            alert.messageText = "Could not register " + general.shortcut.displayName
-            alert.informativeText = "The shortcut may already be used by another app. Menu and double-click controls remain available."
+            alert.messageText = L10n.text("Could not register ") + general.shortcut.displayName
+            alert.informativeText = L10n.text("The shortcut may already be used by another app. Menu and double-click controls remain available.")
             alert.runModal()
         }
         refreshMenuState()
@@ -233,10 +233,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func resetLayout() {
         quickHide?.restore()
         let alert = NSAlert()
-        alert.messageText = "Reset all zone layouts?"
-        alert.informativeText = "This also removes zones belonging to disconnected displays. Files remain unchanged."
-        alert.addButton(withTitle: "Reset")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = L10n.text("Reset all zone layouts?")
+        alert.informativeText = L10n.text("This also removes zones belonging to disconnected displays. Files remain unchanged.")
+        alert.addButton(withTitle: L10n.text("Reset"))
+        alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         overlayCoordinator?.resetLayout()
     }
@@ -244,18 +244,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func saveLayoutProfile() {
         guard let store, let topology = DisplayIdentity.topology else { return }
         let alert = NSAlert()
-        alert.messageText = "Save profile for connected displays"
-        alert.informativeText = "An existing profile with the same name and display configuration is replaced. Other displays remain independent."
+        alert.messageText = L10n.text("Save profile for connected displays")
+        alert.informativeText = L10n.text("An existing profile with the same name and display configuration is replaced. Other displays remain independent.")
         let field = NSTextField(string: "")
-        field.placeholderString = "Profile name"
-        let automatic = NSButton(checkboxWithTitle: "Default profile for this display configuration", target: nil, action: nil)
+        field.placeholderString = L10n.text("Profile name")
+        let automatic = NSButton(checkboxWithTitle: L10n.text("Default profile for this display configuration"), target: nil, action: nil)
         let stack = NSStackView(views: [field, automatic])
         stack.orientation = .vertical
         field.widthAnchor.constraint(equalToConstant: 300).isActive = true
         stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
         alert.accessoryView = stack
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.text("Save"))
+        alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn, DisplayIdentity.topology == topology else { return }
         do { try profiles.save(name: field.stringValue, topology: topology, zones: store.zones, automatic: automatic.state == .on) }
         catch { NSAlert(error: error).runModal() }
@@ -268,19 +268,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let available = try profiles.matching(topology)
             guard !available.isEmpty else {
                 let alert = NSAlert()
-                alert.messageText = "No profile saved for this display configuration."
+                alert.messageText = L10n.text("No profile saved for this display configuration.")
                 alert.runModal()
                 return
             }
             let alert = NSAlert()
-            alert.messageText = "Restore or remove layout profile"
-            alert.informativeText = "Restoring replaces the zones on connected displays and creates a backup. Disconnected-display zones remain stored."
+            alert.messageText = L10n.text("Restore or remove layout profile")
+            alert.informativeText = L10n.text("Restoring replaces the zones on connected displays and creates a backup. Disconnected-display zones remain stored.")
             let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26), pullsDown: false)
             for (index, profile) in available.enumerated() { choices.addItem(withTitle: "\(index + 1). \(profile.name)") }
             alert.accessoryView = choices
-            alert.addButton(withTitle: "Restore")
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Remove Profile")
+            alert.addButton(withTitle: L10n.text("Restore"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
+            alert.addButton(withTitle: L10n.text("Remove Profile"))
             let choice = alert.runModal()
             guard available.indices.contains(choices.indexOfSelectedItem), DisplayIdentity.topology == topology else { return }
             let profile = available[choices.indexOfSelectedItem]
@@ -289,9 +289,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 overlayCoordinator?.refreshScreen()
             } else if choice == .alertThirdButtonReturn {
                 let confirm = NSAlert()
-                confirm.messageText = "Remove saved profile?"
-                confirm.addButton(withTitle: "Remove")
-                confirm.addButton(withTitle: "Cancel")
+                confirm.messageText = L10n.text("Remove saved profile?")
+                confirm.addButton(withTitle: L10n.text("Remove"))
+                confirm.addButton(withTitle: L10n.text("Cancel"))
                 if confirm.runModal() == .alertFirstButtonReturn { try profiles.remove(id: profile.id) }
             }
         } catch { NSAlert(error: error).runModal() }
@@ -340,10 +340,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let confirmation = NSAlert()
-        confirmation.messageText = "Replace the current zone layout?"
-        confirmation.informativeText = "A backup of the current layout is saved before importing. Files remain unchanged."
-        confirmation.addButton(withTitle: "Import")
-        confirmation.addButton(withTitle: "Cancel")
+        confirmation.messageText = L10n.text("Replace the current zone layout?")
+        confirmation.informativeText = L10n.text("A backup of the current layout is saved before importing. Files remain unchanged.")
+        confirmation.addButton(withTitle: L10n.text("Import"))
+        confirmation.addButton(withTitle: L10n.text("Cancel"))
         guard confirmation.runModal() == .alertFirstButtonReturn else { return }
         do {
             try store.importLayout(from: url)
@@ -354,35 +354,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showGeneralSettings() {
         quickHide?.restore()
         let alert = NSAlert()
-        alert.messageText = "General Settings"
-        alert.informativeText = "Quick Hide does not change Finder settings. The solid fallback temporarily covers unsupported wallpaper and icons; it is not a privacy feature."
-        let gesture = NSButton(checkboxWithTitle: "Double-click empty desktop to hide", target: nil, action: nil)
+        alert.messageText = L10n.text("General Settings")
+        alert.informativeText = L10n.text("Quick Hide does not change Finder settings. The solid fallback temporarily covers unsupported wallpaper and icons; it is not a privacy feature.")
+        let gesture = NSButton(checkboxWithTitle: L10n.text("Double-click empty desktop to hide"), target: nil, action: nil)
         gesture.state = quickHide?.gestureEnabled == true ? .on : .off
-        let hotkey = NSButton(checkboxWithTitle: "Enable global Quick Hide shortcut", target: nil, action: nil)
+        let hotkey = NSButton(checkboxWithTitle: L10n.text("Enable global Quick Hide shortcut"), target: nil, action: nil)
         hotkey.state = quickHotKey.enabled ? .on : .off
         let shortcut = NSPopUpButton(frame: .zero, pullsDown: false)
         shortcut.addItems(withTitles: QuickHideShortcut.allCases.map(\.displayName))
         shortcut.selectItem(at: QuickHideShortcut.allCases.firstIndex(of: general.shortcut) ?? 0)
-        let fallback = NSButton(checkboxWithTitle: "Use solid cover for unsupported wallpaper", target: nil, action: nil)
+        let fallback = NSButton(checkboxWithTitle: L10n.text("Use solid cover for unsupported wallpaper"), target: nil, action: nil)
         fallback.state = general.fallback == .solid ? .on : .off
-        let stack = NSStackView(views: [gesture, hotkey, shortcut, fallback])
+        let language = NSPopUpButton(frame: .zero, pullsDown: false)
+        language.addItems(withTitles: AppLanguage.allCases.map(\.displayName))
+        language.selectItem(at: AppLanguage.allCases.firstIndex(of: general.language) ?? 0)
+        let languageLabel = NSTextField(labelWithString: "Language / Язык (restart / перезапуск)")
+        let stack = NSStackView(views: [gesture, hotkey, shortcut, fallback, languageLabel, language])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
         stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
         alert.accessoryView = stack
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L10n.text("Save"))
+        alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         general.fallback = fallback.state == .on ? .solid : .refuse
         quickHide?.fallback = general.fallback
         if (gesture.state == .on) != (quickHide?.gestureEnabled == true) { toggleQuickHideGesture() }
+        guard QuickHideShortcut.allCases.indices.contains(shortcut.indexOfSelectedItem),
+              AppLanguage.allCases.indices.contains(language.indexOfSelectedItem) else { return }
         let selected = QuickHideShortcut.allCases[shortcut.indexOfSelectedItem]
         if selected != general.shortcut || (hotkey.state == .on) != quickHotKey.enabled {
             quickHotKey.stop()
             general.shortcut = selected
             if hotkey.state == .on { toggleQuickHideHotKey() }
             else { general.shortcutEnabled = false }
+        }
+        let selectedLanguage = AppLanguage.allCases[language.indexOfSelectedItem]
+        if selectedLanguage != general.language {
+            general.language = selectedLanguage
+            let restart = NSAlert()
+            restart.messageText = "Restart Desktop Zones to apply language / Перезапусти Desktop Zones для смены языка"
+            restart.runModal()
         }
         refreshMenuState()
     }
@@ -414,14 +427,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if dragObserver.enabled { dragObserver.stop(); refreshMenuState(); return }
         guard canTrackNativeDrag else { return }
         let alert = NSAlert()
-        alert.messageText = "Remember groups after native Finder drags?"
-        alert.informativeText = "For this session, a confirmed drag on the desktop refreshes stored group membership from the current icon positions. This never moves icons or files. It also removes saved assignments for identifiable icons now outside zones, while retaining missing members. Accessibility is required."
-        alert.addButton(withTitle: "Enable")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = L10n.text("Remember groups after native Finder drags?")
+        alert.informativeText = L10n.text("For this session, a confirmed drag on the desktop refreshes stored group membership from the current icon positions. This never moves icons or files. It also removes saved assignments for identifiable icons now outside zones, while retaining missing members. Accessibility is required.")
+        alert.addButton(withTitle: L10n.text("Enable"))
+        alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) || !dragObserver.start() {
             let error = NSAlert()
-            error.messageText = "Grant Accessibility access and enable again."
+            error.messageText = L10n.text("Grant Accessibility access and enable again.")
             error.runModal()
         }
         refreshMenuState()
@@ -449,16 +462,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               zones.contains(where: { !($0.extensionRules ?? []).isEmpty }),
               let directory = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return }
         let alert = NSAlert()
-        alert.messageText = "Enable automatic icon organization for this session?"
-        alert.informativeText = "When Desktop folder entries change, matching outside icons and existing members of their target zones may be rearranged. Files never move. Keep Finder Stacks off and Sort By set to None. Automation pauses during editing, sleep, Quick Hide and multiple displays; on an error it disables itself."
-        alert.addButton(withTitle: "Enable")
-        alert.addButton(withTitle: "Cancel")
+        alert.messageText = L10n.text("Enable automatic icon organization for this session?")
+        alert.informativeText = L10n.text("When Desktop folder entries change, matching outside icons and existing members of their target zones may be rearranged. Files never move. Keep Finder Stacks off and Sort By set to None. Automation pauses during editing, sleep, Quick Hide and multiple displays; on an error it disables itself.")
+        alert.addButton(withTitle: L10n.text("Enable"))
+        alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         autoSortError = nil
         if !desktopWatcher.start(url: directory) {
-            autoSortError = "Could not watch the Desktop folder."
+            autoSortError = L10n.text("Could not watch the Desktop folder.")
             let error = NSAlert()
-            error.messageText = autoSortError ?? "Could not start."
+            error.messageText = autoSortError ?? L10n.text("Could not start.")
             error.runModal()
         }
         refreshMenuState()

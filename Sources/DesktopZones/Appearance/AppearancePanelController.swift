@@ -4,13 +4,13 @@ import AppKit
 final class AppearancePanelController: NSWindowController {
     private let store: AppearanceStore
     private let rendererControl = NSSegmentedControl()
-    private let wallpaperToneLabel = NSTextField(labelWithString: "Wallpaper Tone")
+    private let wallpaperToneLabel = NSTextField(labelWithString: L10n.text("Wallpaper Tone"))
     private let wallpaperToneControl = NSSegmentedControl()
     private let transparencySlider = NSSlider()
     private let transparencyValue = NSTextField(labelWithString: "")
     private let glassSlider = NSSlider()
     private let glassValue = NSTextField(labelWithString: "")
-    private let blurLabel = NSTextField(labelWithString: "Background Blur")
+    private let blurLabel = NSTextField(labelWithString: L10n.text("Background Blur"))
     private let blurSlider = NSSlider()
     private let blurValue = NSTextField(labelWithString: "")
 
@@ -23,7 +23,7 @@ final class AppearancePanelController: NSWindowController {
             backing: .buffered,
             defer: false
         )
-        panel.title = "Zone Appearance"
+        panel.title = L10n.text("Zone Appearance")
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .floating
@@ -50,9 +50,9 @@ final class AppearancePanelController: NSWindowController {
     private func configureContent() {
         guard let contentView = window?.contentView else { return }
 
-        let transparencyLabel = NSTextField(labelWithString: "Transparency")
-        let glassLabel = NSTextField(labelWithString: "Glass Presence")
-        let rendererLabel = NSTextField(labelWithString: "Renderer")
+        let transparencyLabel = NSTextField(labelWithString: L10n.text("Transparency"))
+        let glassLabel = NSTextField(labelWithString: L10n.text("Glass Presence"))
+        let rendererLabel = NSTextField(labelWithString: L10n.text("Renderer"))
         for label in [rendererLabel, wallpaperToneLabel, transparencyLabel, glassLabel, blurLabel] {
             label.font = .systemFont(ofSize: 13, weight: .medium)
         }
@@ -84,7 +84,7 @@ final class AppearancePanelController: NSWindowController {
         }
 
         let resetButton = NSButton(
-            title: "Restore Defaults",
+            title: L10n.text("Restore Defaults"),
             target: self,
             action: #selector(restoreDefaults)
         )

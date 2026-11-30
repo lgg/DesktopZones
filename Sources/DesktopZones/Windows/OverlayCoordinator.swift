@@ -158,12 +158,12 @@ final class OverlayCoordinator {
         canvas.onRename = { [weak self] id in
             guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
             let alert = NSAlert()
-            alert.messageText = "Name Zone"
+            alert.messageText = L10n.text("Name Zone")
             let input = NSTextField(string: zone.name ?? "")
             input.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
             alert.accessoryView = input
-            alert.addButton(withTitle: "Save")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: L10n.text("Save"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             if alert.runModal() == .alertFirstButtonReturn {
                 self.store.rename(id: id, name: input.stringValue)
                 self.store.flushSave()
@@ -178,14 +178,14 @@ final class OverlayCoordinator {
             }
             guard !candidates.isEmpty else { return }
             let alert = NSAlert()
-            alert.messageText = "Move Zone to Display"
+            alert.messageText = L10n.text("Move Zone to Display")
             let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
             for (index, candidate) in candidates.enumerated() {
                 choices.addItem(withTitle: "\(index + 1). \(candidate.name)")
             }
             alert.accessoryView = choices
-            alert.addButton(withTitle: "Move")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: L10n.text("Move"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             if alert.runModal() == .alertFirstButtonReturn,
                candidates.indices.contains(choices.indexOfSelectedItem),
                self.store.transfer(id: id, to: candidates[choices.indexOfSelectedItem].id) {
@@ -196,8 +196,8 @@ final class OverlayCoordinator {
         canvas.onConfigure = { [weak self] id in
             guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
             let alert = NSAlert()
-            alert.messageText = "Zone Settings"
-            alert.informativeText = "Transparency: blank for global, otherwise 0–100. Extensions: comma-separated, use <folder> for folders and <none> for extensionless files. Exclusions: exact names, comma-separated."
+            alert.messageText = L10n.text("Zone Settings")
+            alert.informativeText = L10n.text("Transparency: blank for global, otherwise 0–100. Extensions: comma-separated, use <folder> for folders and <none> for extensionless files. Exclusions: exact names, comma-separated.")
             let transparency = NSTextField(string: zone.transparencyOverride.map { String(Int(($0 * 100).rounded())) } ?? "")
             let extensions = NSTextField(string: zone.extensionRules?.joined(separator: ", ") ?? "")
             let exclusions = NSTextField(string: zone.excludedNames?.joined(separator: ", ") ?? "")
@@ -205,21 +205,21 @@ final class OverlayCoordinator {
             stack.orientation = .vertical
             stack.alignment = .leading
             stack.spacing = 6
-            for (label, field) in [("Transparency %", transparency), ("Extensions", extensions), ("Excluded names", exclusions)] {
+            for (label, field) in [(L10n.text("Transparency %"), transparency), (L10n.text("Extensions"), extensions), (L10n.text("Excluded names"), exclusions)] {
                 stack.addArrangedSubview(NSTextField(labelWithString: label))
                 stack.addArrangedSubview(field)
                 field.widthAnchor.constraint(equalToConstant: 280).isActive = true
             }
             stack.frame = NSRect(origin: .zero, size: stack.fittingSize)
             alert.accessoryView = stack
-            alert.addButton(withTitle: "Save")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: L10n.text("Save"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             let raw = transparency.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             let value = raw.isEmpty ? nil : Double(raw)
             guard raw.isEmpty || (value.map { $0.isFinite && (0...100).contains($0) } == true) else {
                 let error = NSAlert()
-                error.messageText = "Enter a transparency from 0 to 100, or leave it blank."
+                error.messageText = L10n.text("Enter a transparency from 0 to 100, or leave it blank.")
                 error.runModal()
                 return
             }
@@ -235,10 +235,10 @@ final class OverlayCoordinator {
             guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
             if zone.collapsed != true {
                 let alert = NSAlert()
-                alert.messageText = "Collapse this zone in Locked Layout?"
-                alert.informativeText = "A temporary wallpaper cover hides icons within the zone. Double-click its title to expand. Requires a static wallpaper and a non-overlapping zone wholly on one display."
-                alert.addButton(withTitle: "Collapse")
-                alert.addButton(withTitle: "Cancel")
+                alert.messageText = L10n.text("Collapse this zone in Locked Layout?")
+                alert.informativeText = L10n.text("A temporary wallpaper cover hides icons within the zone. Double-click its title to expand. Requires a static wallpaper and a non-overlapping zone wholly on one display.")
+                alert.addButton(withTitle: L10n.text("Collapse"))
+                alert.addButton(withTitle: L10n.text("Cancel"))
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
             }
             self.store.setCollapsed(id: id, collapsed: zone.collapsed != true)
@@ -306,7 +306,7 @@ final class OverlayCoordinator {
         }
         window.setFrame(rect, display: true)
         let view = CollapsedZoneView(frame: NSRect(origin: .zero, size: rect.size), image: image,
-            title: zone.name ?? "Zone")
+            title: zone.name ?? L10n.text("Zone"))
         view.onExpand = { [weak self] in
             guard let self else { return }
             self.store.setCollapsed(id: zone.id, collapsed: false)

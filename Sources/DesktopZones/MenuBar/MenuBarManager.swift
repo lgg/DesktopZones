@@ -10,7 +10,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let quickItem: NSMenuItem
     private let gestureItem: NSMenuItem
     private let hotKeyItem: NSMenuItem
-    private let displayMenu = NSMenu(title: "Add Zone on Display")
+    private let displayMenu = NSMenu(title: L10n.text("Add Zone on Display"))
     private weak var menuTarget: AnyObject?
     private let fileOrganizationToggleItem: NSMenuItem?
     private let typeGroupingItem: NSMenuItem?
@@ -31,52 +31,52 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         editItem = NSMenuItem(
-            title: "Edit Layout",
+            title: L10n.text("Edit Layout"),
             action: #selector(AppDelegate.editLayout),
             keyEquivalent: "e"
         )
         lockItem = NSMenuItem(
-            title: "Lock Layout",
+            title: L10n.text("Lock Layout"),
             action: #selector(AppDelegate.lockLayout),
             keyEquivalent: "l"
         )
-        panelsItem = NSMenuItem(title: "Hide Zone Panels", action: #selector(AppDelegate.togglePanelsHidden), keyEquivalent: "")
-        quickItem = NSMenuItem(title: "Quick Hide Desktop (Experimental)", action: #selector(AppDelegate.toggleQuickHide), keyEquivalent: "")
-        gestureItem = NSMenuItem(title: "Enable Double-click Quick Hide", action: #selector(AppDelegate.toggleQuickHideGesture), keyEquivalent: "")
-        hotKeyItem = NSMenuItem(title: "Enable Quick Hide Shortcut (Control–Option–H)", action: #selector(AppDelegate.toggleQuickHideHotKey), keyEquivalent: "")
+        panelsItem = NSMenuItem(title: L10n.text("Hide Zone Panels"), action: #selector(AppDelegate.togglePanelsHidden), keyEquivalent: "")
+        quickItem = NSMenuItem(title: L10n.text("Quick Hide Desktop (Experimental)"), action: #selector(AppDelegate.toggleQuickHide), keyEquivalent: "")
+        gestureItem = NSMenuItem(title: L10n.text("Enable Double-click Quick Hide"), action: #selector(AppDelegate.toggleQuickHideGesture), keyEquivalent: "")
+        hotKeyItem = NSMenuItem(title: L10n.text("Enable Quick Hide Shortcut (Control–Option–H)"), action: #selector(AppDelegate.toggleQuickHideHotKey), keyEquivalent: "")
         loginItem = NSMenuItem(
-            title: "Launch at Login",
+            title: L10n.text("Launch at Login"),
             action: #selector(AppDelegate.toggleLaunchAtLogin),
             keyEquivalent: ""
         )
         if fileOrganizationAvailable {
             fileOrganizationToggleItem = NSMenuItem(
-                title: "Enable Finder Integration",
+                title: L10n.text("Enable Finder Integration"),
                 action: #selector(AppDelegate.toggleFileOrganization),
                 keyEquivalent: ""
             )
             typeGroupingItem = NSMenuItem(
-                title: "Group Similar File Types",
+                title: L10n.text("Group Similar File Types"),
                 action: #selector(AppDelegate.toggleTypeGrouping),
                 keyEquivalent: ""
             )
             fileMembershipItem = NSMenuItem(
-                title: "Preview Zone Membership…",
+                title: L10n.text("Preview Zone Membership…"),
                 action: #selector(AppDelegate.previewZoneMembership),
                 keyEquivalent: ""
             )
             arrangeFilesItem = NSMenuItem(
-                title: "Arrange Icons in Zones…",
+                title: L10n.text("Arrange Icons in Zones…"),
                 action: #selector(AppDelegate.arrangeDesktopIcons),
                 keyEquivalent: ""
             )
             resizeReflowItem = NSMenuItem(
-                title: "Resize Zones & Reflow Icons…",
+                title: L10n.text("Resize Zones & Reflow Icons…"),
                 action: #selector(AppDelegate.toggleResizeReflow),
                 keyEquivalent: ""
             )
             undoFileArrangementItem = NSMenuItem(
-                title: "Undo Last Icon Arrangement",
+                title: L10n.text("Undo Last Icon Arrangement"),
                 action: #selector(AppDelegate.undoDesktopIconArrangement),
                 keyEquivalent: ""
             )
@@ -127,37 +127,37 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         let addItem = NSMenuItem(
-            title: "Add Zone",
+            title: L10n.text("Add Zone"),
             action: #selector(AppDelegate.addZone),
             keyEquivalent: "n"
         )
         addItem.target = target
         addItem.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(addItem)
-        let displayRoot = NSMenuItem(title: "Add Zone on Display", action: nil, keyEquivalent: "")
+        let displayRoot = NSMenuItem(title: L10n.text("Add Zone on Display"), action: nil, keyEquivalent: "")
         displayRoot.submenu = displayMenu
         menu.addItem(displayRoot)
 
-        for (title, action) in [("Export Layout…", #selector(AppDelegate.exportLayout)),
-                                ("Import Layout…", #selector(AppDelegate.importLayout))] {
+        for (title, action) in [(L10n.text("Export Layout…"), #selector(AppDelegate.exportLayout)),
+                                (L10n.text("Import Layout…"), #selector(AppDelegate.importLayout))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = target
             menu.addItem(item)
         }
 
-        for (title, action) in [("Save Layout Profile…", #selector(AppDelegate.saveLayoutProfile)),
-                                ("Restore / Remove Profile…", #selector(AppDelegate.restoreLayoutProfile))] {
+        for (title, action) in [(L10n.text("Save Layout Profile…"), #selector(AppDelegate.saveLayoutProfile)),
+                                (L10n.text("Restore / Remove Profile…"), #selector(AppDelegate.restoreLayoutProfile))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = target
             menu.addItem(item)
         }
-        let autoProfiles = NSMenuItem(title: "Automatic Profiles (This Session)", action: #selector(AppDelegate.toggleAutomaticProfiles), keyEquivalent: "")
+        let autoProfiles = NSMenuItem(title: L10n.text("Automatic Profiles (This Session)"), action: #selector(AppDelegate.toggleAutomaticProfiles), keyEquivalent: "")
         autoProfiles.target = target
         menu.addItem(autoProfiles)
         automaticProfilesItem = autoProfiles
 
         let resetItem = NSMenuItem(
-            title: "Reset Layout",
+            title: L10n.text("Reset Layout"),
             action: #selector(AppDelegate.resetLayout),
             keyEquivalent: ""
         )
@@ -166,19 +166,19 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         let appearanceItem = NSMenuItem(
-            title: "Appearance…",
+            title: L10n.text("Appearance…"),
             action: #selector(AppDelegate.showAppearance),
             keyEquivalent: ","
         )
         appearanceItem.target = target
         appearanceItem.keyEquivalentModifierMask = [.command]
         menu.addItem(appearanceItem)
-        let general = NSMenuItem(title: "General Settings…", action: #selector(AppDelegate.showGeneralSettings), keyEquivalent: "")
+        let general = NSMenuItem(title: L10n.text("General Settings…"), action: #selector(AppDelegate.showGeneralSettings), keyEquivalent: "")
         general.target = target
         menu.addItem(general)
 
         let refreshWallpaperItem = NSMenuItem(
-            title: "Refresh Wallpaper",
+            title: L10n.text("Refresh Wallpaper"),
             action: #selector(AppDelegate.refreshWallpaper),
             keyEquivalent: "r"
         )
@@ -194,11 +194,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
            let undoFileArrangementItem {
             menu.addItem(.separator())
             let rootItem = NSMenuItem(
-                title: "File Organization (Experimental)",
+                title: L10n.text("File Organization (Experimental)"),
                 action: nil,
                 keyEquivalent: ""
             )
-            let submenu = NSMenu(title: "File Organization (Experimental)")
+            let submenu = NSMenu(title: L10n.text("File Organization (Experimental)"))
             submenu.autoenablesItems = false
             for item in [
                 fileOrganizationToggleItem,
@@ -212,33 +212,33 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
                 submenu.addItem(item)
             }
             submenu.addItem(.separator())
-            let capture = NSMenuItem(title: "Save Current Groups…", action: #selector(AppDelegate.capturePersistentGroups), keyEquivalent: "")
-            let restore = NSMenuItem(title: "Restore Saved Groups…", action: #selector(AppDelegate.arrangePersistentGroups), keyEquivalent: "")
+            let capture = NSMenuItem(title: L10n.text("Save Current Groups…"), action: #selector(AppDelegate.capturePersistentGroups), keyEquivalent: "")
+            let restore = NSMenuItem(title: L10n.text("Restore Saved Groups…"), action: #selector(AppDelegate.arrangePersistentGroups), keyEquivalent: "")
             for item in [capture, restore] {
                 item.target = target
                 item.isEnabled = false
                 submenu.addItem(item)
             }
-            let rules = NSMenuItem(title: "Apply Organization Rules…", action: #selector(AppDelegate.applyOrganizationRules), keyEquivalent: "")
+            let rules = NSMenuItem(title: L10n.text("Apply Organization Rules…"), action: #selector(AppDelegate.applyOrganizationRules), keyEquivalent: "")
             rules.target = target
             rules.isEnabled = false
             submenu.addItem(rules)
             applyRulesItem = rules
-            let auto = NSMenuItem(title: "Automatic Organization (This Session)", action: #selector(AppDelegate.toggleAutoOrganization), keyEquivalent: "")
+            let auto = NSMenuItem(title: L10n.text("Automatic Organization (This Session)"), action: #selector(AppDelegate.toggleAutoOrganization), keyEquivalent: "")
             auto.target = target
             auto.isEnabled = false
             submenu.addItem(auto)
             autoRulesItem = auto
-            let multi = NSMenuItem(title: "Experimental Multi-display Finder", action: #selector(AppDelegate.toggleMultiDisplayFinder), keyEquivalent: "")
+            let multi = NSMenuItem(title: L10n.text("Experimental Multi-display Finder"), action: #selector(AppDelegate.toggleMultiDisplayFinder), keyEquivalent: "")
             multi.target = target
             submenu.addItem(multi)
             multiFinderItem = multi
-            let recovery = NSMenuItem(title: "Recover Interrupted Arrangement…", action: #selector(AppDelegate.recoverInterruptedOperation), keyEquivalent: "")
+            let recovery = NSMenuItem(title: L10n.text("Recover Interrupted Arrangement…"), action: #selector(AppDelegate.recoverInterruptedOperation), keyEquivalent: "")
             recovery.target = target
             recovery.isEnabled = false
             submenu.addItem(recovery)
             recoveryItem = recovery
-            let drag = NSMenuItem(title: "Remember Native Desktop Drags (This Session)", action: #selector(AppDelegate.toggleNativeDragTracking), keyEquivalent: "")
+            let drag = NSMenuItem(title: L10n.text("Remember Native Desktop Drags (This Session)"), action: #selector(AppDelegate.toggleNativeDragTracking), keyEquivalent: "")
             drag.target = target
             drag.isEnabled = false
             submenu.addItem(drag)
@@ -256,7 +256,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
-            title: "Quit Desktop Zones",
+            title: L10n.text("Quit Desktop Zones"),
             action: #selector(AppDelegate.quitApplication),
             keyEquivalent: "q"
         )
@@ -304,7 +304,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         autoRulesItem?.state = autoOrganization ? .on : .off
         autoRulesItem?.isEnabled = autoOrganization || available
         autoRulesItem?.toolTip = error
-        autoRulesItem?.title = error == nil ? "Automatic Organization (This Session)" : "Automatic Organization (Stopped — Retry)"
+        autoRulesItem?.title = error == nil ? L10n.text("Automatic Organization (This Session)") : L10n.text("Automatic Organization (Stopped — Retry)")
     }
 
     func update(savedGroups: Bool, enabled: Bool) {
@@ -325,13 +325,13 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func update(quickHidden: Bool) {
-        quickItem.title = quickHidden ? "Restore Desktop" : "Quick Hide Desktop (Experimental)"
+        quickItem.title = quickHidden ? L10n.text("Restore Desktop") : L10n.text("Quick Hide Desktop (Experimental)")
         quickItem.state = quickHidden ? .on : .off
     }
 
     func update(quickHotKeyEnabled: Bool, shortcut: String) {
         hotKeyItem.state = quickHotKeyEnabled ? .on : .off
-        hotKeyItem.title = "Enable Quick Hide Shortcut (" + shortcut + ")"
+        hotKeyItem.title = L10n.text("Enable Quick Hide Shortcut (") + shortcut + ")"
     }
 
     func update(quickGestureEnabled: Bool) {
@@ -339,26 +339,26 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func update(panelsHidden: Bool) {
-        panelsItem.title = panelsHidden ? "Show Zone Panels" : "Hide Zone Panels"
+        panelsItem.title = panelsHidden ? L10n.text("Show Zone Panels") : L10n.text("Hide Zone Panels")
         panelsItem.state = panelsHidden ? .on : .off
     }
 
     func update(loginItemState: LoginItemState) {
         switch loginItemState {
         case .disabled:
-            loginItem.title = "Launch at Login"
+            loginItem.title = L10n.text("Launch at Login")
             loginItem.state = .off
             loginItem.isEnabled = true
         case .enabled:
-            loginItem.title = "Launch at Login"
+            loginItem.title = L10n.text("Launch at Login")
             loginItem.state = .on
             loginItem.isEnabled = true
         case .requiresApproval:
-            loginItem.title = "Launch at Login (Needs Approval)…"
+            loginItem.title = L10n.text("Launch at Login (Needs Approval)…")
             loginItem.state = .mixed
             loginItem.isEnabled = true
         case .unavailable:
-            loginItem.title = "Launch at Login (Unavailable)"
+            loginItem.title = L10n.text("Launch at Login (Unavailable)")
             loginItem.state = .off
             loginItem.isEnabled = false
         }
@@ -377,8 +377,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         arrangeFilesItem?.isEnabled = fileOrganizationEnabled
         resizeReflowItem?.isEnabled = fileOrganizationEnabled
         resizeReflowItem?.title = hasPendingResizeReflow
-            ? "Cancel Pending Resize Reflow…"
-            : "Resize Zones & Reflow Icons…"
+            ? L10n.text("Cancel Pending Resize Reflow…")
+            : L10n.text("Resize Zones & Reflow Icons…")
         resizeReflowItem?.state = hasPendingResizeReflow ? .on : .off
         undoFileArrangementItem?.isEnabled = fileOrganizationEnabled && canUndoFileOrganization
     }

@@ -24,6 +24,11 @@ final class GeneralSettings {
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
+    var language: AppLanguage {
+        get { defaults.string(forKey: "interface.v1.language").flatMap(AppLanguage.init(rawValue:)) ?? .system }
+        set { defaults.set(newValue.rawValue, forKey: "interface.v1.language") }
+    }
+
     var fallback: QuickHideFallback {
         get { defaults.string(forKey: "quickHide.v2.fallback").flatMap(QuickHideFallback.init(rawValue:)) ?? .refuse }
         set { defaults.set(newValue.rawValue, forKey: "quickHide.v2.fallback") }
