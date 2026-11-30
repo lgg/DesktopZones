@@ -46,18 +46,36 @@ struct FileArrangementExecutionResult: Equatable, Sendable {
     }
 }
 
+/// Read/identity dependencies are injectable for source-level transaction
+/// regression tests. Production always uses the live Finder and filesystem.
+@MainActor
+struct FinderTransactionAccess {
+    let read: @MainActor () async throws -> FileMembershipSnapshot
+    let identify: @MainActor (String) throws -> DesktopFileIdentity
+    let runningPID: @MainActor () throws -> pid_t
+
+    static var live: Self {
+        Self(read: { try await FinderMembershipService().scanAsync(zones: []) },
+             identify: { try PersistentMembershipStore().identity(for: $0) },
+             runningPID: { try FinderMembershipService.runningFinderPID() })
+    }
+}
+
 @MainActor
 final class FileArrangementExecutor {
     private let fileManager: FileManager
     private let undoURL: URL
+    private let access: FinderTransactionAccess
     var topologyProvider: (() -> LayoutTopology?)?
 
     init(
         fileManager: FileManager = .default,
-        undoURL: URL = FileArrangementExecutor.defaultUndoURL
+        undoURL: URL = FileArrangementExecutor.defaultUndoURL,
+        access: FinderTransactionAccess? = nil
     ) {
         self.fileManager = fileManager
         self.undoURL = undoURL
+        self.access = access ?? .live
     }
 
     nonisolated static var defaultUndoURL: URL {
@@ -149,7 +167,7 @@ final class FileArrangementExecutor {
             }
         }
         try verifyIdentities(transaction.document.items)
-        let snapshot = try await FinderMembershipService().scanAsync(zones: [])
+        let snapshot = try await access.read()
         guard snapshot.isComplete else { throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"]) }
         let affectedNames = Set(transaction.document.items.map(\.name))
         guard snapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem) else {
@@ -176,7 +194,7 @@ final class FileArrangementExecutor {
         // endpoints. A successful subset of writes is not proof of full recovery.
         try checkedTopology(transaction.document.topology)
         try verifyIdentities(transaction.document.items)
-        let finalSnapshot = try await FinderMembershipService().scanAsync(zones: [])
+        let finalSnapshot = try await access.read()
         guard finalSnapshot.isComplete, finalSnapshot.iconMetrics == metrics,
               finalSnapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem),
               try transaction.recoveryMoves(observed: finalSnapshot.outsideItems, metrics: metrics).isEmpty else {
@@ -233,9 +251,8 @@ final class FileArrangementExecutor {
         guard preview.warnings.isEmpty else {
             throw FileOrganizationError.unsafePreview(preview.warnings)
         }
-        let identityStore = PersistentMembershipStore()
         guard Set(expectedIdentities.keys) == Set(preview.moves.map(\.name)) else { throw FileOrganizationError.invalidUndoSnapshot }
-        try PersistentMembershipStore.verify(expectedIdentities, identify: identityStore.identity(for:))
+        try PersistentMembershipStore.verify(expectedIdentities) { try access.identify($0) }
         let items = preview.moves.map {
             FileArrangementUndoItem(
                 name: $0.name,
@@ -328,7 +345,7 @@ final class FileArrangementExecutor {
             }
         }
         try verifyIdentities(document.items)
-        let snapshot = try await FinderMembershipService().scanAsync(zones: [])
+        let snapshot = try await access.read()
         guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
@@ -454,12 +471,11 @@ final class FileArrangementExecutor {
     }
 
     private func verifyIdentities(_ items: [FileArrangementUndoItem]) throws {
-        let identityStore = PersistentMembershipStore()
         for item in items {
             // Legacy undo records have no stable identity and must not change
             // an unrelated same-name file. Require a new verified arrangement.
             guard let identity = item.identity,
-                  try identityStore.identity(for: item.name) == identity else {
+                  try access.identify(item.name) == identity else {
                 throw PersistentMembershipError.conflict(["File identity changed or was not recorded: \(item.name)"])
             }
         }
@@ -476,7 +492,7 @@ final class FileArrangementExecutor {
                            expectedMetrics: FinderIconMetrics? = nil) async throws -> VerifiedPreflight {
         try checkedTopology(topology)
         try verifyIdentities(items)
-        let snapshot = try await FinderMembershipService().scanAsync(zones: [])
+        let snapshot = try await access.read()
         guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
@@ -547,17 +563,17 @@ final class FileArrangementExecutor {
         expectedMetrics: FinderIconMetrics?,
         authorizeWrite: @MainActor () throws -> Void
     ) async throws -> FileArrangementExecutionResult {
-        let finderPID = try FinderMembershipService.runningFinderPID()
+        let finderPID = try access.runningPID()
         let before = try await preflight(items: items, topology: topology, action: action, expectedMetrics: expectedMetrics)
         try authorizeWrite()
-        guard try FinderMembershipService.runningFinderPID() == finderPID else {
+        guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
         }
         // Compile/execute in one synchronous authorization boundary. The
         // background reader is idle; no other script or descriptor crosses it.
         let observed = try executeAuthorizedScript(items: items, before: before, topology: topology,
             finderPID: finderPID, authorizeWrite: authorizeWrite)
-        guard try FinderMembershipService.runningFinderPID() == finderPID else {
+        guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted during coordinate writes.", number: nil)
         }
         guard observed.count == items.count,
@@ -568,11 +584,11 @@ final class FileArrangementExecutor {
         guard items.allSatisfy({ observedPositions[$0.name] == $0.targetPosition }) else {
             throw FileOrganizationError.malformedFinderResult
         }
-        let final = try await FinderMembershipService().scanAsync(zones: [])
+        let final = try await access.read()
         guard final.isComplete, final.iconMetrics == before.metrics else { throw FileOrganizationError.malformedFinderResult }
         let conflicts = Self.postflightConflicts(items: items, before: before.entries, after: final.outsideItems)
         guard conflicts.isEmpty else { throw FileOrganizationError.unsafePreview(conflicts) }
-        guard try FinderMembershipService.runningFinderPID() == finderPID else {
+        guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted during verification.", number: nil)
         }
         try verifyIdentities(items)
@@ -601,7 +617,7 @@ final class FileArrangementExecutor {
         try checkedTopology(topology)
         try verifyIdentities(items)
         try authorizeWrite()
-        guard try FinderMembershipService.runningFinderPID() == finderPID else {
+        guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
         }
         // Group-only transactions do not need a Finder write or sorting check.

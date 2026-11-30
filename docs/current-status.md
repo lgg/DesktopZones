@@ -136,3 +136,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Operation cancellation UI
 - An explicit menu command invalidates the active Finder operation while keeping the single-flight slot until the outstanding read returns. Menu state distinguishes cancelling from idle, blocks competing operations and disables recovery/archive until the current operation has drained. Diagnostics show the operation state. A published journal remains recoverable even if a cancellation follows coordinate mutation; cancellation is not a hard interruption of an AppleEvent. Native UI behavior is not yet validated.
+
+### Deterministic transaction regression sources
+- Added a live-default read/identity/PID dependency boundary to the executor, retaining its real coordinate writer. New zero-coordinate-change fixture covers cancellation before preflight, invalid context before any read, cancellation after pending journal publication, recovery, exact group-only commit and Undo restoring the absent original membership. The test never invokes the Finder coordinate writer. All test sources remain unexecuted during the freeze.

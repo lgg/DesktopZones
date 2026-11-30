@@ -77,3 +77,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify cancellation during initial/preflight/postflight reads for Arrange, Undo and Recovery; ensure state is unchanged before journal publication, and pending recovery is retained after publication. Check CLI acceptance exit status and Automation permissions. Measure the remaining synchronous write-script interval separately.
 
 - During a slow read choose Cancel Finder Operation; verify the menu shows waiting until the read exits, competing commands remain disabled, and no new write begins. Cancel after journal publication and during postflight; recovery/archive must become available only after the operation drains. Confirm Russian labels and VoiceOver behavior.
+
+- Run the new deterministic async group-only transaction regression before real Finder coordinate tests. It must not issue an actual coordinate write; verify early cancellation leaves no journal and postflight cancellation leaves one for recovery. Then validate analogous cases with real coordinate writes.

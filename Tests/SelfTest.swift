@@ -664,6 +664,7 @@ enum DesktopZonesSelfTest {
         try testLayoutBackupRestore()
         try testFinderDescriptorDecoding()
         try await testChangedRecoveryConfirmation()
+        try await testAsyncGroupTransactionCancellation()
         try testManagedStateSafety()
         testAppearancePersistence()
         testFileOrganizationCore()
@@ -755,6 +756,90 @@ enum DesktopZonesSelfTest {
             catch {}
             let persisted = try Data(contentsOf: url)
             require(persisted == replacement, "changed undo preserved")
+        }
+    }
+
+    @MainActor
+    private static func testAsyncGroupTransactionCancellation() async throws {
+        try await withTemporaryLayoutAsync { undoURL in
+            let groupsURL = undoURL.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
+            let identity = DesktopFileIdentity(volume: "fixture-volume", inode: 77, created: Date(timeIntervalSince1970: 1))
+            let zone = ZoneLayout.defaultZones(in: CGSize(width: 1200, height: 800))[0]
+            let point = [Int(zone.x + zone.width / 2), Int(zone.y + zone.height / 2)]
+            let name = "fixture.txt"
+            let entry = FinderDesktopEntry(name: name, position: point, finderURL: "file:///fixture/Desktop/fixture.txt")
+            let snapshot = FileMembershipSnapshot(finderItemCount: 1, memberships: [],
+                outsideItems: [entry], failures: [], iconMetrics: .baseline)
+            let preview = FileArrangementPreview(zonePlans: [ZoneFileArrangement(zone: FileZoneGeometry(zone: zone),
+                columns: 1, rows: 1, horizontalGap: 12, verticalGap: 12,
+                moves: [PlannedFinderMove(name: name, originalPosition: point, targetPosition: point)])],
+                warnings: [], typeGroupingEnabled: false, iconMetrics: .baseline)
+            // This fixture deliberately has zero coordinate changes. The
+            // production AppleScript writer is never invoked by this test.
+            let groups = PersistentZoneDocument(version: 1, members: [
+                PersistentZoneMember(identity: identity, zoneID: zone.id)
+            ])
+            let bytes = try JSONEncoder().encode(groups)
+            let transition = PersistentGroupTransition(before: nil, after: bytes)
+            var reads = 0
+            var cancelAt: Int? = 1
+            var contextValid = true
+            let access = FinderTransactionAccess(read: {
+                reads += 1
+                await Task.yield()
+                if reads == cancelAt { throw CancellationError() }
+                return snapshot
+            }, identify: { requested in
+                guard requested == name else { throw PersistentMembershipError.unavailable(requested) }
+                return identity
+            }, runningPID: { 1234 })
+            let executor = FileArrangementExecutor(undoURL: undoURL, access: access)
+            let ids = [name: identity]
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition)
+                require(false, "cancel before initial preflight must refuse")
+            } catch is CancellationError {}
+            require(!executor.hasPendingRecovery && !executor.canUndo, "early cancel does not publish journal")
+            let earlyGroups = try ManagedStateFile.read(groupsURL)
+            require(earlyGroups == nil, "early cancel does not write membership")
+
+            reads = 0
+            cancelAt = nil
+            contextValid = false
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition) {
+                    if !contextValid { throw CancellationError() }
+                }
+                require(false, "invalid context must refuse")
+            } catch is CancellationError {}
+            require(reads == 0 && !executor.hasPendingRecovery, "invalid context is checked before any read")
+
+            contextValid = true
+            reads = 0
+            cancelAt = 3 // initial preflight, execution preflight, postflight
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition)
+                require(false, "postflight cancellation must refuse commit")
+            } catch {}
+            require(reads == 3 && executor.hasPendingRecovery && !executor.canUndo,
+                "postflight cancellation retains pending recovery")
+            let interruptedGroups = try ManagedStateFile.read(groupsURL)
+            require(interruptedGroups == nil, "cancelled group-only transaction does not commit membership")
+            let journal = try executor.pendingBaseline()
+            cancelAt = nil
+            _ = try await executor.recoverPending(expected: journal)
+            require(!executor.hasPendingRecovery && !executor.canUndo, "group-only interruption safely retired")
+            let recoveredGroups = try ManagedStateFile.read(groupsURL)
+            require(recoveredGroups == nil, "recovery preserves original absent membership")
+
+            _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition)
+            require(!executor.hasPendingRecovery && executor.canUndo, "successful group-only transaction exposes Undo")
+            let committed = try ManagedStateFile.read(groupsURL)
+            require(committed == bytes, "group-only transaction commits exact bytes")
+            _ = try await executor.undo()
+            let restored = try ManagedStateFile.read(groupsURL)
+            require(restored == nil && !executor.hasPendingRecovery && !executor.canUndo,
+                "group-only Undo restores absence and retires journal")
         }
     }
 
