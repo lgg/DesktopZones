@@ -18,7 +18,7 @@ final class AppearancePanelController: NSWindowController {
         self.store = store
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 380, height: 370),
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 420),
             styleMask: [.titled, .closable, .utilityWindow],
             backing: .buffered,
             defer: false
@@ -61,6 +61,7 @@ final class AppearancePanelController: NSWindowController {
         for (index, renderer) in GlassRenderer.allCases.enumerated() {
             rendererControl.setLabel(renderer.displayName, forSegment: index)
         }
+        rendererControl.setAccessibilityLabel(rendererLabel.stringValue)
         rendererControl.trackingMode = .selectOne
         rendererControl.target = self
         rendererControl.action = #selector(rendererChanged)
@@ -69,6 +70,7 @@ final class AppearancePanelController: NSWindowController {
         for (index, tone) in WallpaperTone.allCases.enumerated() {
             wallpaperToneControl.setLabel(tone.displayName, forSegment: index)
         }
+        wallpaperToneControl.setAccessibilityLabel(wallpaperToneLabel.stringValue)
         wallpaperToneControl.trackingMode = .selectOne
         wallpaperToneControl.target = self
         wallpaperToneControl.action = #selector(wallpaperToneChanged)
@@ -76,6 +78,9 @@ final class AppearancePanelController: NSWindowController {
         configure(slider: transparencySlider, action: #selector(transparencyChanged))
         configure(slider: glassSlider, action: #selector(glassChanged))
         configure(slider: blurSlider, action: #selector(blurChanged))
+        transparencySlider.setAccessibilityLabel(transparencyLabel.stringValue)
+        glassSlider.setAccessibilityLabel(glassLabel.stringValue)
+        blurSlider.setAccessibilityLabel(blurLabel.stringValue)
 
         for value in [transparencyValue, glassValue, blurValue] {
             value.alignment = .right
@@ -113,15 +118,15 @@ final class AppearancePanelController: NSWindowController {
         NSLayoutConstraint.activate([
             rendererLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             rendererLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
+            rendererControl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             rendererControl.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-            rendererControl.centerYAnchor.constraint(equalTo: rendererLabel.centerYAnchor),
-            rendererControl.widthAnchor.constraint(equalToConstant: 190),
+            rendererControl.topAnchor.constraint(equalTo: rendererLabel.bottomAnchor, constant: 7),
 
             wallpaperToneLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             wallpaperToneLabel.topAnchor.constraint(equalTo: rendererControl.bottomAnchor, constant: 20),
+            wallpaperToneControl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             wallpaperToneControl.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-            wallpaperToneControl.centerYAnchor.constraint(equalTo: wallpaperToneLabel.centerYAnchor),
-            wallpaperToneControl.widthAnchor.constraint(equalToConstant: 230),
+            wallpaperToneControl.topAnchor.constraint(equalTo: wallpaperToneLabel.bottomAnchor, constant: 7),
 
             transparencyLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
             transparencyLabel.topAnchor.constraint(equalTo: wallpaperToneControl.bottomAnchor, constant: 20),
@@ -155,6 +160,7 @@ final class AppearancePanelController: NSWindowController {
 
             resetButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
             resetButton.topAnchor.constraint(equalTo: blurSlider.bottomAnchor, constant: 16),
+            resetButton.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -16),
         ])
     }
 
@@ -186,7 +192,7 @@ final class AppearancePanelController: NSWindowController {
     }
 
     private func refreshEnabledState() {
-        let wallpaperSelected = store.settings.renderer == .wallpaperGlass
+        let wallpaperSelected = GlassRenderer.resolved(saved: store.settings.renderer) == .wallpaperGlass
         blurLabel.textColor = wallpaperSelected ? .labelColor : .disabledControlTextColor
         wallpaperToneLabel.textColor = wallpaperSelected ? .labelColor : .disabledControlTextColor
         wallpaperToneControl.isEnabled = wallpaperSelected

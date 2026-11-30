@@ -65,3 +65,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify exact aggregate raster allocation on mixed-scale displays, same-path wallpaper replacement with identical size/mtime, collapsed cover invalidation, and delayed global click delivery while Finder/AppKit is busy. Pixel budgets are not total process RSS guarantees.
 
 - Verify group capture when outside items are replaced during confirmation, and native drag when Finder loses focus or another drag starts during the completion scan. Check group-only Undo under sorted view settings and repeated report open/close memory behavior.
+
+- Verify save failures during reset, quit with unsaved edits, and coordinate organization immediately after a debounced edit. Exercise appearance controls with Russian labels, accessibility, environment renderer overrides and repeated display-menu refreshes. Verify state readback and failed publication handling.

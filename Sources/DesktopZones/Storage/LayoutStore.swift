@@ -64,6 +64,7 @@ enum ManagedStateFile {
                 throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
             }
         }
+        guard try read(url) == bytes else { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// Publish a complete new journal without replacing an existing entry.
@@ -77,6 +78,7 @@ enum ManagedStateFile {
             let code = errno
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
+        guard try read(url) == bytes else { throw CocoaError(.fileWriteUnknown) }
     }
 
     private static func stage(_ bytes: Data, beside url: URL) throws -> URL {
@@ -144,25 +146,34 @@ final class LayoutStore {
         let result = ZoneLayout.newZone(existing: zones, in: size, offsetIndex: nextOffset)
         var zone = result.0
         zone.displayID = target
-        zones.append(zone)
+        let candidate = zones + [zone]
+        guard LayoutValidation.valid(candidate) else { lastPersistenceError = "Invalid zone geometry."; return }
+        zones = candidate
         nextOffset = result.1
         scheduleSave()
     }
 
     func reset() {
         guard !writesBlocked else { return }
-        do {
-            try verifyDiskBaseline()
-            try backupCurrent(reason: "reset")
-        } catch { lastPersistenceError = error.localizedDescription; return }
-        zones = ZoneLayout.defaultZones(in: viewport).map { original in
+        let candidate = ZoneLayout.defaultZones(in: viewport).map { original in
             var zone = original
             zone.displayID = primaryDisplayID
             zone.id = "zone-" + UUID().uuidString.lowercased()
             return zone
         }
-        nextOffset = 0
-        scheduleSave()
+        do {
+            try verifyDiskBaseline()
+            try backupCurrent(reason: "reset")
+            let bytes = try encodedLayout(candidate)
+            try verifyDiskBaseline()
+            try ManagedStateFile.replace(bytes, at: storageURL, expected: lastSavedData)
+            lastSavedData = bytes
+            zones = candidate
+            nextOffset = 0
+            saveTimer?.invalidate()
+            saveTimer = nil
+            lastPersistenceError = nil
+        } catch { lastPersistenceError = error.localizedDescription }
     }
 
     func delete(id: String) {
@@ -256,7 +267,10 @@ final class LayoutStore {
               let index = zones.firstIndex(where: { $0.id == id }) else { return false }
         var zone = zones[index]
         zone.displayID = displayID
-        zones[index] = ZoneLayout.clamp(zone, to: size)
+        var candidate = zones
+        candidate[index] = ZoneLayout.clamp(zone, to: size)
+        guard LayoutValidation.valid(candidate) else { lastPersistenceError = "Invalid zone geometry."; return false }
+        zones = candidate
         scheduleSave()
         return true
     }
@@ -442,6 +456,26 @@ final class LayoutStore {
             }
         }
         return false
+    }
+
+    /// Coordinate writes must not rely on an unsaved in-memory layout.
+    /// Flush the debounced edit, then require exact persisted bytes.
+    func confirmPersistedLayout() -> Bool {
+        guard !writesBlocked else { return false }
+        flushSave()
+        guard lastPersistenceError == nil, !writesBlocked else { return false }
+        do {
+            let encoded = try encodedLayout(zones)
+            guard encoded == lastSavedData else { return false }
+            try verifyDiskBaseline()
+            return true
+        } catch { return false }
+    }
+
+    var hasUnsavedChanges: Bool {
+        guard !readOnly else { return false }
+        guard let bytes = try? encodedLayout(zones) else { return true }
+        return bytes != lastSavedData
     }
 
     func confirmDiskBaseline() -> Bool {

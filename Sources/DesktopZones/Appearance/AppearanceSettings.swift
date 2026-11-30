@@ -134,6 +134,7 @@ final class AppearanceStore {
         glassPresence: Double? = nil,
         backgroundBlur: Double? = nil
     ) {
+        guard [transparency, glassPresence, backgroundBlur].compactMap({ $0 }).allSatisfy(\.isFinite) else { return }
         let updated = AppearanceSettings(
             renderer: renderer ?? settings.renderer,
             wallpaperTone: wallpaperTone ?? settings.wallpaperTone,

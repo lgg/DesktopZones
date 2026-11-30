@@ -77,12 +77,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fileOrganizationAvailable: fileOrganizationSettings.isAvailable
         )
 
-        overlayCoordinator.onPanelVisibilityChanged = { [weak menuBarManager] hidden in
+        overlayCoordinator.onPanelVisibilityChanged = { [weak self, weak menuBarManager] hidden in
+            self?.cancelDeferredOrganization()
             menuBarManager?.update(panelsHidden: hidden)
         }
         overlayCoordinator.onModeChanged = { [weak self, weak menuBarManager] mode in
             self?.cancelDeferredOrganization()
             menuBarManager?.update(mode: mode)
+            self?.refreshMenuState()
         }
         menuBarManager.onMenuWillOpen = { [weak self] in
             self?.refreshMenuState()
@@ -134,7 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
         overlayCoordinator.canAcceptDrop = { [weak self] id, urls in self?.dropContext(id: id, urls: urls) != nil }
         fileOrganizationController?.currentZones = { [weak self] in
-            guard let self, self.store?.confirmDiskBaseline() == true else { return nil }
+            guard let self, self.store?.confirmPersistedLayout() == true else { return nil }
             return self.currentOrganizationZones()
         }
         fileOrganizationController?.currentTopology = { [weak self] in
@@ -795,6 +797,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func quitApplication() {
+        store?.flushSave()
+        if store?.hasUnsavedChanges == true {
+            let alert = NSAlert()
+            alert.messageText = L10n.text("Layout changes could not be saved.")
+            alert.informativeText = store?.lastPersistenceError ?? L10n.text("The current layout differs from the persisted layout.")
+            alert.addButton(withTitle: L10n.text("Keep Desktop Zones Open"))
+            alert.addButton(withTitle: L10n.text("Quit Without Saving"))
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
         NSApp.terminate(nil)
     }
 

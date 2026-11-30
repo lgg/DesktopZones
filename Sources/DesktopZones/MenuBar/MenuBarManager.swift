@@ -11,6 +11,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let gestureItem: NSMenuItem
     private let hotKeyItem: NSMenuItem
     private let displayMenu = NSMenu(title: L10n.text("Add Zone on Display"))
+    private var displaySignature: [(id: String, name: String)] = []
     private weak var menuTarget: AnyObject?
     private let fileOrganizationToggleItem: NSMenuItem?
     private let typeGroupingItem: NSMenuItem?
@@ -325,6 +326,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func update(displays: [(id: String, name: String)]) {
+        guard !displaySignature.elementsEqual(displays, by: { $0.id == $1.id && $0.name == $1.name }) else { return }
+        displaySignature = displays
         displayMenu.removeAllItems()
         for (index, display) in displays.enumerated() {
             let item = NSMenuItem(title: "\(index + 1). \(display.name)",

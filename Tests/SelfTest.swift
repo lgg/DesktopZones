@@ -669,7 +669,9 @@ enum DesktopZonesSelfTest {
             let viewport = CGSize(width: 1200, height: 800)
             let first = LayoutStore(storageURL: url, viewport: viewport)
             first.addZone()
-            first.flushSave()
+            require(first.hasUnsavedChanges, "debounced change is unsaved")
+            require(first.confirmPersistedLayout(), "coordinate baseline flushes layout")
+            require(!first.hasUnsavedChanges, "confirmed layout matches disk")
 
             let second = LayoutStore(storageURL: url, viewport: viewport)
             require(second.zones.count == 2, "zone count persistence")
@@ -1034,6 +1036,9 @@ enum DesktopZonesSelfTest {
             glassPresence: 0.44,
             backgroundBlur: 0.27
         )
+        let beforeInvalid = first.settings
+        first.update(transparency: .nan)
+        require(first.settings == beforeInvalid, "invalid appearance update preserves prior state")
         let second = AppearanceStore(defaults: defaults)
         require(
             second.settings == AppearanceSettings(

@@ -118,3 +118,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Group capture and operation lifecycle
 - Capture validates all identifiable Desktop identities, including outside entries that could remove a saved assignment, before and after confirmation and during preparation. Native drag group synchronization checks button release and Finder focus after the scan. Group-only transactions no longer compile unused coordinate-write scripts. Endpoint/selection matching uses dictionaries. Report windows replace previous reports of the same kind and release on close. Regression sources added; native execution deferred.
+
+### Persisted layout and settings UI
+- Managed-state publication checks exact bytes after replacement or exclusive creation. Reset saves the new layout before replacing in-memory state. Coordinate context flushes and verifies pending layout edits; the explicit Quit menu warns about unsaved changes. New/transfer geometry is validated before commit. Appearance controls use stacked full-width segmented rows with accessibility labels; invalid live slider values are ignored, and renderer override controls reflect the effective renderer. Display submenu does not rebuild for unchanged topology; mode/panel changes cancel deferred organization. Test sources added, not run.
