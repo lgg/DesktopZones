@@ -325,7 +325,7 @@ final class LayoutStore {
         if target == live { return true }
         guard target.deletingLastPathComponent() == live.deletingLastPathComponent() else { return false }
         let name = target.lastPathComponent.lowercased()
-        return name == "layout-profiles.json" || name.hasPrefix("layout.before-") ||
+        return name == "layout-profiles.json" || name.hasPrefix("layout-profiles.previous-") || name.hasPrefix("layout.before-") ||
             name.hasPrefix("layout.corrupt-") || name.hasPrefix("persistent-membership") ||
             name.hasPrefix("file-organization-")
     }

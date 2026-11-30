@@ -11,7 +11,7 @@ struct DesktopFileIdentity: Codable, Hashable, Sendable {
     let created: Date
 }
 
-struct PersistentZoneMember: Codable, Equatable, Sendable {
+struct PersistentZoneMember: Codable, Hashable, Sendable {
     let identity: DesktopFileIdentity
     let zoneID: String
 }
@@ -38,12 +38,12 @@ enum PersistentMembershipError: LocalizedError {
 @MainActor
 final class PersistentMembershipStore {
     private let url: URL
-    private let desktop: URL
+    private let desktop: URL?
     private let fileManager: FileManager
 
     init(url: URL = LayoutStore.defaultStorageURL.deletingLastPathComponent()
             .appendingPathComponent("persistent-membership.json"),
-         desktop: URL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first!,
+         desktop: URL? = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first,
          fileManager: FileManager = .default) {
         self.url = url
         self.desktop = desktop
@@ -58,7 +58,7 @@ final class PersistentMembershipStore {
     }
 
     func identity(for name: String) throws -> DesktopFileIdentity {
-        guard Self.isSafeName(name) else {
+        guard let desktop, Self.isSafeName(name) else {
             throw PersistentMembershipError.unavailable(name)
         }
         let item = desktop.appendingPathComponent(name, isDirectory: false)
@@ -94,29 +94,43 @@ final class PersistentMembershipStore {
     }
 
     func capture(_ snapshot: FileMembershipSnapshot) throws -> Int {
+        let baseline = try stateBytes()
+        let previous = try baseline.map(Self.decodeDocument)
         let document = try Self.makeDocument(snapshot: snapshot, identify: identity(for:))
-        if hasSavedGroups {
-            // Validate existing format before replacing it, and keep a recoverable copy.
-            let previous = try load()
-            if previous == document { return document.members.count }
-            let backup = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.previous-\(UUID().uuidString).json")
-            try fileManager.copyItem(at: url, to: backup)
-        }
-        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(document).write(to: url, options: .atomic)
+        if let previous, Set(previous.members) == Set(document.members) { return document.members.count }
+        try write(document, replacing: baseline, backup: true)
         return document.members.count
     }
 
     func synchronizeVisible(_ snapshot: FileMembershipSnapshot) throws {
-        let previous = hasSavedGroups ? try load() : PersistentZoneDocument(version: 1, members: [])
+        let baseline = try stateBytes()
+        let previous = try baseline.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
         let document = try Self.mergeVisible(previous: previous, snapshot: snapshot, identify: identity(for:))
-        guard document != previous else { return }
+        guard Set(document.members) != Set(previous.members) else { return }
+        try write(document, replacing: baseline, backup: false)
+    }
+
+    private func stateBytes() throws -> Data? {
+        guard fileManager.fileExists(atPath: url.path) else { return nil }
+        return try Data(contentsOf: url)
+    }
+
+    private func write(_ document: PersistentZoneDocument, replacing baseline: Data?, backup: Bool) throws {
+        guard Self.valid(document), try stateBytes() == baseline else {
+            throw PersistentMembershipError.conflict(["Saved groups changed on disk; retry after reviewing them."])
+        }
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if backup, let baseline {
+            let backupURL = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.previous-\(UUID().uuidString).json")
+            try baseline.write(to: backupURL, options: .atomic)
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(document).write(to: url, options: .atomic)
+        let bytes = try encoder.encode(document)
+        guard try stateBytes() == baseline else {
+            throw PersistentMembershipError.conflict(["Saved groups changed on disk; no replacement was written."])
+        }
+        try bytes.write(to: url, options: .atomic)
     }
 
     static func mergeVisible(previous: PersistentZoneDocument, snapshot: FileMembershipSnapshot,
@@ -159,7 +173,11 @@ final class PersistentMembershipStore {
     }
 
     func load() throws -> PersistentZoneDocument {
-        let document = try JSONDecoder().decode(PersistentZoneDocument.self, from: Data(contentsOf: url))
+        try Self.decodeDocument(Data(contentsOf: url))
+    }
+
+    private static func decodeDocument(_ bytes: Data) throws -> PersistentZoneDocument {
+        let document = try JSONDecoder().decode(PersistentZoneDocument.self, from: bytes)
         guard Self.valid(document) else { throw PersistentMembershipError.invalidDocument }
         return document
     }
@@ -167,7 +185,8 @@ final class PersistentMembershipStore {
     static func valid(_ document: PersistentZoneDocument) -> Bool {
         document.version == 1
             && Set(document.members.map(\.identity)).count == document.members.count
-            && document.members.allSatisfy { !$0.zoneID.isEmpty && !$0.identity.volume.isEmpty }
+            && document.members.allSatisfy { !$0.zoneID.isEmpty && $0.zoneID.count <= 256 &&
+                !$0.identity.volume.isEmpty && $0.identity.created.timeIntervalSinceReferenceDate.isFinite }
     }
 
     static func makeDocument(snapshot: FileMembershipSnapshot,
@@ -215,7 +234,7 @@ final class PersistentMembershipStore {
             }
             if let zoneID = assignments[identity] {
                 guard zoneIDs.contains(zoneID) else {
-                    issues.append("Saved zone is unavailable for \(item.name)")
+                    outside.append(item)
                     continue
                 }
                 assigned[zoneID, default: []].append(item)

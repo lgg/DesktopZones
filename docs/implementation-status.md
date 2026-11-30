@@ -170,3 +170,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-ninth source pass — Quick Hide interaction boundaries
 - Reject long-held clicks and nonmonotonic event timestamps; reset gesture after right/other mouse presses and require cover release inside bounds. Block Quick Hide during queued drops, active Finder operations and inactive sessions. Distinct localizable failure reasons and sanitized diagnostics. Source-only gesture tests added; native double-click delivery and cover stacking remain unverified.
+
+## Fortieth source pass — saved membership and profile state guards
+- Compare original file bytes before replacing saved groups/profile catalog; preserve previous valid catalog bytes in backups, reject stale profile removal/restore and changed group documents after preview. Ignore membership-only reordering; preserve unavailable group assignments while allowing other available groups to be restored. Desktop URL discovery fails closed rather than force-unwrapping. Source assertions added; not executed. Byte comparison is best-effort, not an interprocess lock.

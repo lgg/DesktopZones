@@ -323,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if choice == .alertFirstButtonReturn {
                 guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
                       visibility.visible else { return }
+                guard try profiles.matching(topology).contains(profile) else { throw LayoutProfileError.invalid }
                 try store.restoreProfile(profile, topology: topology)
                 overlayCoordinator?.refreshScreen()
             } else if choice == .alertThirdButtonReturn {
@@ -330,7 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 confirm.messageText = L10n.text("Remove saved profile?")
                 confirm.addButton(withTitle: L10n.text("Remove"))
                 confirm.addButton(withTitle: L10n.text("Cancel"))
-                if confirm.runModal() == .alertFirstButtonReturn { try profiles.remove(id: profile.id) }
+                if confirm.runModal() == .alertFirstButtonReturn { try profiles.remove(id: profile.id, expected: profile) }
             }
         } catch { NSAlert(error: error).runModal() }
     }

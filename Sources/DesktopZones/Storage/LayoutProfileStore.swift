@@ -56,8 +56,17 @@ final class LayoutProfileStore {
     }
 
     func load() throws -> LayoutProfileCatalog {
-        guard FileManager.default.fileExists(atPath: url.path) else { return LayoutProfileCatalog() }
-        let catalog = try JSONDecoder().decode(LayoutProfileCatalog.self, from: Data(contentsOf: url))
+        try decodeCatalog(stateBytes())
+    }
+
+    private func stateBytes() throws -> Data? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try Data(contentsOf: url)
+    }
+
+    private func decodeCatalog(_ bytes: Data?) throws -> LayoutProfileCatalog {
+        guard let bytes else { return LayoutProfileCatalog() }
+        let catalog = try JSONDecoder().decode(LayoutProfileCatalog.self, from: bytes)
         guard catalog.version == 1, catalog.profiles.count <= 256,
               catalog.profiles.allSatisfy({ Self.valid($0) }),
               Set(catalog.profiles.map(\.id)).count == catalog.profiles.count,
@@ -81,7 +90,9 @@ final class LayoutProfileStore {
     func save(name: String, topology: LayoutTopology, zones: [Zone], automatic: Bool) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 100, topology.isValid, LayoutValidation.valid(zones) else { throw LayoutProfileError.invalid }
-        var catalog = try load()
+        let baseline = try stateBytes()
+        let original = try decodeCatalog(baseline)
+        var catalog = original
         let existing = catalog.profiles.first { $0.name == name && $0.topology == topology }
         let profile = NamedLayoutProfile(id: existing?.id ?? UUID(), name: name,
             topology: topology, zones: zones.filter { $0.displayID.map(topology.displayIDs.contains) == true })
@@ -95,7 +106,7 @@ final class LayoutProfileStore {
         } else {
             catalog.automaticIDs.removeAll { $0 == profile.id }
         }
-        try write(catalog)
+        if catalog != original { try write(catalog, replacing: baseline) }
     }
 
     func automatic(for topology: LayoutTopology) throws -> NamedLayoutProfile? {
@@ -103,18 +114,28 @@ final class LayoutProfileStore {
         return catalog.profiles.first { $0.topology == topology && catalog.automaticIDs.contains($0.id) }
     }
 
-    func remove(id: UUID) throws {
-        var catalog = try load()
+    func remove(id: UUID, expected: NamedLayoutProfile? = nil) throws {
+        let baseline = try stateBytes()
+        let original = try decodeCatalog(baseline)
+        var catalog = original
+        if let expected, catalog.profiles.first(where: { $0.id == id }) != expected { throw LayoutProfileError.invalid }
         catalog.profiles.removeAll { $0.id == id }
         catalog.automaticIDs.removeAll { $0 == id }
-        try write(catalog)
+        if catalog != original { try write(catalog, replacing: baseline) }
     }
 
-    private func write(_ catalog: LayoutProfileCatalog) throws {
+    private func write(_ catalog: LayoutProfileCatalog, replacing baseline: Data?) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try encoder.encode(catalog).write(to: url, options: .atomic)
+        guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
+        if let baseline {
+            let backup = url.deletingLastPathComponent().appendingPathComponent("layout-profiles.previous-\(UUID().uuidString).json")
+            try baseline.write(to: backup, options: .atomic)
+        }
+        let bytes = try encoder.encode(catalog)
+        guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
+        try bytes.write(to: url, options: .atomic)
     }
 
     private static func valid(_ profile: NamedLayoutProfile) -> Bool {

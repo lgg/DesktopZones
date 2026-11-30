@@ -114,6 +114,9 @@ enum DesktopZonesSelfTest {
             let profile = try profiles.automatic(for: topology)!
             require(profile.zones.count == 1, "profile contains only topology zones")
             try loaded.restoreProfile(profile, topology: topology)
+            try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: false)
+            let profileBackups = try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            require(profileBackups.contains { $0.lastPathComponent.hasPrefix("layout-profiles.previous-") }, "profile replacement keeps backup")
             require(loaded.zones(on: "external").first?.id == added.id, "profile preserves disconnected zones")
             let snapshot = url.deletingLastPathComponent().appendingPathComponent("snapshot.json")
             try loaded.exportLayout(to: snapshot)
@@ -182,6 +185,12 @@ enum DesktopZonesSelfTest {
         let restored = try PersistentMembershipStore.retarget(document: saved, observed: observed,
             zones: [defaultZone]) { _ in identity }
         require(restored.memberships[0].items == [renamed], "saved group follows stable identity after rename")
+        let unavailable = try PersistentMembershipStore.retarget(document: saved, observed: observed,
+            zones: []) { _ in identity }
+        require(unavailable.isComplete && unavailable.outsideItems == [renamed], "unavailable saved zone leaves icon untouched")
+        let noDesktop = PersistentMembershipStore(desktop: nil)
+        do { _ = try noDesktop.identity(for: "test.txt"); require(false, "unavailable desktop must not crash or identify") }
+        catch {}
         let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE",
             document: FileArrangementUndoDocument(version: 1, createdAt: "test",
                 items: [FileArrangementUndoItem(name: "original.txt", originalPosition: [100, 100],

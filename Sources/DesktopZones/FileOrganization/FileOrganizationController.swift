@@ -153,6 +153,9 @@ final class FileOrganizationController {
             // Revalidate identities and geometry-derived plan after the modal
             // confirmation. A same-name replacement must not receive the old assignment.
             let latest = try requireEnabledScan(zones: [])
+            guard try persistentGroups.load() == document else {
+                throw PersistentMembershipError.conflict(["Saved groups changed after preview."])
+            }
             let refreshed = try PersistentMembershipStore.retarget(document: document, observed: latest,
                 zones: zones, identify: persistentGroups.identity(for:))
             let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
