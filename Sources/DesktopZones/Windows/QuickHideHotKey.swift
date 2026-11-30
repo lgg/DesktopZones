@@ -18,7 +18,7 @@ final class QuickHideHotKey {
             guard let event, let context else { return OSStatus(eventNotHandledErr) }
             var key = EventHotKeyID()
             let result = GetEventParameter(event, EventParamName(kEventParamDirectObject),
-                EventParamType(typeEventHotKeyID), nil, UInt32(MemoryLayout<EventHotKeyID>.size), nil, &key)
+                EventParamType(typeEventHotKeyID), nil, numericCast(MemoryLayout<EventHotKeyID>.size), nil, &key)
             guard result == noErr, key.signature == 0x445A5148, key.id == 1 else {
                 return OSStatus(eventNotHandledErr)
             }
@@ -29,14 +29,14 @@ final class QuickHideHotKey {
         }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return false }
         let key = EventHotKeyID(signature: Self.signature, id: 1)
-        let keyCode: Int
-        let modifiers: Int
+        let keyCode: UInt32
+        let modifiers: UInt32
         switch shortcut {
-        case .controlOptionH: keyCode = kVK_ANSI_H; modifiers = controlKey | optionKey
-        case .controlShiftH: keyCode = kVK_ANSI_H; modifiers = controlKey | shiftKey
-        case .controlOptionD: keyCode = kVK_ANSI_D; modifiers = controlKey | optionKey
+        case .controlOptionH: keyCode = UInt32(kVK_ANSI_H); modifiers = UInt32(controlKey | optionKey)
+        case .controlShiftH: keyCode = UInt32(kVK_ANSI_H); modifiers = UInt32(controlKey | shiftKey)
+        case .controlOptionD: keyCode = UInt32(kVK_ANSI_D); modifiers = UInt32(controlKey | optionKey)
         }
-        let registered = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers),
+        let registered = RegisterEventHotKey(keyCode, modifiers,
             key, GetApplicationEventTarget(), 0, &registration)
         guard registered == noErr, registration != nil else {
             stop()

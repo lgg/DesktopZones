@@ -29,6 +29,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var applicationObservers: [NSObjectProtocol] = []
     private var delayedRefresh: DispatchWorkItem?
+    private var refreshGeneration = 0
+    private var visibility = SessionVisibilityState()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let instanceGuard = SingleInstanceGuard.acquire(
@@ -216,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func lockLayout() {
         overlayCoordinator?.setMode(.locked)
+        if fileOrganizationController?.hasPendingResizeReflow != true { handleTopologyChange() }
         guard fileOrganizationController?.hasPendingResizeReflow == true,
               let zones = organizationZones() else { return }
         fileOrganizationController?.completeResizeReflow(zones: zones)
@@ -304,16 +307,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleAutomaticProfiles() {
         autoProfilesEnabled.toggle()
+        lastTopology = DisplayIdentity.topology
         refreshMenuState()
     }
 
     private func handleTopologyChange() {
-        let topology = DisplayIdentity.topology
-        defer { lastTopology = topology }
-        guard autoProfilesEnabled, let topology, topology != lastTopology,
+        guard let topology = DisplayIdentity.topology else { return }
+        guard autoProfilesEnabled else { lastTopology = topology; return }
+        guard topology != lastTopology,
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
               fileOrganizationController?.isBusy != true, NSApp.modalWindow == nil,
               let store else { return }
+        lastTopology = topology
         do {
             if let profile = try profiles.automatic(for: topology) {
                 try store.restoreProfile(profile, topology: topology)
@@ -577,33 +582,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func observeLifecycle() {
         let workspaceCenter = NSWorkspace.shared.notificationCenter
-        let hiddenNotifications: [Notification.Name] = [
-            NSWorkspace.sessionDidResignActiveNotification,
-            NSWorkspace.willSleepNotification,
-            NSWorkspace.screensDidSleepNotification,
+        let transitions: [(Notification.Name, SessionVisibilityState.Blocker, Bool)] = [
+            (NSWorkspace.sessionDidResignActiveNotification, .inactiveSession, true),
+            (NSWorkspace.sessionDidBecomeActiveNotification, .inactiveSession, false),
+            (NSWorkspace.willSleepNotification, .systemSleep, true),
+            (NSWorkspace.didWakeNotification, .systemSleep, false),
+            (NSWorkspace.screensDidSleepNotification, .displaySleep, true),
+            (NSWorkspace.screensDidWakeNotification, .displaySleep, false),
         ]
-        for name in hiddenNotifications {
+        for (name, blocker, active) in transitions {
             workspaceObservers.append(
                 workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated {
-                        self?.dragObserver.cancelPending()
-                        self?.quickHide?.restore()
-                        self?.overlayCoordinator?.setSessionVisible(false)
-                    }
-                }
-            )
-        }
-
-        let visibleNotifications: [Notification.Name] = [
-            NSWorkspace.sessionDidBecomeActiveNotification,
-            NSWorkspace.didWakeNotification,
-            NSWorkspace.screensDidWakeNotification,
-        ]
-        for name in visibleNotifications {
-            workspaceObservers.append(
-                workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated {
-                        self?.overlayCoordinator?.setSessionVisible(true)
+                        self?.updateSessionVisibility(blocker, active: active)
                     }
                 }
             )
@@ -618,8 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     self?.dragObserver.cancelPending()
                     self?.quickHide?.restore()
-                    self?.overlayCoordinator?.refreshScreen()
-                    self?.handleTopologyChange()
+                    self?.scheduleOverlayRefresh(after: 0.3)
                 }
             }
         )
@@ -631,6 +621,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.dragObserver.cancelPending()
                     self?.quickHide?.restore()
                     self?.scheduleOverlayRefresh(after: 0.25)
                 }
@@ -647,12 +638,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         as? NSRunningApplication)?.bundleIdentifier == "com.apple.finder"
                     guard isFinder else { return }
                     MainActor.assumeIsolated {
+                        self?.dragObserver.cancelPending()
                         self?.quickHide?.restore()
-                    self?.scheduleOverlayRefresh(after: 1.0)
+                        self?.scheduleOverlayRefresh(after: 1.0)
                     }
                 }
             )
         }
+    }
+
+    private func updateSessionVisibility(_ blocker: SessionVisibilityState.Blocker, active: Bool) {
+        guard visibility.set(blocker, active: active) else { return }
+        if visibility.visible {
+            overlayCoordinator?.setSessionVisible(true)
+            scheduleOverlayRefresh(after: 0.4)
+        } else {
+            // Hide overlays first; restoring Quick Hide must not briefly redraw zones.
+            overlayCoordinator?.setSessionVisible(false)
+            dragObserver.cancelPending()
+            quickHide?.restore()
+            delayedRefresh?.cancel()
+            refreshGeneration += 1
+        }
+        refreshMenuState()
     }
 
     private func refreshMenuState() {
@@ -684,9 +692,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func scheduleOverlayRefresh(after delay: TimeInterval) {
         delayedRefresh?.cancel()
+        refreshGeneration += 1
+        let generation = refreshGeneration
         let workItem = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                self?.overlayCoordinator?.reassertOverlay()
+                guard let self, self.refreshGeneration == generation, self.visibility.visible else { return }
+                self.delayedRefresh = nil
+                self.overlayCoordinator?.reassertOverlay()
+                self.handleTopologyChange()
+                self.refreshMenuState()
             }
         }
         delayedRefresh = workItem
@@ -695,6 +709,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func removeObservers() {
         delayedRefresh?.cancel()
+        refreshGeneration += 1
         delayedRefresh = nil
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         workspaceObservers.forEach(workspaceCenter.removeObserver)

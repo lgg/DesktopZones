@@ -104,3 +104,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 ## Nineteenth source pass — static hardening only
 - Shared bounded layout validation, finite geometry and appearance handling; preserve unknown future layout version byte-for-byte in read-only mode. Avoid redundant writes; backup before reset and legacy display migration, use new zone IDs on reset. Block unsafe imports and display edits; profile validation refuses conflicts with disconnected-display zone IDs instead of deleting them.
 - Added source tests for future-version preservation and reset identity. Storage errors visible after reset; further UI error handling remains needed.
+
+## Twentieth source pass — static lifecycle hardening
+- Separate session, system-sleep and display-sleep blockers: waking one subsystem cannot show overlays while another remains inactive. Generation-based deferred refresh cancellation; coalesced screen changes and deferred profile matching on wake/lock.
+- Detect changed wallpaper URL/modification date during lifecycle refresh; aggregate display snapshot scale bound rather than full-size cache on every monitor. Dynamic wallpaper updates still require native verification/manual refresh.
+- Simplified throwing backup branch and Carbon integer conversions, source-only visibility state tests.

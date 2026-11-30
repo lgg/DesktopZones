@@ -9,6 +9,9 @@ final class OverlayCoordinator {
     private struct DisplayState {
         var frame: NSRect
         var backingScale: CGFloat
+        var snapshotScale: CGFloat
+        var wallpaperURL: URL?
+        var wallpaperModified: Date?
         var wallpaper: WallpaperSnapshot?
         let editor: DesktopOverlayWindow
         let canvas: OverlayCanvasView
@@ -75,6 +78,7 @@ final class OverlayCoordinator {
     }
 
     func setSessionVisible(_ visible: Bool) {
+        guard sessionVisible != visible else { return }
         sessionVisible = visible
         if visible { syncDisplays(); render() }
         showCurrentMode()
@@ -106,14 +110,25 @@ final class OverlayCoordinator {
     private func syncDisplays(forceWallpaper: Bool = false) {
         DisplayIdentity.refresh(store)
         var connected: Set<String> = []
-        for screen in NSScreen.screens {
+        let screens = NSScreen.screens
+        let totalPixels = screens.reduce(0.0) { total, screen in
+            total + Double(screen.frame.width * screen.frame.height * screen.backingScaleFactor * screen.backingScaleFactor)
+        }
+        let snapshotScale = CGFloat(QuickHidePolicy.snapshotScale(totalPixels: totalPixels) ?? 0)
+        for screen in screens {
             guard let id = DisplayIdentity.id(for: screen) else { continue }
             connected.insert(id)
+            let url = NSWorkspace.shared.desktopImageURL(for: screen)
+            let modified = try? url?.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
             if var state = displays[id] {
-                if forceWallpaper || state.frame.size != screen.frame.size || state.backingScale != screen.backingScaleFactor {
-                    // A stale crop from a different geometry is not safe to reuse.
-                    state.wallpaper = wallpaperProvider.load(for: screen)
+                if forceWallpaper || state.frame.size != screen.frame.size || state.backingScale != screen.backingScaleFactor ||
+                    state.snapshotScale != snapshotScale || state.wallpaperURL != url || state.wallpaperModified != modified {
+                    // A stale crop from a different geometry or source is not safe to reuse.
+                    state.wallpaper = snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil
                 }
+                state.snapshotScale = snapshotScale
+                state.wallpaperURL = url
+                state.wallpaperModified = modified
                 if state.frame != screen.frame {
                     state.editor.setFrame(screen.frame, display: true)
                     state.canvas.frame = NSRect(origin: .zero, size: screen.frame.size)
@@ -131,7 +146,9 @@ final class OverlayCoordinator {
                 configureEditCallbacks(canvas)
                 editor.contentView = canvas
                 displays[id] = DisplayState(frame: screen.frame, backingScale: screen.backingScaleFactor,
-                    wallpaper: wallpaperProvider.load(for: screen), editor: editor, canvas: canvas)
+                    snapshotScale: snapshotScale, wallpaperURL: url, wallpaperModified: modified,
+                    wallpaper: snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil,
+                    editor: editor, canvas: canvas)
             }
         }
         for id in Array(displays.keys) where !connected.contains(id) {

@@ -6,6 +6,11 @@ import Foundation
 enum DesktopZonesSelfTest {
     @MainActor
     static func main() throws {
+        var visibility = SessionVisibilityState()
+        require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
+        require(!visibility.set(.systemSleep, active: true), "additional blocker doesn't show")
+        require(!visibility.set(.systemSleep, active: false) && !visibility.visible, "wake does not unlock session")
+        require(visibility.set(.inactiveSession, active: false) && visibility.visible, "last blocker cleared")
         require(QuickHidePolicy.acceptsClick(count: 2, modified: false), "plain double click")
         require(QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: true, subrole: "AXDesktop"), "explicit desktop subrole")
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: false, subrole: "AXStandardWindow"), "ordinary window")

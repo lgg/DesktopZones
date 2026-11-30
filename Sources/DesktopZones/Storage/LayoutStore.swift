@@ -314,7 +314,9 @@ final class LayoutStore {
         let directory = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let backup = directory.appendingPathComponent("layout.before-\(reason)-\(UUID().uuidString).json")
-        let data = reason == "display-migration" ? (lastSavedData ?? Data()) : try encodedLayout(zones)
+        let data: Data
+        if reason == "display-migration", let lastSavedData { data = lastSavedData }
+        else { data = try encodedLayout(zones) }
         try data.write(to: backup, options: .atomic)
     }
 
