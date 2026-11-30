@@ -1,5 +1,8 @@
 # Desktop Zones Native
 
+**Fork code-phase status:** see [current status](docs/current-status.md) and [remaining work / audit handoff](docs/code-phase-handoff.md). Native Finder drag observation and journaled explicit drops have source implementations, not macOS acceptance results. Quick Hide still uses a visual cover; preserving dynamic wallpaper during actual native icon hiding remains unresolved.
+
+
 > **Fork development branch:** the owner has frozen all CI, builds and test execution pending final code readiness. See [ROADMAP.md](ROADMAP.md), [current fork status](docs/current-status.md), [implementation history](docs/implementation-status.md), [Russian user guide](USER_GUIDE.ru.md), and [native validation checklist](docs/native-validation.md). The unreleased fork contains multi-display visual zones, experimental Quick Hide (temporary wallpaper covers and optional solid fallback, not native Finder visibility), explicit and optional automatic icon organization, named topology profiles, zone settings, and saved memberships. These additions are source-only and not yet validated on macOS. Original release instructions below describe the upstream 0.7.0 build, not a released fork build. Do not distribute modified builds without resolving upstream licensing.
 
 Desktop Zones is a lightweight native macOS menu bar app that draws visual glass zones behind Finder desktop icons. Version 0.7 also provides an explicit, default-off Finder integration that can preview Zone membership and arrange icon coordinates inside each Zone. It never moves, renames, deletes, tags, opens, or monitors files.

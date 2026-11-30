@@ -30,7 +30,8 @@ final class LayoutStore {
         let applicationSupport = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
-        ).first!
+        ).first ?? FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
         return applicationSupport
             .appendingPathComponent("DesktopZones", isDirectory: true)
             .appendingPathComponent("layout.json", isDirectory: false)
@@ -320,14 +321,21 @@ final class LayoutStore {
     }
 
     private func isManagedStateURL(_ url: URL) -> Bool {
-        let target = url.resolvingSymlinksInPath().standardizedFileURL
-        let live = storageURL.resolvingSymlinksInPath().standardizedFileURL
-        if target == live { return true }
-        guard target.deletingLastPathComponent() == live.deletingLastPathComponent() else { return false }
-        let name = target.lastPathComponent.lowercased()
-        return name == "layout-profiles.json" || name.hasPrefix("layout-profiles.previous-") || name.hasPrefix("layout.before-") ||
-            name.hasPrefix("layout.corrupt-") || name.hasPrefix("persistent-membership") ||
-            name.hasPrefix("file-organization-")
+        let targets = [url.standardizedFileURL, url.resolvingSymlinksInPath().standardizedFileURL]
+        let livePaths = [storageURL.standardizedFileURL, storageURL.resolvingSymlinksInPath().standardizedFileURL]
+        // Check the lexical path as well as symlink destinations. A managed
+        // filename must remain protected even if it is itself a symlink.
+        for target in targets {
+            for live in livePaths {
+                if target.path.caseInsensitiveCompare(live.path) == .orderedSame { return true }
+                guard target.deletingLastPathComponent().path.caseInsensitiveCompare(live.deletingLastPathComponent().path) == .orderedSame else { continue }
+                let name = target.lastPathComponent.lowercased()
+                if name == "layout-profiles.json" || name.hasPrefix("layout-profiles.previous-") ||
+                    name.hasPrefix("layout.before-") || name.hasPrefix("layout.corrupt-") ||
+                    name.hasPrefix("persistent-membership") || name.hasPrefix("file-organization-") { return true }
+            }
+        }
+        return false
     }
 
     private func verifyDiskBaseline() throws {

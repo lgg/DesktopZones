@@ -58,11 +58,7 @@ final class FileArrangementExecutor {
     }
 
     nonisolated static var defaultUndoURL: URL {
-        FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first!
-            .appendingPathComponent("DesktopZones", isDirectory: true)
+        LayoutStore.defaultStorageURL.deletingLastPathComponent()
             .appendingPathComponent("file-organization-undo.json")
     }
 
@@ -177,6 +173,7 @@ final class FileArrangementExecutor {
                 createdAt: transaction.document.createdAt, items: transaction.originalUndoItems, topology: transaction.document.topology))
         }
         try checkedTopology(transaction.document.topology)
+        if let change = transaction.document.groupChange { try groupStore.requireTransitionSource(change) }
         try archivePending(expected: expected)
         let affected = Set(transaction.document.items.map(\.name))
         return FileArrangementExecutionResult(action: "RECOVER", items: finalSnapshot.outsideItems.filter { affected.contains($0.name) })
@@ -245,7 +242,10 @@ final class FileArrangementExecutor {
             try verifyActiveUndo(for: transaction)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if let groupChange { try groupStore.applyTransition(groupChange) }
+            try verifyActiveUndo(for: transaction)
+            guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             try saveUndo(document)
+            if let groupChange { try groupStore.requireTransitionSource(groupChange.reversed) }
             try archivePending(expected: journal)
             return result
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
@@ -304,7 +304,10 @@ final class FileArrangementExecutor {
             try verifyActiveUndo(for: transaction)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if let change = pending.groupChange { try groupStore.applyTransition(change) }
+            try verifyActiveUndo(for: transaction)
+            guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if fileManager.fileExists(atPath: undoURL.path) { _ = try quarantineUndoSnapshot() }
+            if let change = pending.groupChange { try groupStore.requireTransitionSource(change.reversed) }
             try archivePending(expected: journal)
             return result
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }

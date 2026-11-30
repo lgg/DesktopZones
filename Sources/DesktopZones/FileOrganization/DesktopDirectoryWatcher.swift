@@ -16,7 +16,7 @@ final class DesktopDirectoryWatcher {
     @discardableResult
     func start(url: URL) -> Bool {
         guard source == nil else { return true }
-        let fd = open(url.path, O_EVTONLY)
+        let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }
         let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
             eventMask: [.write, .rename, .delete, .revoke], queue: .main)

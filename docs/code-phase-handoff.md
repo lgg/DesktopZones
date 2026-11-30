@@ -1,0 +1,19 @@
+# Code-phase handoff — 2026-11-30
+
+CI, runners, builds, tests, releases and merge to main remain prohibited until explicitly approved. This is a source-only checkpoint, not a release or completion certificate.
+
+## Implemented in this session
+- Native Finder drag observation: compare before/after positions, identities, layout/topology and group state; only changed icons alter membership. Cancel or fail closed for interrupted/ambiguous gestures. Experimental multi-display opt-in remains.
+- Explicit file URL drops: validate targets and existing Desktop files; journal exact group-state endpoints together with verified coordinate changes, including group-only changes; Undo and recovery check both.
+- Quick Hide: tighten gesture cancellation and permission-revocation handling. Read-only native mechanism probe in `scripts/probe-native-quick-hide.swift`. Visual cover is not true hiding.
+- Closed-zone target guards, protected state paths, instance lock and descriptor safety; regression sources.
+
+## Open work (in dependency order)
+1. Native drag acceptance: confirm AX identifies the original desktop icon before Finder updates its drag image, selected multi-item identity set, actual before/after timing, cancellation and repeated/rapid drags. Current changed-coordinate inference is not proof of exact selection. Measure synchronous Finder read latency; redesign event/scan pipeline if it blocks main-thread interactions. Verify multi-display mapping, folder targets, modifier drag and closed/overlapping zones.
+2. Native Quick Hide: use the read-only probe on a real Mac to establish WindowManager preference propagation, native icon window behavior, restore latency, dynamic/video wallpaper, Show Desktop, Stage Manager and multiple Spaces/displays. No unsupported system preference writes should be enabled before safe restoration and external-change handling are established. Finder restart is unacceptable for a normal double-click feature. Until a safe mechanism is established, true hiding remains incomplete.
+3. Recheck journal recovery across each possible interruption point, external edits, missing state, and independent user changes. The two subsystems are recoverable by journal, not an atomic filesystem+Finder transaction.
+4. Finish whole-repository static audits (architecture/lifecycle, persistence/concurrency, feature regressions/API compatibility), including upstream files not exhaustively reviewed in this session; correct all findings. Do not count targeted implementation reviews as the three requested full final audits or as two consecutively clean audits.
+5. After owner permission only: compile on supported macOS/Swift targets, execute existing and newly added regression sources; perform the native acceptance checklist. Fix failures, repeat audits and tests, then seek separate release/merge approval.
+
+## Audit status
+Targeted reviews covered native drag membership, collapsed targets, Quick Hide gesture gating, combined transaction/Undo/recovery, state path protection, display geometry, layout/profile storage, file watcher and instance lifecycle. Full final audit gates are not satisfied. No verified passing tests or zero-defect claim.

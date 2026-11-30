@@ -46,3 +46,8 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 - Explicit file-URL drops now carry exact before/after group-file bytes in the existing coordinate journal and Undo document. Combined Undo checks the recorded group endpoint; interrupted operations restore both recorded coordinate and membership endpoints, including originally absent group files. Group-only changes are undoable. Independent group changes block combined Undo/recovery rather than being overwritten. Separate system/filesystem writes are not crash-atomic: the journal makes interruption recoverable, subject to native validation.
 - Visual Quick Hide cancels incomplete cover double-clicks on unrelated input and restores covers when Accessibility is revoked and a monitored event is delivered.
+
+### Storage and transaction follow-up
+- Recheck group endpoints before retiring the transaction journal; revalidate journal and Undo provenance after group writes.
+- Protect managed state paths even when symlinked; reject symlinked instance locks, validate lock descriptors, and close watcher/lock descriptors on exec.
+- Added source regressions for protected export destinations and instance-lock symlinks. No builds or tests executed.

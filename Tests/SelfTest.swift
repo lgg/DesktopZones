@@ -573,7 +573,7 @@ enum DesktopZonesSelfTest {
         require(absentGlass.saturation == fullGlass.saturation, "presence does not change color")
         testWallpaperLayout()
         testWallpaperRendering()
-        testSingleInstanceGuard()
+        try testSingleInstanceGuard()
         testLaunchAgentConfiguration()
 
         try testPersistence()
@@ -624,6 +624,18 @@ enum DesktopZonesSelfTest {
             require(store.zones == expected, "managed layout backup can be restored directly")
             do { try store.exportLayout(to: backup); require(false, "backup cannot be overwritten by export") }
             catch {}
+            let sentinel = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let bytes = Data("sentinel".utf8)
+            try bytes.write(to: sentinel)
+            defer { try? FileManager.default.removeItem(at: sentinel) }
+            let managed = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
+            try FileManager.default.createSymbolicLink(at: managed, withDestinationURL: sentinel)
+            do { try store.exportLayout(to: managed); require(false, "managed symlink cannot be replaced by export") }
+            catch {}
+            let unchanged = try Data(contentsOf: sentinel)
+            require(unchanged == bytes, "managed symlink destination unchanged")
+            let destination = try FileManager.default.destinationOfSymbolicLink(atPath: managed.path)
+            require(destination == sentinel.path, "managed symlink remains intact")
         }
     }
 
@@ -759,12 +771,23 @@ enum DesktopZonesSelfTest {
         }
     }
 
-    private static func testSingleInstanceGuard() {
+    private static func testSingleInstanceGuard() throws {
         let identifier = "DesktopZonesSelfTest.\(UUID().uuidString)"
         let first = SingleInstanceGuard.acquire(identifier: identifier)
         let second = SingleInstanceGuard.acquire(identifier: identifier)
         require(first != nil && second == nil, "single instance lock")
         withExtendedLifetime(first) {}
+        require(SingleInstanceGuard.acquire(identifier: "../invalid") == nil, "lock identifier cannot escape temp directory")
+        let symlinkIdentifier = "DesktopZonesSelfTest.\(UUID().uuidString)"
+        let link = FileManager.default.temporaryDirectory.appendingPathComponent("\(symlinkIdentifier).instance.lock")
+        let sentinel = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let bytes = Data("sentinel".utf8)
+        try bytes.write(to: sentinel)
+        defer { try? FileManager.default.removeItem(at: link); try? FileManager.default.removeItem(at: sentinel) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: sentinel)
+        require(SingleInstanceGuard.acquire(identifier: symlinkIdentifier) == nil, "lock refuses symlink")
+        let unchanged = try Data(contentsOf: sentinel)
+        require(unchanged == bytes, "lock symlink destination remains unchanged")
     }
 
     @MainActor
