@@ -12,12 +12,15 @@ final class ZoneView: NSView {
     var onMove: ((String, CGFloat, CGFloat) -> Void)?
     var onResize: ((String, CGFloat, CGFloat) -> Void)?
     var onDelete: ((String) -> Void)?
+    var onRename: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
     private let effectView = MouseTransparentVisualEffectView()
     private let wallpaperGlassView = WallpaperGlassView()
     private let tintView = MouseTransparentView()
     private let deleteButton = NSButton()
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let renameButton = NSButton()
     private let resizeHandle = ResizeHandleView()
     private var zone: Zone
     private var editing = false
@@ -94,6 +97,9 @@ final class ZoneView: NSView {
         wallpaperGlassView.update(image: wallpaperImage, zone: zone, settings: appearance)
         effectView.material = glassStyle.material
         effectView.alphaValue = glassStyle.resolvedMaterialAlpha
+        titleLabel.stringValue = zone.name ?? ""
+        titleLabel.isHidden = titleLabel.stringValue.isEmpty
+        renameButton.isHidden = !editing
         deleteButton.isHidden = !editing
         resizeHandle.isHidden = !editing
         needsLayout = true
@@ -105,6 +111,8 @@ final class ZoneView: NSView {
         wallpaperGlassView.frame = bounds
         tintView.frame = bounds
         deleteButton.frame = NSRect(x: bounds.width - 42, y: 12, width: 30, height: 30)
+        titleLabel.frame = NSRect(x: 14, y: 10, width: max(0, bounds.width - (editing ? 105 : 28)), height: 24)
+        renameButton.frame = NSRect(x: bounds.width - 80, y: 12, width: 30, height: 30)
         resizeHandle.frame = NSRect(
             x: bounds.width - 34,
             y: bounds.height - 34,
@@ -163,6 +171,18 @@ final class ZoneView: NSView {
         deleteButton.action = #selector(deleteZone)
         addSubview(deleteButton)
 
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.textColor = .labelColor
+        titleLabel.lineBreakMode = .byTruncatingTail
+        addSubview(titleLabel)
+
+        renameButton.title = "✎"
+        renameButton.isBordered = false
+        renameButton.toolTip = "Rename Zone"
+        renameButton.target = self
+        renameButton.action = #selector(renameZone)
+        addSubview(renameButton)
+
         resizeHandle.onBegin = { [weak self] point in
             guard let self else { return }
             self.resizeStartPoint = point
@@ -185,6 +205,8 @@ final class ZoneView: NSView {
         }
         addSubview(resizeHandle)
     }
+
+    @objc private func renameZone() { onRename?(zone.id) }
 
     @objc private func deleteZone() {
         onDelete?(zone.id)

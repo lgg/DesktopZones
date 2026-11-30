@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var fileOrganizationSettings: FileOrganizationSettings?
     private var fileOrganizationController: FileOrganizationController?
     private var singleInstanceGuard: SingleInstanceGuard?
+    private var quickHide: QuickHideController?
     private let loginItemManager = LoginItemManager()
     private lazy var loginItemAvailable = Bundle.main.object(
         forInfoDictionaryKey: "DesktopZonesDisableLaunchAtLogin"
@@ -75,6 +76,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlayCoordinator?.setMode(.editing)
         }
 
+        let quickHide = QuickHideController()
+        quickHide.canHide = { [weak overlayCoordinator] in
+            overlayCoordinator?.mode == .locked
+        }
+        quickHide.onVisibilityChanged = { [weak overlayCoordinator, weak menuBarManager] hidden in
+            // Preserve a user's independent panel-only toggle.
+            overlayCoordinator?.setDesktopCovered(hidden)
+            menuBarManager?.update(quickHidden: hidden)
+        }
+        self.quickHide = quickHide
+        quickHide.restoreGesturePreference()
         self.overlayCoordinator = overlayCoordinator
         self.menuBarManager = menuBarManager
         self.appearanceStore = appearanceStore
@@ -86,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        quickHide?.stop()
         overlayCoordinator?.saveNow()
         removeObservers()
     }
@@ -111,7 +124,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return store.zones(on: id)
     }
 
+    @objc func toggleQuickHide() {
+        guard let quickHide else { return }
+        if !quickHide.toggle() {
+            let alert = NSAlert()
+            alert.messageText = "Quick Hide unavailable"
+            alert.informativeText = "Lock the layout and use a readable static image wallpaper on every display. Dynamic wallpapers are not supported by this experimental mode."
+            alert.runModal()
+        }
+    }
+
+    @objc func toggleQuickHideGesture() {
+        quickHide?.toggleGesture()
+        refreshMenuState()
+    }
+
     @objc func editLayout() {
+        quickHide?.restore()
         overlayCoordinator?.setMode(.editing)
     }
 
@@ -192,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             workspaceObservers.append(
                 workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated {
+                        self?.quickHide?.restore()
                         self?.overlayCoordinator?.setSessionVisible(false)
                     }
                 }
@@ -220,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.quickHide?.restore()
                     self?.overlayCoordinator?.refreshScreen()
                 }
             }
@@ -232,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.quickHide?.restore()
                     self?.scheduleOverlayRefresh(after: 0.25)
                 }
             }
@@ -247,7 +279,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         as? NSRunningApplication)?.bundleIdentifier == "com.apple.finder"
                     guard isFinder else { return }
                     MainActor.assumeIsolated {
-                        self?.scheduleOverlayRefresh(after: 1.0)
+                        self?.quickHide?.restore()
+                    self?.scheduleOverlayRefresh(after: 1.0)
                     }
                 }
             )
@@ -255,6 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshMenuState() {
+        menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable
         )

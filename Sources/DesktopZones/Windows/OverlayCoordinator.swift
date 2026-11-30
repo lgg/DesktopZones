@@ -17,6 +17,7 @@ final class OverlayCoordinator {
     private var lockedWindows: [String: (DesktopOverlayWindow, ZoneView)] = [:]
     private(set) var mode: LayoutMode = .locked
     private(set) var panelsHidden = false
+    private var desktopCovered = false
     private var sessionVisible = true
     private var appearance: AppearanceSettings
 
@@ -44,6 +45,11 @@ final class OverlayCoordinator {
         panelsHidden = hidden
         showCurrentMode()
         onPanelVisibilityChanged?(hidden)
+    }
+
+    func setDesktopCovered(_ covered: Bool) {
+        desktopCovered = covered
+        showCurrentMode()
     }
 
     func addZone() {
@@ -138,6 +144,21 @@ final class OverlayCoordinator {
             self.store.delete(id: id)
             self.render()
         }
+        canvas.onRename = { [weak self] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
+            let alert = NSAlert()
+            alert.messageText = "Name Zone"
+            let input = NSTextField(string: zone.name ?? "")
+            input.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+            alert.accessoryView = input
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn {
+                self.store.rename(id: id, name: input.stringValue)
+                self.store.flushSave()
+                self.render()
+            }
+        }
         canvas.onOperationEnded = { [weak self] in self?.store.flushSave() }
     }
 
@@ -191,7 +212,7 @@ final class OverlayCoordinator {
             localZone.y = inset
             zoneView.update(zone: localZone, editing: false, appearance: appearance,
                 wallpaperImage: wallpaperImages[zone.id])
-            if sessionVisible, mode == .locked, !panelsHidden {
+            if sessionVisible, mode == .locked, !panelsHidden, !desktopCovered {
                 window.orderFrontRegardless()
             } else { window.orderOut(nil) }
         }
@@ -207,7 +228,7 @@ final class OverlayCoordinator {
         case .locked:
             displays.values.forEach { $0.editor.orderOut(nil) }
             lockedWindows.values.forEach {
-                if panelsHidden { $0.0.orderOut(nil) } else { $0.0.orderFrontRegardless() }
+                if panelsHidden || desktopCovered { $0.0.orderOut(nil) } else { $0.0.orderFrontRegardless() }
             }
         case .editing:
             lockedWindows.values.forEach { $0.0.orderOut(nil) }

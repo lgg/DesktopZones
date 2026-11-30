@@ -6,6 +6,31 @@ import Foundation
 enum DesktopZonesSelfTest {
     @MainActor
     static func main() throws {
+        require(QuickHidePolicy.acceptsClick(count: 2, modified: false), "plain double click")
+        require(!QuickHidePolicy.acceptsClick(count: 3, modified: false), "triple click rejected")
+        require(!QuickHidePolicy.acceptsClick(count: 2, modified: true), "modified click rejected")
+        require(QuickHidePolicy.acceptsDesktopHit(role: "AXDesktop", hasDesktopAncestor: false), "desktop role")
+        require(QuickHidePolicy.acceptsDesktopHit(role: "AXLayoutArea", hasDesktopAncestor: true), "desktop layout area")
+        require(!QuickHidePolicy.acceptsDesktopHit(role: "AXLayoutArea", hasDesktopAncestor: false), "ordinary Finder window rejected")
+        require(!QuickHidePolicy.acceptsDesktopHit(role: "AXImage", hasDesktopAncestor: true), "icon rejected")
+        try withTemporaryLayout { url in
+            let large = CGSize(width: 1440, height: 900)
+            let small = CGSize(width: 800, height: 600)
+            let store = LayoutStore(storageURL: url, viewport: large)
+            store.updateDisplays(["main": large, "external": small], primary: "main")
+            require(store.zones(on: "main").count == 1, "legacy zone assigned")
+            store.addZone(on: "external")
+            let added = store.zones(on: "external")[0]
+            store.rename(id: added.id, name: "  Work  ")
+            store.flushSave()
+            store.updateDisplays(["main": large], primary: "main")
+            require(store.zones(on: "external").isEmpty, "disconnected zone not rendered")
+            require(store.zones.count == 2, "disconnected zone retained")
+            let loaded = LayoutStore(storageURL: url, viewport: large)
+            loaded.updateDisplays(["main": large, "external": small], primary: "main")
+            require(loaded.zones(on: "external").first?.name == "Work", "name and display persisted")
+            require(loaded.zones(on: "external").first?.id == added.id, "reconnected zone retains identity")
+        }
         let viewport = CGSize(width: 1440, height: 900)
         let defaultZone = ZoneLayout.defaultZones(in: viewport)[0]
         require(defaultZone.x == 1060, "default zone right-edge position")

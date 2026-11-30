@@ -4,6 +4,7 @@ final class OverlayCanvasView: NSView {
     var onMove: ((String, CGFloat, CGFloat) -> Void)?
     var onResize: ((String, CGFloat, CGFloat) -> Void)?
     var onDelete: ((String) -> Void)?
+    var onRename: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
     private var zoneViews: [String: ZoneView] = [:]
@@ -48,6 +49,7 @@ final class OverlayCanvasView: NSView {
                 zoneView.onMove = { [weak self] in self?.onMove?($0, $1, $2) }
                 zoneView.onResize = { [weak self] in self?.onResize?($0, $1, $2) }
                 zoneView.onDelete = { [weak self] in self?.onDelete?($0) }
+                zoneView.onRename = { [weak self] in self?.onRename?($0) }
                 zoneView.onOperationEnded = { [weak self] in self?.onOperationEnded?() }
                 zoneViews[zone.id] = zoneView
                 addSubview(zoneView)

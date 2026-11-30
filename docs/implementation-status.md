@@ -14,3 +14,9 @@
 - Upstream licensing unresolved; no distribution or release.
 
 All changes are uncompiled and unverified on macOS. No CI or runners were invoked.
+
+## Second source pass — not built or tested
+- Experimental Quick Hide: transient desktop-level wallpaper covers, never changes Finder preferences or files. Static image wallpaper only (not a privacy/security feature). Menu restore and double-click restore on cover; opt-in Accessibility monitor uses strict Finder desktop hit testing. Unknown AX layouts fail closed; actual macOS accessibility tree and window stacking still need verification.
+- Zone naming UI and persistence.
+- Test source for gesture policy, display assignment, disconnect/reconnect and name storage; not executed.
+- All native behavior remains unverified. Multi-display Finder arrangement, permanent membership, drag/drop, profiles, and recovery/polish remain pending.

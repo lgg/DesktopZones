@@ -7,6 +7,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let lockItem: NSMenuItem
     private let loginItem: NSMenuItem
     private let panelsItem: NSMenuItem
+    private let quickItem: NSMenuItem
+    private let gestureItem: NSMenuItem
     private let fileOrganizationToggleItem: NSMenuItem?
     private let typeGroupingItem: NSMenuItem?
     private let fileMembershipItem: NSMenuItem?
@@ -28,6 +30,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             keyEquivalent: "l"
         )
         panelsItem = NSMenuItem(title: "Hide Zone Panels", action: #selector(AppDelegate.togglePanelsHidden), keyEquivalent: "")
+        quickItem = NSMenuItem(title: "Quick Hide Desktop (Experimental)", action: #selector(AppDelegate.toggleQuickHide), keyEquivalent: "")
+        gestureItem = NSMenuItem(title: "Enable Double-click Quick Hide", action: #selector(AppDelegate.toggleQuickHideGesture), keyEquivalent: "")
         loginItem = NSMenuItem(
             title: "Launch at Login",
             action: #selector(AppDelegate.toggleLaunchAtLogin),
@@ -100,6 +104,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         menu.addItem(lockItem)
         panelsItem.target = target
         menu.addItem(panelsItem)
+        quickItem.target = target
+        gestureItem.target = target
+        menu.addItem(quickItem)
+        menu.addItem(gestureItem)
         menu.addItem(.separator())
 
         let addItem = NSMenuItem(
@@ -194,10 +202,20 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
 
     func update(mode: LayoutMode) {
         panelsItem.isEnabled = mode == .locked
+        quickItem.isEnabled = mode == .locked
         editItem.isEnabled = mode != .editing
         editItem.state = mode == .editing ? .on : .off
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(quickHidden: Bool) {
+        quickItem.title = quickHidden ? "Restore Desktop" : "Quick Hide Desktop (Experimental)"
+        quickItem.state = quickHidden ? .on : .off
+    }
+
+    func update(quickGestureEnabled: Bool) {
+        gestureItem.state = quickGestureEnabled ? .on : .off
     }
 
     func update(panelsHidden: Bool) {
