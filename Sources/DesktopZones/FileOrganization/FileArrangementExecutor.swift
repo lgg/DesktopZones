@@ -126,8 +126,8 @@ final class FileArrangementExecutor {
         }
     }
 
-    func recoverPending(expected: Data) throws -> FileArrangementExecutionResult {
-        guard try pendingBaseline() == expected else {
+    func recoverPending(expected: Data, expectedUndo: Data? = nil) throws -> FileArrangementExecutionResult {
+        guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
         let transaction = try JSONDecoder().decode(PendingFinderTransaction.self, from: expected)
@@ -147,7 +147,9 @@ final class FileArrangementExecutor {
             throw PersistentMembershipError.conflict(["Recovery includes a virtual or unverified Finder item."])
         }
         let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems)
+        try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+        if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
         if !moves.isEmpty { _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology) }
         // Recheck the whole journal, including items already at their original
         // endpoints. A successful subset of writes is not proof of full recovery.
@@ -161,26 +163,35 @@ final class FileArrangementExecutor {
         }
         try verifyIdentities(transaction.document.items)
         try checkedTopology(transaction.document.topology)
-        try verifyActiveUndo(for: transaction)
+        try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange {
             try groupStore.applyTransition(change.reversed, allowAlreadyApplied: true)
         }
-        // A crash after writing a new undo record but before clearing the pending
-        // journal must not leave an active undo for an already rolled-back move.
-        if transaction.action == "ARRANGE", ManagedStateFile.existsOrUncertain(undoURL),
-           let bytes = try ManagedStateFile.read(undoURL),
-           let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes),
-           active == transaction.document {
-            _ = try quarantineUndoSnapshot(expected: bytes)
-        }
-        if transaction.action == "ARRANGE", !ManagedStateFile.existsOrUncertain(undoURL), let previous = transaction.previousUndo {
+        try requireUndoBytes(expectedUndo)
+        guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+        // Restore the preceding Undo, never silently accept an unrelated one.
+        let active = try expectedUndo.map { try JSONDecoder().decode(FileArrangementUndoDocument.self, from: $0) }
+        var finalUndo = active
+        if transaction.action == "ARRANGE" {
+            if let bytes = expectedUndo, active != transaction.previousUndo {
+                _ = try quarantineUndoSnapshot(expected: bytes)
+                finalUndo = nil
+            }
+            if finalUndo == nil, let previous = transaction.previousUndo {
+                try saveUndo(previous)
+                finalUndo = previous
+            }
+        } else if finalUndo == nil {
+            let previous = transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
+                createdAt: transaction.document.createdAt, items: transaction.originalUndoItems, topology: transaction.document.topology)
             try saveUndo(previous)
+            finalUndo = previous
         }
-        if transaction.action == "UNDO", !ManagedStateFile.existsOrUncertain(undoURL) {
-            try saveUndo(transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
-                createdAt: transaction.document.createdAt, items: transaction.originalUndoItems, topology: transaction.document.topology))
+        let restoredUndo = try ManagedStateFile.read(undoURL).map {
+            try JSONDecoder().decode(FileArrangementUndoDocument.self, from: $0)
         }
+        guard restoredUndo == finalUndo else { throw FileOrganizationError.invalidUndoSnapshot }
         try checkedTopology(transaction.document.topology)
         if let change = transaction.document.groupChange { try groupStore.requireTransitionSource(change) }
         try archivePending(expected: expected)

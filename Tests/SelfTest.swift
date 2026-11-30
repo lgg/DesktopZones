@@ -110,7 +110,12 @@ enum DesktopZonesSelfTest {
             ])
             require(FinderCoordinateMapper.map(zones: loaded.zones(on: "external"), topology: mirrored) == nil, "ambiguous mirrored Finder mapping blocked")
             let profiles = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("profiles.json"))
+            let emptyCatalog = try profiles.captureBaseline()
             try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
+            do {
+                try profiles.save(name: "Stale", topology: topology, zones: loaded.zones, automatic: false, expected: emptyCatalog)
+                require(false, "stale profile catalog confirmation rejected")
+            } catch {}
             let profile = try profiles.automatic(for: topology)!
             require(profile.zones.count == 1, "profile contains only topology zones")
             try loaded.restoreProfile(profile, topology: topology)
@@ -649,6 +654,12 @@ enum DesktopZonesSelfTest {
             let replacement = Data("changed".utf8)
             try first.write(to: pending)
             let expected = try executor.pendingBaseline()
+            let undoBefore = try executor.undoStateForArchive()
+            try Data("new Undo".utf8).write(to: url)
+            do { try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: undoBefore); require(false, "stale Undo archive refused") }
+            catch {}
+            do { _ = try executor.recoverPending(expected: expected, expectedUndo: undoBefore); require(false, "stale Undo recovery refused before Finder") }
+            catch {}
             try replacement.write(to: pending)
             do { try executor.archiveUnrecoverablePending(expected: expected); require(false, "stale archive refused") }
             catch {}

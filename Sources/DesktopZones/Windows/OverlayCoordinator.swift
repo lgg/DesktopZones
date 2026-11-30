@@ -176,19 +176,25 @@ final class OverlayCoordinator {
         }
     }
 
+    private func canEdit(_ zone: Zone) -> Bool {
+        mode == .editing && sessionVisible && !store.writesBlocked &&
+            store.zones.first(where: { $0.id == zone.id }) == zone &&
+            zone.displayID.map { displays[$0] != nil } == true
+    }
+
     private func configureEditCallbacks(_ canvas: OverlayCanvasView) {
         canvas.onMove = { [weak self] id, x, y in
-            guard let self else { return }
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone) else { return }
             self.store.move(id: id, x: x, y: y)
             self.render()
         }
         canvas.onResize = { [weak self] id, width, height in
-            guard let self else { return }
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone) else { return }
             self.store.resize(id: id, width: width, height: height)
             self.render()
         }
         canvas.onDelete = { [weak self] id in
-            guard let self else { return }
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone) else { return }
             self.store.delete(id: id)
             self.render()
         }
@@ -201,7 +207,7 @@ final class OverlayCoordinator {
             alert.accessoryView = input
             alert.addButton(withTitle: L10n.text("Save"))
             alert.addButton(withTitle: L10n.text("Cancel"))
-            if alert.runModal() == .alertFirstButtonReturn {
+            if alert.runModal() == .alertFirstButtonReturn, self.canEdit(zone) {
                 self.store.rename(id: id, name: input.stringValue)
                 self.store.flushSave()
                 self.render()
@@ -224,6 +230,7 @@ final class OverlayCoordinator {
             alert.addButton(withTitle: L10n.text("Move"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             if alert.runModal() == .alertFirstButtonReturn,
+               self.canEdit(zone), DisplayIdentity.topology?.displayIDs.contains(candidates.indices.contains(choices.indexOfSelectedItem) ? candidates[choices.indexOfSelectedItem].id : "") == true,
                candidates.indices.contains(choices.indexOfSelectedItem),
                self.store.transfer(id: id, to: candidates[choices.indexOfSelectedItem].id) {
                 self.store.flushSave()
@@ -251,7 +258,7 @@ final class OverlayCoordinator {
             alert.accessoryView = stack
             alert.addButton(withTitle: L10n.text("Save"))
             alert.addButton(withTitle: L10n.text("Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard alert.runModal() == .alertFirstButtonReturn, self.canEdit(zone) else { return }
             let raw = transparency.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             let value = raw.isEmpty ? nil : Double(raw)
             guard raw.isEmpty || (value.map { $0.isFinite && (0...100).contains($0) } == true) else {
@@ -282,6 +289,7 @@ final class OverlayCoordinator {
                 alert.addButton(withTitle: L10n.text("Cancel"))
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
             }
+            guard self.canEdit(zone) else { return }
             self.store.setCollapsed(id: id, collapsed: zone.collapsed != true)
             self.store.flushSave()
             self.render()

@@ -18,13 +18,23 @@ struct LayoutTopology: Codable, Equatable, Sendable {
         self.screens = screens.sorted { $0.id < $1.id }
     }
 
+    private enum CodingKeys: String, CodingKey { case primaryID, screens }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(primaryID: try values.decode(String.self, forKey: .primaryID),
+                  screens: try values.decode([Screen].self, forKey: .screens))
+    }
+
     var displayIDs: Set<String> { Set(screens.map(\.id)) }
     var isValid: Bool {
         !primaryID.isEmpty && displayIDs.contains(primaryID) && !screens.isEmpty &&
         screens.count <= 32 && displayIDs.count == screens.count &&
-        screens.allSatisfy { !$0.id.isEmpty && $0.x.isFinite && $0.y.isFinite &&
+        screens.allSatisfy { !$0.id.isEmpty && $0.id.count <= 256 && $0.x.isFinite && $0.y.isFinite &&
+            abs($0.x) <= 1_000_000 && abs($0.y) <= 1_000_000 &&
             $0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0 &&
-            $0.scale.isFinite && $0.scale > 0 }
+            $0.width <= 100_000 && $0.height <= 100_000 &&
+            $0.scale.isFinite && $0.scale > 0 && $0.scale <= 8 }
     }
 }
 
@@ -55,6 +65,14 @@ final class LayoutProfileStore {
         self.url = url
     }
 
+    struct Baseline { let bytes: Data? }
+
+    func captureBaseline() throws -> Baseline {
+        let bytes = try stateBytes()
+        _ = try decodeCatalog(bytes)
+        return Baseline(bytes: bytes)
+    }
+
     func load() throws -> LayoutProfileCatalog {
         try decodeCatalog(stateBytes())
     }
@@ -73,6 +91,11 @@ final class LayoutProfileStore {
               catalog.automaticIDs.allSatisfy({ id in catalog.profiles.contains { $0.id == id } }) else {
             throw LayoutProfileError.invalid
         }
+        for (index, profile) in catalog.profiles.enumerated() {
+            guard !catalog.profiles.dropFirst(index + 1).contains(where: {
+                $0.name == profile.name && $0.topology == profile.topology
+            }) else { throw LayoutProfileError.invalid }
+        }
         let defaults = catalog.profiles.filter { catalog.automaticIDs.contains($0.id) }
         for (index, profile) in defaults.enumerated() {
             guard !defaults.dropFirst(index + 1).contains(where: { $0.topology == profile.topology }) else {
@@ -86,10 +109,12 @@ final class LayoutProfileStore {
         try load().profiles.filter { $0.topology == topology }
     }
 
-    func save(name: String, topology: LayoutTopology, zones: [Zone], automatic: Bool) throws {
+    func save(name: String, topology: LayoutTopology, zones: [Zone], automatic: Bool,
+              expected: Baseline? = nil) throws {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 100, topology.isValid, LayoutValidation.valid(zones) else { throw LayoutProfileError.invalid }
         let baseline = try stateBytes()
+        if let expected, baseline != expected.bytes { throw LayoutProfileError.invalid }
         let original = try decodeCatalog(baseline)
         var catalog = original
         let existing = catalog.profiles.first { $0.name == name && $0.topology == topology }

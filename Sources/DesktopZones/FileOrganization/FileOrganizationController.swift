@@ -415,6 +415,7 @@ final class FileOrganizationController {
         perform(allowDuringReflow: true, allowPendingRecovery: true) {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
             let expected = try executor.pendingBaseline()
+            let expectedUndo = try executor.undoStateForArchive()
             let alert = NSAlert()
             alert.messageText = L10n.text("Recover interrupted icon arrangement?")
             alert.informativeText = L10n.text("Restore pre-operation coordinates only for positively identified files still at recorded positions. Missing, moved or obstructed icons block recovery. No files are moved.")
@@ -425,7 +426,7 @@ final class FileOrganizationController {
                   let baseline = operationTopology, currentTopology?() == baseline else {
                 throw PersistentMembershipError.conflict(["Session or display configuration changed."])
             }
-            let result = try executor.recoverPending(expected: expected)
+            let result = try executor.recoverPending(expected: expected, expectedUndo: expectedUndo)
             showReport(title: L10n.text("Recovery Result"), text: result.report)
         }
         onStateChanged?()

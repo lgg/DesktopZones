@@ -126,7 +126,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
         overlayCoordinator.canAcceptDrop = { [weak self] id, urls in self?.dropContext(id: id, urls: urls) != nil }
-        fileOrganizationController?.currentZones = { [weak self] in self?.currentOrganizationZones() }
+        fileOrganizationController?.currentZones = { [weak self] in
+            guard let self, self.store?.confirmDiskBaseline() == true else { return nil }
+            return self.currentOrganizationZones()
+        }
         fileOrganizationController?.currentTopology = { [weak self] in
             guard self?.visibility.visible == true, self?.overlayCoordinator?.isSessionVisible == true else { return nil }
             return DisplayIdentity.topology
@@ -276,7 +279,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = L10n.text("This also removes zones belonging to disconnected displays. Files remain unchanged.")
         alert.addButton(withTitle: L10n.text("Reset"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, visibility.visible,
+              fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
+              !dropQueued else { return }
+        cancelDeferredOrganization()
         overlayCoordinator?.resetLayout()
         if let error = store?.lastPersistenceError {
             let notice = NSAlert()
@@ -288,6 +294,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func saveLayoutProfile() {
         guard let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
+        let profileBaseline: LayoutProfileStore.Baseline
+        do { profileBaseline = try profiles.captureBaseline() }
+        catch { NSAlert(error: error).runModal(); return }
+        let layoutBaseline = store.zones
         let alert = NSAlert()
         alert.messageText = L10n.text("Save profile for connected displays")
         alert.informativeText = L10n.text("An existing profile with the same name and display configuration is replaced. Other displays remain independent.")
@@ -301,8 +311,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.accessoryView = stack
         alert.addButton(withTitle: L10n.text("Save"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn, DisplayIdentity.topology == topology else { return }
-        do { try profiles.save(name: field.stringValue, topology: topology, zones: store.zones, automatic: automatic.state == .on) }
+        guard alert.runModal() == .alertFirstButtonReturn, DisplayIdentity.topology == topology,
+              visibility.visible, !dropQueued, fileOrganizationController?.isBusy != true,
+              store.zones == layoutBaseline, store.confirmDiskBaseline() else { return }
+        do { try profiles.save(name: field.stringValue, topology: topology, zones: layoutBaseline,
+            automatic: automatic.state == .on, expected: profileBaseline) }
         catch { NSAlert(error: error).runModal() }
     }
 
@@ -359,7 +372,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
               fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
               quickHide?.isHidden != true, NSApp.modalWindow == nil,
+              !dropQueued, !dragObserver.isTracking,
               let store else { return }
+        cancelDeferredOrganization()
         lastTopology = topology
         do {
             if let profile = try profiles.automatic(for: topology) {
@@ -392,15 +407,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        let input: Data
+        do { input = try store.readImportData(from: url) }
+        catch { NSAlert(error: error).runModal(); return }
+        let layoutBaseline = store.zones
+        let topology = DisplayIdentity.topology
         let confirmation = NSAlert()
         confirmation.messageText = L10n.text("Replace the current zone layout?")
         confirmation.informativeText = L10n.text("A backup of the current layout is saved before importing. Files remain unchanged.")
         confirmation.addButton(withTitle: L10n.text("Import"))
         confirmation.addButton(withTitle: L10n.text("Cancel"))
-        guard confirmation.runModal() == .alertFirstButtonReturn, visibility.visible,
-              fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true else { return }
+        guard confirmation.runModal() == .alertFirstButtonReturn, visibility.visible, !dropQueued,
+              fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
+              store.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
+        cancelDeferredOrganization()
         do {
-            try store.importLayout(from: url)
+            try store.importLayout(from: url, expected: input)
             overlayCoordinator?.refreshScreen()
         } catch { NSAlert(error: error).runModal() }
     }

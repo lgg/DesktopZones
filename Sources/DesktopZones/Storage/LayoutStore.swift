@@ -13,7 +13,7 @@ enum ManagedStateFile {
 
     private static let maximumBytes = 64 * 1024 * 1024
 
-    static func read(_ url: URL) throws -> Data? {
+    static func read(_ url: URL, requireOwner: Bool = true) throws -> Data? {
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         if fd < 0 {
             let code = errno
@@ -25,7 +25,7 @@ enum ManagedStateFile {
         var before = stat()
         guard fstat(fd, &before) == 0,
               (before.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              before.st_uid == geteuid(), before.st_size >= 0,
+              (!requireOwner || before.st_uid == geteuid()), before.st_size >= 0,
               before.st_size <= maximumBytes else { throw CocoaError(.fileReadNoPermission) }
         var bytes = Data()
         while let chunk = try handle.read(upToCount: min(64 * 1024, maximumBytes + 1 - bytes.count)), !chunk.isEmpty {
@@ -240,14 +240,23 @@ final class LayoutStore {
         try encodedLayout(zones).write(to: url, options: .atomic)
     }
 
-    func importLayout(from url: URL) throws {
-        // Import is read-only at the source. Our own layout backups are valid
-        // recovery inputs, unlike exports which must never overwrite them.
-        guard !writesBlocked, url.resolvingSymlinksInPath().standardizedFileURL != storageURL.resolvingSymlinksInPath().standardizedFileURL else {
-            throw LayoutError.invalidDocument
-        }
+    func readImportData(from url: URL) throws -> Data {
+        // Import is read-only at the source. The chosen file may be shared or a
+        // symlink, but resolve it before opening a bounded regular-file descriptor.
+        let source = url.resolvingSymlinksInPath().standardizedFileURL
+        guard !writesBlocked,
+              source.path.caseInsensitiveCompare(storageURL.resolvingSymlinksInPath().standardizedFileURL.path) != .orderedSame,
+              let bytes = try ManagedStateFile.read(source, requireOwner: false) else { throw LayoutError.invalidDocument }
+        let document = try JSONDecoder().decode(LayoutDocument.self, from: bytes)
+        guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else { throw LayoutError.invalidDocument }
+        return bytes
+    }
+
+    func importLayout(from url: URL, expected: Data? = nil) throws {
         try verifyDiskBaseline()
-        let document = try JSONDecoder().decode(LayoutDocument.self, from: Data(contentsOf: url))
+        let bytes = try readImportData(from: url)
+        if let expected, bytes != expected { throw LayoutError.externalChange }
+        let document = try JSONDecoder().decode(LayoutDocument.self, from: bytes)
         guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else {
             throw LayoutError.invalidDocument
         }
@@ -403,6 +412,12 @@ final class LayoutStore {
             }
         }
         return false
+    }
+
+    func confirmDiskBaseline() -> Bool {
+        guard !writesBlocked else { return false }
+        do { try verifyDiskBaseline(); return true }
+        catch { return false }
     }
 
     private func verifyDiskBaseline() throws {
