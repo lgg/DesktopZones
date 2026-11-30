@@ -145,8 +145,13 @@ enum DesktopZonesSelfTest {
             _ = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [300, 300])])
             require(false, "user-moved icon must block recovery")
         } catch {}
-        let remembered = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: observed) { _ in identity }
+        let visibleOutside = FileMembershipSnapshot(finderItemCount: 1,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: defaultZone), items: [])],
+            outsideItems: [renamed], failures: [])
+        let remembered = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: visibleOutside) { _ in identity }
         require(remembered.members.isEmpty, "native drag outside removes visible assignment")
+        let disconnectedRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: observed) { _ in identity }
+        require(disconnectedRetained == saved, "disconnected group assignment retained")
         let missingSnapshot = FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: [])
         let missingRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: missingSnapshot) { _ in identity }
         require(missingRetained == saved, "native drag sync retains unavailable members")
@@ -626,6 +631,14 @@ enum DesktopZonesSelfTest {
         require(preview.moves.count == 6, "arrangement preview covers Zone members")
         require(preview.zonePlans[0].columns == 3 && preview.zonePlans[0].rows == 2, "arrangement grid dimensions")
         require(preview.warnings.isEmpty, "valid arrangement has no warnings")
+        let incomplete = FileMembershipSnapshot(finderItemCount: items.count + 1, memberships: snapshot.memberships, outsideItems: [], failures: [])
+        require(!FileArrangementPlanner.plan(incomplete).warnings.isEmpty, "incomplete scan refuses plan")
+        var overlapping = zoneModel
+        overlapping.id = "overlap"
+        let overlappingSnapshot = FileMembershipSnapshot(finderItemCount: items.count,
+            memberships: snapshot.memberships + [ZoneFileMembership(zone: FileZoneGeometry(zone: overlapping), items: [])], outsideItems: [], failures: [])
+        require(!FileArrangementPlanner.plan(overlappingSnapshot).warnings.isEmpty, "overlapping zone refuses plan")
+        require(FileArrangementPlanner.gridDimensions(itemCount: 8, maximumColumns: 1, maximumRows: 1, aspectRatio: 1) == (0, 0), "impossible grid rejected")
         require(preview.zonePlans[0].horizontalGap == 27, "three visual footprints report the equal horizontal gap")
         require(
             preview.moves.allSatisfy {

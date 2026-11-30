@@ -114,6 +114,7 @@ final class FileOrganizationController {
         perform {
             let snapshot = try requireEnabledScan(zones: zones)
             let expected = try PersistentMembershipStore.identities(names: snapshot.memberships.flatMap(\.items).map(\.name), identify: persistentGroups.identity(for:))
+            guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
             let count = snapshot.memberships.reduce(0) { $0 + $1.items.count }
             let alert = NSAlert()
             alert.messageText = "Save \(count) current group memberships?"
@@ -239,7 +240,7 @@ final class FileOrganizationController {
     /// Called only by the explicitly enabled event watcher. It never prompts,
     /// never retries failures, and moves only icon coordinates.
     func autoOrganize(zones: [Zone]) throws {
-        guard settings.isEnabled, !isBusy else { return }
+        guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery else { return }
         performingOperation = true
         operationTopology = currentTopology?()
         defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
@@ -335,7 +336,12 @@ final class FileOrganizationController {
                 return
             }
             try ensureCurrent(zones)
-            let result = try executor.apply(preview, expectedIdentities: reflowIdentities)
+            let latest = try requireEnabledScan(zones: [])
+            let refreshed = try session.retarget(zones: zones, observedItems: latest.outsideItems,
+                finderItemCount: latest.finderItemCount, failures: latest.failures)
+            let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
+            guard refreshedPreview == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
+            let result = try executor.apply(refreshedPreview, expectedIdentities: reflowIdentities)
             resizeReflowSession = nil
             reflowTopology = nil
             reflowIdentities.removeAll()

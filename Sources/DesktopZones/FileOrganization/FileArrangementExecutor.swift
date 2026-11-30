@@ -101,7 +101,7 @@ final class FileArrangementExecutor {
         }
         try verifyIdentities(transaction.document.items)
         let snapshot = try FinderMembershipService().scan(zones: [])
-        guard snapshot.failures.isEmpty else { throw FileOrganizationError.unsafePreview(snapshot.failures) }
+        guard snapshot.isComplete else { throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"]) }
         let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems)
         let result: FileArrangementExecutionResult
         if moves.isEmpty { result = FileArrangementExecutionResult(action: "RECOVER", items: []) }
@@ -285,7 +285,7 @@ final class FileArrangementExecutor {
         try checkedTopology(topology)
         try verifyIdentities(items)
         let snapshot = try FinderMembershipService().scan(zones: [])
-        guard snapshot.failures.isEmpty, snapshot.outsideItems.count == snapshot.finderItemCount else {
+        guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
         let warnings = Self.positionConflicts(items: items, observed: snapshot.outsideItems, topology: topology,

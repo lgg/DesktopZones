@@ -109,7 +109,7 @@ final class PersistentMembershipStore {
 
     static func mergeVisible(previous: PersistentZoneDocument, snapshot: FileMembershipSnapshot,
                              identify: (String) throws -> DesktopFileIdentity) throws -> PersistentZoneDocument {
-        guard valid(previous), snapshot.failures.isEmpty else { throw PersistentMembershipError.invalidDocument }
+        guard valid(previous), snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
         let all = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
         guard all.count == snapshot.finderItemCount, Set(all.map(\.name)).count == all.count,
               all.allSatisfy({ $0.position.count == 2 }) else { throw PersistentMembershipError.invalidDocument }
@@ -134,8 +134,14 @@ final class PersistentMembershipStore {
                 guard seen.insert(identity).inserted else { throw PersistentMembershipError.invalidDocument }
             }
         }
+        // A visible outside icon can belong to a saved zone on a disconnected
+        // display. Do not silently erase that assignment during a local drag.
+        let visibleZoneIDs = Set(geometries.map(\.id))
+        let assignedIDs = Set(assignments.map(\.identity))
         let document = PersistentZoneDocument(version: 1,
-            members: previous.members.filter { !seen.contains($0.identity) } + assignments)
+            members: previous.members.filter { member in
+                !assignedIDs.contains(member.identity) && (!seen.contains(member.identity) || !visibleZoneIDs.contains(member.zoneID))
+            } + assignments)
         guard valid(document) else { throw PersistentMembershipError.invalidDocument }
         return document
     }
@@ -154,7 +160,13 @@ final class PersistentMembershipStore {
 
     static func makeDocument(snapshot: FileMembershipSnapshot,
                              identify: (String) throws -> DesktopFileIdentity) throws -> PersistentZoneDocument {
-        guard snapshot.failures.isEmpty else { throw PersistentMembershipError.conflict(snapshot.failures) }
+        guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
+        let geometries = snapshot.memberships.map(\.zone)
+        for (index, geometry) in geometries.enumerated() {
+            guard !geometries.dropFirst(index + 1).contains(where: { $0.rect.intersects(geometry.rect) }) else {
+                throw PersistentMembershipError.conflict(["Overlapping zones make group capture ambiguous."])
+            }
+        }
         var members: [PersistentZoneMember] = []
         for membership in snapshot.memberships {
             for item in membership.items {
@@ -169,7 +181,7 @@ final class PersistentMembershipStore {
     static func retarget(document: PersistentZoneDocument, observed: FileMembershipSnapshot,
                          zones: [Zone], identify: (String) throws -> DesktopFileIdentity) throws -> FileMembershipSnapshot {
         guard valid(document) else { throw PersistentMembershipError.invalidDocument }
-        guard observed.failures.isEmpty else { throw PersistentMembershipError.conflict(observed.failures) }
+        guard observed.isComplete else { throw PersistentMembershipError.invalidDocument }
         let geometries = zones.map(FileZoneGeometry.init)
         guard Set(geometries.map(\.id)).count == geometries.count else {
             throw PersistentMembershipError.invalidDocument

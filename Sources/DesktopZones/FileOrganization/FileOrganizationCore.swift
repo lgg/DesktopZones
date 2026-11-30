@@ -73,6 +73,15 @@ struct FileMembershipSnapshot: Equatable, Sendable {
     let outsideItems: [FinderDesktopEntry]
     let failures: [String]
 
+    var allItems: [FinderDesktopEntry] { memberships.flatMap(\.items) + outsideItems }
+
+    var isComplete: Bool {
+        failures.isEmpty && finderItemCount == allItems.count &&
+        Set(allItems.map(\.name)).count == allItems.count &&
+        allItems.allSatisfy { $0.position.count == 2 } &&
+        Set(memberships.map { $0.zone.id }).count == memberships.count
+    }
+
     var report: String {
         var sections = [
             "READ-ONLY FINDER SNAPSHOT",
@@ -146,6 +155,7 @@ struct ResizeReflowSession: Equatable, Sendable {
     let memberships: [ZoneFileMembership]
 
     init(snapshot: FileMembershipSnapshot) throws {
+        guard snapshot.isComplete else { throw FileOrganizationError.invalidResizeReflow(["Incomplete Finder snapshot"]) }
         let memberCount = snapshot.memberships.reduce(0) { $0 + $1.items.count }
         guard memberCount > 0 else { throw FileOrganizationError.noResizeReflowMembers }
         capturedZones = snapshot.memberships.map(\.zone)
@@ -166,7 +176,8 @@ struct ResizeReflowSession: Equatable, Sendable {
         failures: [String]
     ) throws -> FileMembershipSnapshot {
         let geometries = zones.map(FileZoneGeometry.init)
-        guard Set(geometries.map(\.id)).count == geometries.count,
+        guard failures.isEmpty, observedItems.count == finderItemCount,
+              Set(geometries.map(\.id)).count == geometries.count,
               Set(observedItems.map(\.name)).count == observedItems.count,
               observedItems.allSatisfy({ $0.position.count == 2 }) else {
             throw FileOrganizationError.invalidResizeReflow(["Duplicate or malformed Finder entries"])
@@ -428,14 +439,17 @@ enum FileArrangementPlanner {
         if !snapshot.failures.isEmpty {
             warnings.append("Finder position failures must be resolved before Apply.")
         }
-        let entries = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
-        guard entries.allSatisfy({ $0.position.count == 2 }),
-              Set(entries.map(\.name)).count == entries.count,
-              Set(snapshot.memberships.map { $0.zone.id }).count == snapshot.memberships.count else {
+        guard snapshot.isComplete else {
             return FileArrangementPreview(zonePlans: [], warnings: ["Malformed or duplicate desktop entries."], typeGroupingEnabled: groupByType)
         }
-        for membership in snapshot.memberships {
+        for (index, membership) in snapshot.memberships.enumerated() {
             let rect = membership.zone.rect
+            if !membership.items.isEmpty && snapshot.memberships.enumerated().contains(where: { otherIndex, other in
+                otherIndex != index && rect.intersects(other.zone.rect)
+            }) {
+                warnings.append("Populated zone overlaps another zone: \(membership.zone.id)")
+                continue
+            }
             guard rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite,
                   rect.width > 0, rect.height > 0, rect.width <= 100_000, rect.height <= 100_000,
                   abs(rect.minX) <= 1_000_000, abs(rect.minY) <= 1_000_000 else {
@@ -488,6 +502,7 @@ enum FileArrangementPlanner {
             )
             let columns = dimensions.columns
             let rows = dimensions.rows
+            guard columns > 0 else { warnings.append("No valid grid for \(membership.zone.id)"); continue }
             let horizontalGap = (
                 rect.width - CGFloat(columns) * visualFootprintWidth
             ) / CGFloat(columns + 1)
@@ -543,6 +558,7 @@ enum FileArrangementPlanner {
     ) -> (columns: Int, rows: Int) {
         guard itemCount > 0 else { return (1, 0) }
         guard maximumColumns > 0, maximumRows > 0 else { return (0, 0) }
+        guard aspectRatio.isFinite, itemCount <= 1_000_000, maximumColumns <= 100_000, maximumRows <= 100_000 else { return (0, 0) }
         let safeAspect = max(aspectRatio, 0.01)
         let candidates = (1...min(itemCount, maximumColumns)).compactMap { columns -> (Int, Int)? in
             let rows = Int(ceil(Double(itemCount) / Double(columns)))
@@ -556,6 +572,6 @@ enum FileArrangementPlanner {
             let lhsScore = abs(log(lhsShape / safeAspect)) + lhsEmpty * 0.35
             let rhsScore = abs(log(rhsShape / safeAspect)) + rhsEmpty * 0.35
             return lhsScore == rhsScore ? lhs.0 < rhs.0 : lhsScore < rhsScore
-        } ?? (maximumColumns, maximumRows)
+        } ?? (0, 0)
     }
 }

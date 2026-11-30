@@ -125,3 +125,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Twenty-fourth source pass — preview identity audit
 - All Finder arrangement write calls require the stable file identities captured before confirmation (or immediately before an automatic operation). Resize Reflow retains identities across the entire edit session; same-name replacement and ambiguous hard-link identities are rejected. Membership capture checks identities after confirmation. State refresh runs on errors as well as success. Source assertions added; not executed.
+
+## Twenty-fifth source pass — snapshot and zone conflict audit
+- Complete snapshot invariant (count, distinct names and zone IDs, positions, failures) enforced by planner, capture, recovery and reflow. Reject overlapping target zones, impossible grids, incomplete resize scans and stale reflow previews. Native drag group synchronization preserves saved assignments for disconnected zones rather than treating all outside icons as unassigned. Added source regressions, not executed.
