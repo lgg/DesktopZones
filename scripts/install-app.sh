@@ -34,9 +34,9 @@ stage=$(mktemp -d "$install_root/.desktop-zones-install.XXXXXX")
 staged_app="$stage/Desktop Zones.app"
 backup_dir=""
 cleanup() {
-    local status=$?
+    local exit_code=$?
     trap - EXIT
-    if [[ $status -ne 0 && -n "$backup_dir" && -d "$backup_dir/Desktop Zones.app" ]]; then
+    if [[ $exit_code -ne 0 && -n "$backup_dir" && -d "$backup_dir/Desktop Zones.app" ]]; then
         if [[ ! -e "$installed_app" && ! -L "$installed_app" ]] &&
             mv "$backup_dir/Desktop Zones.app" "$installed_app"; then
             rmdir "$backup_dir" 2>/dev/null || true
@@ -45,7 +45,7 @@ cleanup() {
         fi
     fi
     rm -rf -- "$stage"
-    exit "$status"
+    exit "$exit_code"
 }
 trap cleanup EXIT
 ditto "$source_app" "$staged_app"

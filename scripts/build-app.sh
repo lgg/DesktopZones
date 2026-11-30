@@ -15,19 +15,19 @@ swift build -c release
 stage=$(mktemp -d "$output_dir/.bundle.XXXXXX")
 staged_app="$stage/Desktop Zones.app"
 cleanup() {
-    local status=$?
+    local exit_code=$?
     trap - EXIT
-    if [[ $status -ne 0 && -d "$stage/previous.app" ]]; then
+    if [[ $exit_code -ne 0 && -d "$stage/previous.app" ]]; then
         if [[ ! -e "$app_dir" && ! -L "$app_dir" ]] &&
             mv "$stage/previous.app" "$app_dir"; then
             :
         else
             echo "Previous build retained at: $stage/previous.app" >&2
-            exit "$status"
+            exit "$exit_code"
         fi
     fi
     rm -rf -- "$stage"
-    exit "$status"
+    exit "$exit_code"
 }
 trap cleanup EXIT
 mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources"

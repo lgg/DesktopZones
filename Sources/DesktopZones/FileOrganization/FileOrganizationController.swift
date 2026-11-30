@@ -399,13 +399,14 @@ final class FileOrganizationController {
     func archiveInterruptedOperation() {
         perform(allowDuringReflow: true, allowPendingRecovery: true) {
             let expected = try executor.pendingBaseline()
+            let expectedUndo = try executor.undoStateForArchive()
             let alert = NSAlert()
             alert.messageText = L10n.text("Archive unresolved operation?")
             alert.informativeText = L10n.text("No icon positions will be changed. The pending journal and active Undo will be archived, not deleted. Use only if recovery is impossible or you have manually restored your layout.")
             alert.addButton(withTitle: L10n.text("Archive"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            try executor.archiveUnrecoverablePending(expected: expected)
+            try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: expectedUndo)
         }
         onStateChanged?()
     }

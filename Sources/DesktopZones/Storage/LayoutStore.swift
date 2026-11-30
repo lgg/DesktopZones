@@ -11,27 +11,58 @@ enum ManagedStateFile {
         return errno != ENOENT
     }
 
+    private static let maximumBytes = 64 * 1024 * 1024
+
     static func read(_ url: URL) throws -> Data? {
-        var info = stat()
-        if lstat(url.path, &info) != 0 {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        if fd < 0 {
             let code = errno
-            if code == ENOENT { return nil }
+            if code == ENOENT, !existsOrUncertain(url) { return nil }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
-        guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              info.st_uid == geteuid(),
-              info.st_size >= 0, info.st_size <= 64 * 1024 * 1024 else {
-            throw CocoaError(.fileReadNoPermission)
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var before = stat()
+        guard fstat(fd, &before) == 0,
+              (before.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              before.st_uid == geteuid(), before.st_size >= 0,
+              before.st_size <= maximumBytes else { throw CocoaError(.fileReadNoPermission) }
+        var bytes = Data()
+        while let chunk = try handle.read(upToCount: min(64 * 1024, maximumBytes + 1 - bytes.count)), !chunk.isEmpty {
+            bytes.append(chunk)
+            guard bytes.count <= maximumBytes else { throw CocoaError(.fileReadTooLarge) }
         }
-        let bytes = try Data(contentsOf: url)
-        guard bytes.count <= 64 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+        var after = stat()
+        var path = stat()
+        guard fstat(fd, &after) == 0, lstat(url.path, &path) == 0,
+              sameVersion(before, after), sameVersion(after, path),
+              Int64(bytes.count) == after.st_size else { throw CocoaError(.fileReadUnknown) }
         return bytes
+    }
+
+    private static func sameVersion(_ a: stat, _ b: stat) -> Bool {
+        a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
+        a.st_mode == b.st_mode && a.st_uid == b.st_uid &&
+        a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec && a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec &&
+        a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
+    }
+
+    /// Byte comparison protects against known independent modifications. For
+    /// absent files use exclusive creation; existing-file replacement is not
+    /// an OS-level compare-and-swap.
+    static func replace(_ bytes: Data, at url: URL, expected: Data?) throws {
+        guard bytes.count <= maximumBytes, try read(url) == expected else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if expected == nil { try createExclusive(bytes, at: url) }
+        else { try bytes.write(to: url, options: .atomic) }
     }
 
     /// Publish a complete new journal without replacing an existing entry.
     /// The temporary file is in the same directory; no coordinate writes occur
     /// until the link succeeds.
     static func createExclusive(_ bytes: Data, at url: URL) throws {
+        guard bytes.count <= maximumBytes else { throw CocoaError(.fileWriteUnknown) }
         let temp = url.deletingLastPathComponent().appendingPathComponent(".state-\(UUID().uuidString).tmp")
         try bytes.write(to: temp, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: temp) }
@@ -232,7 +263,7 @@ final class LayoutStore {
         // Do not change in-memory state before the complete imported document is saved.
         let data = try encodedLayout(imported)
         try verifyDiskBaseline()
-        try data.write(to: storageURL, options: .atomic)
+        try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
         lastSavedData = data
         lastPersistenceError = nil
         saveTimer?.invalidate()
@@ -252,7 +283,7 @@ final class LayoutStore {
         try encodedLayout(zones).write(to: directory.appendingPathComponent("layout.before-profile-\(UUID().uuidString).json"), options: .atomic)
         let data = try encodedLayout(merged)
         try verifyDiskBaseline()
-        try data.write(to: storageURL, options: .atomic)
+        try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
         lastSavedData = data
         lastPersistenceError = nil
         saveTimer?.invalidate()
@@ -346,7 +377,7 @@ final class LayoutStore {
             let data = try encodedLayout(zones)
             try verifyDiskBaseline()
             if data != lastSavedData {
-                try data.write(to: storageURL, options: .atomic)
+                try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
                 lastSavedData = data
             }
             lastPersistenceError = nil

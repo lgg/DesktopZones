@@ -710,6 +710,11 @@ enum DesktopZonesSelfTest {
             catch {}
             let original = try ManagedStateFile.read(url)
             require(original == first, "original journal preserved")
+            do { try ManagedStateFile.replace(second, at: url, expected: nil); require(false, "absent baseline cannot overwrite existing state") }
+            catch {}
+            try ManagedStateFile.replace(second, at: url, expected: first)
+            let replaced = try ManagedStateFile.read(url)
+            require(replaced == second, "exact baseline allows state replacement")
             let dangling = url.deletingLastPathComponent().appendingPathComponent("dangling.json")
             try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: url.deletingLastPathComponent().appendingPathComponent("missing.json"))
             require(ManagedStateFile.existsOrUncertain(dangling), "dangling journal is not absent")

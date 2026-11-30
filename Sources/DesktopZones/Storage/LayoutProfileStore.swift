@@ -134,7 +134,7 @@ final class LayoutProfileStore {
         }
         let bytes = try encoder.encode(catalog)
         guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
-        try bytes.write(to: url, options: .atomic)
+        try ManagedStateFile.replace(bytes, at: url, expected: baseline)
     }
 
     private static func valid(_ profile: NamedLayoutProfile) -> Bool {

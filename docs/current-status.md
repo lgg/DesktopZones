@@ -66,3 +66,7 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Packaging and installation audit
 - Build uses a clean staging bundle and verifies its signature before publishing it. Installer no longer kills processes by name, verifies staged signature and existing bundle identifier, refuses unexpected paths, keeps unique rollback copies and attempts restoration after failed replacement. ZIP staging uses the destination filesystem. Automation permission text now describes optional background features. Scripts were edited only, not executed.
+
+### Cross-check: descriptor and Undo concurrency
+- Managed-state reads now open no-follow descriptors, reject special files and compare descriptor/path identity and modification metadata around bounded reads. Absent-state writes use exclusive publication; replacement checks exact expected bytes. Normal Arrange/Undo no longer treat externally removed or reformatted Undo as an acceptable predecessor, and archive confirmation binds both pending and Undo bytes. Source regressions cover missing vs existing state. Existing-file replacement remains best-effort rather than OS compare-and-swap.
+- Corrected Zsh cleanup functions to avoid the reserved `status` parameter. Scripts remain unexecuted.

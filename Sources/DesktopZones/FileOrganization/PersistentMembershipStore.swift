@@ -181,7 +181,7 @@ final class PersistentMembershipStore {
             _ = try Self.decodeDocument(after)
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             guard try stateBytes() == current else { throw PersistentMembershipError.invalidDocument }
-            try after.write(to: url, options: .atomic)
+            try ManagedStateFile.replace(after, at: url, expected: current)
         } else {
             guard current != nil, try stateBytes() == current else { throw PersistentMembershipError.invalidDocument }
             let archive = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.restored-absence-\(UUID().uuidString).json")
@@ -294,7 +294,7 @@ final class PersistentMembershipStore {
         guard try stateBytes() == baseline else {
             throw PersistentMembershipError.conflict(["Saved groups changed on disk; no replacement was written."])
         }
-        try bytes.write(to: url, options: .atomic)
+        try ManagedStateFile.replace(bytes, at: url, expected: baseline)
     }
 
     static func mergeVisible(previous: PersistentZoneDocument, snapshot: FileMembershipSnapshot,

@@ -107,12 +107,14 @@ final class FileArrangementExecutor {
         try fileManager.moveItem(at: pendingURL, to: archive)
     }
 
-    func archiveUnrecoverablePending(expected: Data) throws {
-        guard try pendingBaseline() == expected else {
+    func undoStateForArchive() throws -> Data? { try ManagedStateFile.read(undoURL) }
+
+    func archiveUnrecoverablePending(expected: Data, expectedUndo: Data? = nil) throws {
+        guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
         // Do not trust an active undo after an unresolved coordinate transaction.
-        if ManagedStateFile.existsOrUncertain(undoURL) { _ = try quarantineUndoSnapshot() }
+        if let expectedUndo { _ = try quarantineUndoSnapshot(expected: expectedUndo) }
         try archivePending(reason: "abandoned", expected: expected)
     }
 
@@ -170,7 +172,7 @@ final class FileArrangementExecutor {
            let bytes = try ManagedStateFile.read(undoURL),
            let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes),
            active == transaction.document {
-            _ = try quarantineUndoSnapshot()
+            _ = try quarantineUndoSnapshot(expected: bytes)
         }
         if transaction.action == "ARRANGE", !ManagedStateFile.existsOrUncertain(undoURL), let previous = transaction.previousUndo {
             try saveUndo(previous)
@@ -224,7 +226,8 @@ final class FileArrangementExecutor {
         // Keep the preceding verified undo instead of silently replacing the
         // only recovery snapshot on the next attempted arrangement.
         var previousUndo: FileArrangementUndoDocument?
-        if let bytes = try ManagedStateFile.read(undoURL) {
+        var expectedUndoBytes = try ManagedStateFile.read(undoURL)
+        if let bytes = expectedUndoBytes {
             if let previous = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes), previous.isValidForWrites {
                 previousUndo = previous
                 let backup = undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-undo.previous-\(UUID().uuidString).json")
@@ -232,7 +235,8 @@ final class FileArrangementExecutor {
             } else {
                 // A legacy or corrupt record is not a valid recovery predecessor.
                 // Preserve it separately before starting a new transaction.
-                _ = try quarantineUndoSnapshot()
+                _ = try quarantineUndoSnapshot(expected: bytes)
+                expectedUndoBytes = nil
             }
         }
         let document = FileArrangementUndoDocument(
@@ -240,17 +244,18 @@ final class FileArrangementExecutor {
             createdAt: ISO8601DateFormatter().string(from: Date()),
             items: items, topology: topology, groupChange: groupChange)
         let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE", document: document, previousUndo: previousUndo)
-        try verifyActiveUndo(for: transaction)
+        try requireUndoBytes(expectedUndoBytes)
         if let groupChange { try groupStore.requireTransitionSource(groupChange) }
         let journal = try writePending(transaction)
         do {
+            try requireUndoBytes(expectedUndoBytes)
             let result = try execute(items: items, action: "ARRANGE", topology: topology)
-            try verifyActiveUndo(for: transaction)
+            try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if let groupChange { try groupStore.applyTransition(groupChange) }
-            try verifyActiveUndo(for: transaction)
+            try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            try saveUndo(document)
+            try saveUndo(document, expected: expectedUndoBytes)
             if let groupChange { try groupStore.requireTransitionSource(groupChange.reversed) }
             try archivePending(expected: journal)
             return result
@@ -285,7 +290,7 @@ final class FileArrangementExecutor {
         try checkedTopology(baseline)
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         guard issues.isEmpty else {
-            let archive = try? quarantineUndoSnapshot()
+            let archive = try? quarantineUndoSnapshot(expected: baselineBytes)
             throw FileOrganizationError.staleUndoSnapshot(
                 issues: issues,
                 archivedPath: archive?.path
@@ -302,17 +307,18 @@ final class FileArrangementExecutor {
         try preflight(items: reversed, topology: pending.topology, action: "UNDO")
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         let transaction = PendingFinderTransaction(version: 1, action: "UNDO", document: pending, previousUndo: document)
-        try verifyActiveUndo(for: transaction)
+        try requireUndoBytes(baselineBytes)
         if let change = pending.groupChange { try groupStore.requireTransitionSource(change) }
         let journal = try writePending(transaction)
         do {
+            try requireUndoBytes(baselineBytes)
             let result = try execute(items: reversed, action: "UNDO", topology: pending.topology)
-            try verifyActiveUndo(for: transaction)
+            try requireUndoBytes(baselineBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if let change = pending.groupChange { try groupStore.applyTransition(change) }
-            try verifyActiveUndo(for: transaction)
+            try requireUndoBytes(baselineBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            if ManagedStateFile.existsOrUncertain(undoURL) { _ = try quarantineUndoSnapshot() }
+            _ = try quarantineUndoSnapshot(expected: baselineBytes)
             if let change = pending.groupChange { try groupStore.requireTransitionSource(change.reversed) }
             try archivePending(expected: journal)
             return result
@@ -347,7 +353,13 @@ final class FileArrangementExecutor {
         }
     }
 
-    private func saveUndo(_ document: FileArrangementUndoDocument) throws {
+    private func requireUndoBytes(_ expected: Data?) throws {
+        guard try ManagedStateFile.read(undoURL) == expected else {
+            throw PersistentMembershipError.conflict(["The active Undo record was changed or removed."])
+        }
+    }
+
+    private func saveUndo(_ document: FileArrangementUndoDocument, expected: Data? = nil) throws {
         guard document.isValidForWrites else { throw FileOrganizationError.invalidUndoSnapshot }
         try fileManager.createDirectory(
             at: undoURL.deletingLastPathComponent(),
@@ -356,12 +368,11 @@ final class FileArrangementExecutor {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let bytes = try encoder.encode(document)
-        // Reject nonregular or unreadable existing state before replacement.
-        _ = try ManagedStateFile.read(undoURL)
-        try bytes.write(to: undoURL, options: .atomic)
+        try ManagedStateFile.replace(bytes, at: undoURL, expected: expected)
     }
 
-    private func quarantineUndoSnapshot() throws -> URL {
+    private func quarantineUndoSnapshot(expected: Data) throws -> URL {
+        try requireUndoBytes(expected)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
