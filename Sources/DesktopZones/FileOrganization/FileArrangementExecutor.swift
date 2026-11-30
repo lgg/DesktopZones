@@ -70,9 +70,24 @@ final class FileArrangementExecutor {
         try encoder.encode(transaction).write(to: pendingURL, options: .atomic)
     }
 
-    private func archivePending() throws {
-        let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.resolved-\(UUID().uuidString).json")
+    private func archivePending(reason: String = "resolved") throws {
+        let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
         try fileManager.moveItem(at: pendingURL, to: archive)
+    }
+
+    func archiveUnrecoverablePending() throws {
+        guard hasPendingRecovery else { throw FileOrganizationError.noUndoSnapshot }
+        // Do not trust an active undo after an unresolved coordinate transaction.
+        if fileManager.fileExists(atPath: undoURL.path) { _ = try quarantineUndoSnapshot() }
+        try archivePending(reason: "abandoned")
+    }
+
+    private func checkedTopology(_ expected: LayoutTopology?) throws {
+        if let provider = topologyProvider {
+            guard let actual = provider(), actual == expected else {
+                throw PersistentMembershipError.conflict(["Display configuration changed."])
+            }
+        }
     }
 
     func recoverPending() throws -> FileArrangementExecutionResult {
@@ -89,13 +104,14 @@ final class FileArrangementExecutor {
         guard snapshot.failures.isEmpty else { throw FileOrganizationError.unsafePreview(snapshot.failures) }
         let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems)
         let result = moves.isEmpty ? FileArrangementExecutionResult(action: "RECOVER", items: []) :
-            try execute(items: moves, action: "RECOVER")
+            try execute(items: moves, action: "RECOVER", topology: transaction.document.topology)
         // A crash after writing a new undo record but before clearing the pending
         // journal must not leave an active undo for an already rolled-back move.
         if transaction.action == "ARRANGE", fileManager.fileExists(atPath: undoURL.path),
            let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: Data(contentsOf: undoURL)),
            active == transaction.document {
             _ = try quarantineUndoSnapshot()
+            if let previous = transaction.previousUndo { try saveUndo(previous) }
         }
         if transaction.action == "UNDO", !fileManager.fileExists(atPath: undoURL.path) {
             let restored = transaction.document.items.map {
@@ -105,6 +121,7 @@ final class FileArrangementExecutor {
             try saveUndo(FileArrangementUndoDocument(version: transaction.document.version,
                 createdAt: transaction.document.createdAt, items: restored, topology: transaction.document.topology))
         }
+        try checkedTopology(transaction.document.topology)
         try archivePending()
         return result
     }
@@ -132,7 +149,9 @@ final class FileArrangementExecutor {
         }
         // Keep the preceding verified undo instead of silently replacing the
         // only recovery snapshot on the next attempted arrangement.
+        var previousUndo: FileArrangementUndoDocument?
         if fileManager.fileExists(atPath: undoURL.path) {
+            previousUndo = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: Data(contentsOf: undoURL))
             let previous = undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-undo.previous-\(UUID().uuidString).json")
             try fileManager.copyItem(at: undoURL, to: previous)
         }
@@ -140,11 +159,14 @@ final class FileArrangementExecutor {
             version: FileArrangementUndoDocument.currentVersion,
             createdAt: ISO8601DateFormatter().string(from: Date()),
             items: items, topology: topology)
-        try writePending(PendingFinderTransaction(version: 1, action: "ARRANGE", document: document))
-        let result = try execute(items: items, action: "ARRANGE")
-        try saveUndo(document)
-        try archivePending()
-        return result
+        try preflight(items: items, topology: topology, action: "ARRANGE")
+        try writePending(PendingFinderTransaction(version: 1, action: "ARRANGE", document: document, previousUndo: previousUndo))
+        do {
+            let result = try execute(items: items, action: "ARRANGE", topology: topology)
+            try saveUndo(document)
+            try archivePending()
+            return result
+        } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
     }
 
     func undo() throws -> FileArrangementExecutionResult {
@@ -191,11 +213,14 @@ final class FileArrangementExecutor {
         }
         let pending = FileArrangementUndoDocument(version: document.version,
             createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: topologyProvider?())
+        try preflight(items: reversed, topology: pending.topology, action: "UNDO")
         try writePending(PendingFinderTransaction(version: 1, action: "UNDO", document: pending))
-        let result = try execute(items: reversed, action: "UNDO")
-        _ = try quarantineUndoSnapshot()
-        try archivePending()
-        return result
+        do {
+            let result = try execute(items: reversed, action: "UNDO", topology: pending.topology)
+            _ = try quarantineUndoSnapshot()
+            try archivePending()
+            return result
+        } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
     }
 
     static func undoStaleness(
@@ -204,6 +229,7 @@ final class FileArrangementExecutor {
     ) -> [String] {
         var positionsByName: [String: [Int]] = [:]
         for item in observed {
+            guard positionsByName[item.name] == nil else { return ["Ambiguous duplicate Finder item: \(item.name)"] }
             positionsByName[item.name] = item.position
         }
         return document.items.compactMap { item in
@@ -232,7 +258,7 @@ final class FileArrangementExecutor {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
         let archiveURL = undoURL.deletingLastPathComponent().appendingPathComponent(
-            "file-organization-undo.stale-\(formatter.string(from: Date())).json"
+            "file-organization-undo.stale-\(formatter.string(from: Date()))-\(UUID().uuidString).json"
         )
         try fileManager.moveItem(at: undoURL, to: archiveURL)
         return archiveURL
@@ -250,11 +276,54 @@ final class FileArrangementExecutor {
         }
     }
 
+    private func preflight(items: [FileArrangementUndoItem], topology: LayoutTopology?, action: String) throws {
+        try checkedTopology(topology)
+        try verifyIdentities(items)
+        let snapshot = try FinderMembershipService().scan(zones: [])
+        guard snapshot.failures.isEmpty, snapshot.outsideItems.count == snapshot.finderItemCount else {
+            throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
+        }
+        let warnings = Self.positionConflicts(items: items, observed: snapshot.outsideItems, topology: topology,
+            checkTargetOverlap: action == "ARRANGE")
+        guard warnings.isEmpty else { throw FileOrganizationError.unsafePreview(warnings) }
+        try checkedTopology(topology)
+    }
+
+    static func positionConflicts(items: [FileArrangementUndoItem], observed: [FinderDesktopEntry],
+                                  topology: LayoutTopology?, checkTargetOverlap: Bool) -> [String] {
+        guard !items.isEmpty, Set(items.map(\.name)).count == items.count,
+              Set(observed.map(\.name)).count == observed.count,
+              items.allSatisfy({ $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
+                  ($0.originalPosition + $0.targetPosition).allSatisfy { Int32(exactly: $0) != nil } }),
+              observed.allSatisfy({ $0.position.count == 2 }) else { return ["Invalid or duplicate coordinates."] }
+        let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
+        let affected = Set(items.map(\.name))
+        let untouched = observed.filter { !affected.contains($0.name) }
+        var issues: [String] = []
+        func near(_ a: [Int], _ b: [Int]) -> Bool {
+            abs(Double(a[0]) - Double(b[0])) < 80 && abs(Double(a[1]) - Double(b[1])) < 80
+        }
+        for (index, item) in items.enumerated() {
+            if byName[item.name] != item.originalPosition { issues.append("Icon changed: " + item.name) }
+            if let topology, !FinderCoordinateMapper.accepts(position: item.targetPosition, topology: topology) {
+                issues.append("Target is outside connected displays: " + item.name)
+            }
+            if untouched.contains(where: { near($0.position, item.targetPosition) }) {
+                issues.append("Target is near an unrelated icon: " + item.name)
+            }
+            if checkTargetOverlap, items.dropFirst(index + 1).contains(where: { near($0.targetPosition, item.targetPosition) }) {
+                issues.append("Planned icon footprints overlap: " + item.name)
+            }
+        }
+        return issues
+    }
+
     private func execute(
         items: [FileArrangementUndoItem],
-        action: String
+        action: String,
+        topology: LayoutTopology?
     ) throws -> FileArrangementExecutionResult {
-        try verifyIdentities(items)
+        try preflight(items: items, topology: topology, action: action)
         let script = NSAppleScript(source: Self.appleScript(items: items))
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
@@ -269,6 +338,7 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.malformedFinderResult
         }
         try verifyIdentities(items)
+        try checkedTopology(topology)
         return FileArrangementExecutionResult(action: action, items: observed)
     }
 
@@ -289,11 +359,19 @@ final class FileArrangementExecutor {
                     set end of observedRows to {\(quote($0.name)), observedPosition}
             """
         }.joined(separator: "\n        ")
-        let rollback = items.map {
-            "set desktop position of item \(quote($0.name)) of desktop to {\($0.originalPosition[0]), \($0.originalPosition[1])}"
+        let rollback = items.reversed().map {
+            """
+            try
+                if desktop position of item \(quote($0.name)) of desktop is equal to {\($0.targetPosition[0]), \($0.targetPosition[1])} then
+                    set desktop position of item \(quote($0.name)) of desktop to {\($0.originalPosition[0]), \($0.originalPosition[1])}
+                end if
+            end try
+            """
         }.joined(separator: "\n            ")
         return """
         tell application "Finder"
+            set desktopArrangement to arrangement of icon view options of container window of desktop
+            if desktopArrangement is not equal to (not arranged) then error "Disable Finder Sort By and Snap to Grid before arranging icons." number 7203
             \(preflight)
             try
                 \(writes)

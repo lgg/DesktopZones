@@ -516,6 +516,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.arrange(zones: zones)
     }
 
+    @objc func archiveInterruptedOperation() {
+        fileOrganizationController?.archiveInterruptedOperation()
+    }
+
     @objc func recoverInterruptedOperation() {
         guard organizationZones() != nil else { return }
         fileOrganizationController?.recoverInterruptedOperation()
@@ -683,6 +687,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarManager?.update(savedGroups: fileOrganizationController?.hasSavedGroups ?? false,
             enabled: fileOrganizationController?.isEnabled == true && currentOrganizationZones() != nil)
         menuBarManager?.update(
+            operationsAvailable: currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true,
             fileOrganizationEnabled: fileOrganizationController?.isEnabled ?? false,
             groupByType: fileOrganizationController?.groupsByType ?? false,
             canUndoFileOrganization: fileOrganizationController?.canUndo ?? false,

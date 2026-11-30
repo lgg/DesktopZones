@@ -21,6 +21,10 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
+        "Archive Unresolved Operation…": "Архивировать прерванную операцию…",
+        "Archive unresolved operation?": "Архивировать незавершённую операцию?",
+        "No icon positions will be changed. The pending journal and active Undo will be archived, not deleted. Use only if recovery is impossible or you have manually restored your layout.": "Координаты значков не изменятся. Журнал и активная запись отмены будут архивированы, а не удалены. Используй только если восстановление невозможно или раскладка уже восстановлена вручную.",
+        "Archive": "Архивировать",
         "Edit Layout": "Редактировать раскладку",
         "Lock Layout": "Закрепить раскладку",
         "Hide Zone Panels": "Скрыть панели",

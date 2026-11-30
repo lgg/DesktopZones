@@ -674,6 +674,7 @@ enum DesktopZonesSelfTest {
         require(applyScript.contains("on error errorMessage number errorNumber"), "arrangement script has rollback")
         require(applyScript.contains("observedPosition is not equal to"), "arrangement script verifies targets")
         require(applyScript.contains("number 7202"), "arrangement script preflights all source positions")
+        require(applyScript.contains("number 7203"), "arrangement refuses active Finder sorting")
         require(
             applyScript.range(of: "number 7202")!.lowerBound
                 < applyScript.range(of: "set desktop position")!.lowerBound,
@@ -690,6 +691,8 @@ enum DesktopZonesSelfTest {
             createdAt: "test",
             items: undoItems
         )
+        let conflict = FileArrangementExecutor.positionConflicts(items: undoItems, observed: items + [FinderDesktopEntry(name: "unrelated", position: undoItems[0].targetPosition)], topology: nil, checkTargetOverlap: true)
+        require(!conflict.isEmpty, "occupied target blocks arrangement")
         let observed = undoItems.map {
             FinderDesktopEntry(name: $0.name, position: $0.targetPosition)
         }

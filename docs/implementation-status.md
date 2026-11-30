@@ -109,3 +109,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Separate session, system-sleep and display-sleep blockers: waking one subsystem cannot show overlays while another remains inactive. Generation-based deferred refresh cancellation; coalesced screen changes and deferred profile matching on wake/lock.
 - Detect changed wallpaper URL/modification date during lifecycle refresh; aggregate display snapshot scale bound rather than full-size cache on every monitor. Dynamic wallpaper updates still require native verification/manual refresh.
 - Simplified throwing backup branch and Carbon integer conversions, source-only visibility state tests.
+
+## Twenty-first source pass — static Finder transaction hardening
+- Preflight every coordinate write against current full Finder snapshot, source positions, connected-display topology, unrelated icon occupancy and overlapping planned targets; recheck topology after execution. Pending transaction errors explicitly warn that partial changes may remain. Recovery retains previous Undo when available; explicit archive option unblocks impossible recovery without writing icon coordinates.
+- Finder AppleScript refuses active Sort By/Snap to Grid before writes and attempts per-item conditional rollback. Stacks must still be disabled manually; no reliable public Stacks flag was established. Actual AppleScript compilation/behavior is unverified. Reference: Finder scripting dictionary and Apple Help (desktop icon alignment and Stacks).
+- Reject malformed/duplicate scan results, avoid row sorting arithmetic/index crashes, disable unavailable write menu items. Added source-only collision and preflight assertions.

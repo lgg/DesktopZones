@@ -103,6 +103,7 @@ enum FileOrganizationError: LocalizedError {
     case malformedFinderResult
     case unsafePreview([String])
     case noMoves
+    case recoveryRequired(String)
     case noUndoSnapshot
     case invalidUndoSnapshot
     case staleUndoSnapshot(issues: [String], archivedPath: String?)
@@ -120,6 +121,8 @@ enum FileOrganizationError: LocalizedError {
             return "Finder returned an unexpected result."
         case let .unsafePreview(warnings):
             return "The arrangement preview is not safe to apply: \(warnings.joined(separator: "; "))"
+        case .recoveryRequired(let message):
+            return "The operation may be partially applied. Recover or archive the pending transaction before continuing: \(message)"
         case .noMoves:
             return "There are no Zone members to arrange."
         case .noUndoSnapshot:
@@ -288,7 +291,10 @@ final class FinderMembershipService {
                 failures.append("\(name) [\(number.int32Value)]: \(message)")
             }
         }
-        return (Int(countDescriptor.int32Value), items, failures)
+        let total = Int(countDescriptor.int32Value)
+        guard total >= 0, items.count + failures.count == total,
+              Set(items.map(\.name)).count == items.count else { throw FileOrganizationError.malformedFinderResult }
+        return (total, items, failures)
     }
 
     static func assign(
@@ -299,7 +305,9 @@ final class FinderMembershipService {
     ) -> FileMembershipSnapshot {
         var grouped = Array(repeating: [FinderDesktopEntry](), count: zones.count)
         var outside: [FinderDesktopEntry] = []
+        var allFailures = failures
         for item in items {
+            guard item.position.count == 2 else { allFailures.append("Malformed item position: \(item.name)"); continue }
             let point = CGPoint(x: item.position[0], y: item.position[1])
             if let index = zones.firstIndex(where: { $0.rect.contains(point) }) {
                 grouped[index].append(item)
@@ -313,7 +321,7 @@ final class FinderMembershipService {
                 ZoneFileMembership(zone: $0.0, items: rowMajorSorted($0.1))
             },
             outsideItems: rowMajorSorted(outside),
-            failures: failures
+            failures: allFailures
         )
     }
 
@@ -321,7 +329,7 @@ final class FinderMembershipService {
         _ items: [FinderDesktopEntry],
         rowTolerance: Int = 40
     ) -> [FinderDesktopEntry] {
-        let vertical = items.sorted {
+        let vertical = items.filter { $0.position.count == 2 }.sorted {
             $0.position[1] == $1.position[1]
                 ? $0.position[0] < $1.position[0]
                 : $0.position[1] < $1.position[1]
@@ -329,8 +337,8 @@ final class FinderMembershipService {
         var rows: [[FinderDesktopEntry]] = []
         for item in vertical {
             if let last = rows.indices.last {
-                let averageY = rows[last].reduce(0) { $0 + $1.position[1] } / rows[last].count
-                if abs(item.position[1] - averageY) <= rowTolerance {
+                let averageY = rows[last].reduce(0.0) { $0 + Double($1.position[1]) } / Double(rows[last].count)
+                if abs(Double(item.position[1]) - averageY) <= Double(rowTolerance) {
                     rows[last].append(item)
                     continue
                 }

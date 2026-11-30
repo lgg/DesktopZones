@@ -25,6 +25,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private var automaticProfilesItem: NSMenuItem?
     private var multiFinderItem: NSMenuItem?
     private var recoveryItem: NSMenuItem?
+    private var archiveRecoveryItem: NSMenuItem?
     private var dragTrackingItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
@@ -238,6 +239,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             recovery.isEnabled = false
             submenu.addItem(recovery)
             recoveryItem = recovery
+            let archive = NSMenuItem(title: L10n.text("Archive Unresolved Operation…"), action: #selector(AppDelegate.archiveInterruptedOperation), keyEquivalent: "")
+            archive.target = target
+            archive.isEnabled = false
+            submenu.addItem(archive)
+            archiveRecoveryItem = archive
             let drag = NSMenuItem(title: L10n.text("Remember Native Desktop Drags (This Session)"), action: #selector(AppDelegate.toggleNativeDragTracking), keyEquivalent: "")
             drag.target = target
             drag.isEnabled = false
@@ -268,6 +274,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         update(mode: .locked)
         update(loginItemState: .disabled)
         update(
+            operationsAvailable: true,
             fileOrganizationEnabled: false,
             groupByType: false,
             canUndoFileOrganization: false,
@@ -292,6 +299,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     func update(recoveryPending: Bool, enabled: Bool) {
         recoveryItem?.isEnabled = recoveryPending && enabled
         recoveryItem?.state = recoveryPending ? .on : .off
+        archiveRecoveryItem?.isEnabled = recoveryPending
     }
 
     func update(multiDisplayFinder: Bool) { multiFinderItem?.state = multiDisplayFinder ? .on : .off }
@@ -365,6 +373,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func update(
+        operationsAvailable: Bool,
         fileOrganizationEnabled: Bool,
         groupByType: Bool,
         canUndoFileOrganization: Bool,
@@ -374,13 +383,17 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         typeGroupingItem?.isEnabled = fileOrganizationEnabled
         typeGroupingItem?.state = groupByType ? .on : .off
         fileMembershipItem?.isEnabled = fileOrganizationEnabled
-        arrangeFilesItem?.isEnabled = fileOrganizationEnabled
-        resizeReflowItem?.isEnabled = fileOrganizationEnabled
+        arrangeFilesItem?.isEnabled = fileOrganizationEnabled && operationsAvailable
+        resizeReflowItem?.isEnabled = fileOrganizationEnabled && (operationsAvailable || hasPendingResizeReflow)
         resizeReflowItem?.title = hasPendingResizeReflow
             ? L10n.text("Cancel Pending Resize Reflow…")
             : L10n.text("Resize Zones & Reflow Icons…")
         resizeReflowItem?.state = hasPendingResizeReflow ? .on : .off
-        undoFileArrangementItem?.isEnabled = fileOrganizationEnabled && canUndoFileOrganization
+        undoFileArrangementItem?.isEnabled = fileOrganizationEnabled && canUndoFileOrganization && operationsAvailable
+        if !operationsAvailable {
+            applyRulesItem?.isEnabled = false
+            restoreGroupsItem?.isEnabled = false
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
