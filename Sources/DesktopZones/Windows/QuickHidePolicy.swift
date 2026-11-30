@@ -37,7 +37,7 @@ enum QuickHidePolicy {
 /// contain no drag. The system click count supplies the user's timing preference.
 struct DesktopDoubleClickState {
     private var first: (point: CGPoint, timestamp: TimeInterval)?
-    private var press: (count: Int, point: CGPoint)?
+    private var press: (count: Int, point: CGPoint, timestamp: TimeInterval, maximumInterval: TimeInterval)?
     var hasPendingPress: Bool { press != nil }
 
     mutating func reset() { first = nil; press = nil }
@@ -49,16 +49,17 @@ struct DesktopDoubleClickState {
               maximumInterval.isFinite, maximumInterval > 0 else { reset(); return }
         if count == 1 {
             reset()
-            press = (count, point)
+            press = (count, point, timestamp, maximumInterval)
         } else if count == 2, let first, near(first.point, point),
                   timestamp >= first.timestamp, timestamp - first.timestamp <= maximumInterval {
-            press = (count, point)
+            press = (count, point, timestamp, maximumInterval)
         } else { reset() }
     }
 
     mutating func up(count: Int, point: CGPoint, eligible: Bool,
                      timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        guard eligible, timestamp.isFinite, let press, press.count == count, near(press.point, point) else { reset(); return false }
+        guard eligible, timestamp.isFinite, let press, press.count == count, near(press.point, point),
+              timestamp >= press.timestamp, timestamp - press.timestamp <= press.maximumInterval else { reset(); return false }
         self.press = nil
         if count == 1 { first = (point, timestamp); return false }
         reset()

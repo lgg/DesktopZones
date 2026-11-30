@@ -21,6 +21,9 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
+        "Lock the layout and finish any active Finder operation before hiding the desktop.": "Закрепи раскладку и заверши активную операцию Finder перед скрытием рабочего стола.",
+        "The display configuration changed or is unavailable. Try again after displays settle.": "Конфигурация мониторов изменилась или недоступна. Повтори попытку после её стабилизации.",
+        "The display configuration exceeds the wallpaper snapshot budget.": "Конфигурация мониторов превышает лимит памяти для снимков обоев.",
         "Show experimental locked-zone drop targets": "Показывать экспериментальные области приёма файлов",
         "Drop existing Desktop items here to arrange them in this zone.": "Перетащи сюда существующие значки рабочего стола для размещения в этой зоне.",
         "Diagnostics": "Диагностика",

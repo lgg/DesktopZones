@@ -13,6 +13,10 @@ final class QuickHideController {
     private var gesture = DesktopDoubleClickState()
     private let defaults: UserDefaults
     private let enabledKey = "DesktopZonesDoubleClickQuickHide"
+    enum Failure: String {
+        case unavailable, displayChanged, wallpaperUnavailable, rasterBudget
+    }
+    private(set) var lastFailure: Failure?
     var fallback: QuickHideFallback = .refuse
     var onGestureUnavailable: (() -> Void)?
     var canHide: (() -> Bool)?
@@ -48,14 +52,18 @@ final class QuickHideController {
 
     @discardableResult
     func toggle() -> Bool {
+        lastFailure = nil
         if isHidden { restore(); return true }
-        guard canHide?() == true, let baseline = DisplayIdentity.topology else { return false }
+        guard canHide?() == true else { lastFailure = .unavailable; return false }
+        guard let baseline = DisplayIdentity.topology else { lastFailure = .displayChanged; return false }
         let screens = NSScreen.screens
-        guard !screens.isEmpty else { return false }
+        guard !screens.isEmpty else { lastFailure = .displayChanged; return false }
         let pixels = screens.reduce(0.0) { total, screen in
             total + Double(screen.frame.width * screen.frame.height * screen.backingScaleFactor * screen.backingScaleFactor)
         }
-        guard let scale = QuickHidePolicy.snapshotScale(totalPixels: pixels), scale >= 0.05 else { return false }
+        guard let scale = QuickHidePolicy.snapshotScale(totalPixels: pixels), scale >= 0.05 else {
+            lastFailure = .rasterBudget; return false
+        }
         var snapshots: [(NSScreen, WallpaperSnapshot?)] = []
         for screen in screens {
             let snapshot: WallpaperSnapshot?
@@ -64,10 +72,11 @@ final class QuickHideController {
                loaded.sourceURL == url, NSWorkspace.shared.desktopImageURL(for: screen) == url {
                 snapshot = loaded
             } else { snapshot = nil }
-            guard snapshot != nil || fallback == .solid else { return false }
+            guard snapshot != nil || fallback == .solid else { lastFailure = .wallpaperUnavailable; return false }
             snapshots.append((screen, snapshot))
         }
-        guard DisplayIdentity.topology == baseline, canHide?() == true else { return false }
+        guard DisplayIdentity.topology == baseline else { lastFailure = .displayChanged; return false }
+        guard canHide?() == true else { lastFailure = .unavailable; return false }
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         for (screen, snapshot) in snapshots {
             let window = DesktopOverlayWindow(frame: screen.frame, level: level, interactive: true, keyable: false)
@@ -103,11 +112,11 @@ final class QuickHideController {
 
     private func startMonitor() {
         guard monitor == nil else { return }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.gesture.reset() }
             return event
         }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated {
                 self?.handle(event)
             }
@@ -157,10 +166,12 @@ private final class QuickHideCoverView: NSImageView {
             timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
     }
     override func mouseDragged(with event: NSEvent) { gesture.reset() }
+    override func rightMouseDown(with event: NSEvent) { gesture.reset() }
+    override func otherMouseDown(with event: NSEvent) { gesture.reset() }
     override func mouseUp(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         if gesture.up(count: event.clickCount, point: event.locationInWindow,
-            eligible: event.modifierFlags.intersection(modifiers).isEmpty, timestamp: event.timestamp) {
+            eligible: bounds.contains(convert(event.locationInWindow, from: nil)) && event.modifierFlags.intersection(modifiers).isEmpty, timestamp: event.timestamp) {
             onDoubleClick?()
         }
     }

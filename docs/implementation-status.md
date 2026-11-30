@@ -167,3 +167,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-eighth source pass — full recovery verification
 - Recovery now checks active Undo provenance before any writes and before finalizing, re-scans all affected icons after subset recovery (including previously unchanged endpoints), revalidates identities/topology, preserves the original undo document for interrupted Undo, and refuses replacement of an existing pending journal. Unexpected active Undo is left intact; explicit archive remains available. Added source regressions, not executed.
+
+## Thirty-ninth source pass — Quick Hide interaction boundaries
+- Reject long-held clicks and nonmonotonic event timestamps; reset gesture after right/other mouse presses and require cover release inside bounds. Block Quick Hide during queued drops, active Finder operations and inactive sessions. Distinct localizable failure reasons and sanitized diagnostics. Source-only gesture tests added; native double-click delivery and cover stacking remain unverified.

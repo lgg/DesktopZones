@@ -94,8 +94,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let quickHide = QuickHideController()
         quickHide.fallback = general.fallback
         quickHide.onGestureUnavailable = { [weak self] in self?.refreshMenuState() }
-        quickHide.canHide = { [weak overlayCoordinator] in
-            overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
+        quickHide.canHide = { [weak self, weak overlayCoordinator] in
+            guard let self else { return false }
+            return self.visibility.visible && !self.dropQueued && self.fileOrganizationController?.isBusy != true &&
+                overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
         quickHide.onVisibilityChanged = { [weak overlayCoordinator, weak menuBarManager] hidden in
             // Preserve a user's independent panel-only toggle.
@@ -193,7 +195,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !quickHide.toggle() {
             let alert = NSAlert()
             alert.messageText = L10n.text("Quick Hide unavailable")
-            alert.informativeText = L10n.text("Lock the layout and use readable static wallpaper on every display, or enable the optional solid-color fallback in General Settings. Dynamic wallpaper cannot be reproduced by this cover method.")
+            switch quickHide.lastFailure {
+            case .unavailable:
+                alert.informativeText = L10n.text("Lock the layout and finish any active Finder operation before hiding the desktop.")
+            case .displayChanged:
+                alert.informativeText = L10n.text("The display configuration changed or is unavailable. Try again after displays settle.")
+            case .rasterBudget:
+                alert.informativeText = L10n.text("The display configuration exceeds the wallpaper snapshot budget.")
+            case .wallpaperUnavailable, nil:
+                alert.informativeText = L10n.text("Lock the layout and use readable static wallpaper on every display, or enable the optional solid-color fallback in General Settings. Dynamic wallpaper cannot be reproduced by this cover method.")
+            }
             alert.runModal()
         }
     }
@@ -393,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Displays: " + String(screens.count),
             "Accessibility: " + (AXIsProcessTrusted() ? "granted" : "not granted"),
             "Quick Hide gesture: " + (quickHide?.gestureEnabled == true ? "enabled" : "disabled"),
+            "Last Quick Hide failure: " + (quickHide?.lastFailure?.rawValue ?? "none"),
             "Global shortcut: " + (quickHotKey.enabled ? general.shortcut.displayName : "disabled"),
             "Finder integration: " + (fileOrganizationController?.isEnabled == true ? "enabled" : "disabled"),
             "Multi-display Finder: " + (multiDisplayFinderEnabled ? "experimental enabled" : "disabled"),
