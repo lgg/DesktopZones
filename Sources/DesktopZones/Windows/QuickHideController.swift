@@ -112,11 +112,11 @@ final class QuickHideController {
 
     private func startMonitor() {
         guard monitor == nil else { return }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.gesture.reset() }
             return event
         }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
             MainActor.assumeIsolated {
                 self?.handle(event)
             }
@@ -133,8 +133,8 @@ final class QuickHideController {
     }
 
     private func handle(_ event: NSEvent) {
+        guard AXIsProcessTrusted() else { restore(); stopMonitor(); onGestureUnavailable?(); return }
         guard !isHidden, canHide?() == true else { gesture.reset(); return }
-        guard AXIsProcessTrusted() else { stopMonitor(); onGestureUnavailable?(); return }
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         let modified = !event.modifierFlags.intersection(modifiers).isEmpty
         guard let point = event.cgEvent?.location else { gesture.reset(); return }

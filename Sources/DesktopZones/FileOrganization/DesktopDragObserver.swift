@@ -9,22 +9,24 @@ final class DesktopDragObserver {
     private var localMonitor: Any?
     private var startPoint: CGPoint?
     private var checkedSource = false
-    private var sourceIsIcon = false
+    private var baseline: NativeDragBaseline?
     private var pending: DispatchWorkItem?
     private var generation = 0
     var canObserve: (() -> Bool)?
-    var onDesktopDrag: (() -> Void)?
+    var onBeginDesktopDrag: (() -> NativeDragBaseline?)?
+    var onDesktopDrag: ((NativeDragBaseline) -> Void)?
+    var isTracking: Bool { baseline != nil || pending != nil }
     var onInvalidated: (() -> Void)?
     var enabled: Bool { monitor != nil }
 
     func start() -> Bool {
         guard monitor == nil else { return true }
         guard AXIsProcessTrusted() else { return false }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.cancelPending() }
             return event
         }
-        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.handle(event) }
         }
         if monitor == nil { stop() }
@@ -50,7 +52,7 @@ final class DesktopDragObserver {
     private func reset() {
         startPoint = nil
         checkedSource = false
-        sourceIsIcon = false
+        baseline = nil
     }
 
     private func handle(_ event: NSEvent) {
@@ -67,10 +69,13 @@ final class DesktopDragObserver {
                   hypot(point.x - startPoint.x, point.y - startPoint.y) >= 8 else { return }
             checkedSource = true
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
-            sourceIsIcon = FinderDesktopHit.at(startPoint)?.isDesktopIcon == true
+            guard FinderDesktopHit.at(startPoint)?.isDesktopIcon == true,
+                  event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
+            baseline = onBeginDesktopDrag?()
         case .leftMouseUp:
             defer { reset() }
-            guard sourceIsIcon, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder",
+            guard let baseline, event.modifierFlags.intersection([.option, .control]).isEmpty,
+                  NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder",
                   let hit = FinderDesktopHit.at(point), hit.isEmptyDesktop || hit.isDesktopIcon else { return }
             pending?.cancel()
             generation += 1
@@ -81,7 +86,7 @@ final class DesktopDragObserver {
                     self.pending = nil
                     guard AXIsProcessTrusted(), self.canObserve?() == true,
                           NSEvent.pressedMouseButtons == 0 else { return }
-                    self.onDesktopDrag?()
+                    self.onDesktopDrag?(baseline)
                 }
             }
             pending = work

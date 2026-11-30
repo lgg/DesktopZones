@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickHide.onGestureUnavailable = { [weak self] in self?.refreshMenuState() }
         quickHide.canHide = { [weak self, weak overlayCoordinator] in
             guard let self else { return false }
-            return self.visibility.visible && !self.dropQueued && self.fileOrganizationController?.isBusy != true &&
+            return self.visibility.visible && !self.dropQueued && !self.dragObserver.isTracking && self.fileOrganizationController?.isBusy != true &&
                 overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
         quickHide.onVisibilityChanged = { [weak self, weak overlayCoordinator, weak menuBarManager] hidden in
@@ -138,7 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.refreshMenuState()
         }
         dragObserver.canObserve = { [weak self] in self?.canTrackNativeDrag == true }
-        dragObserver.onDesktopDrag = { [weak self] in self?.synchronizeNativeDrag() }
+        dragObserver.onBeginDesktopDrag = { [weak self] in self?.beginNativeDrag() }
+        dragObserver.onDesktopDrag = { [weak self] baseline in self?.synchronizeNativeDrag(baseline) }
         dragObserver.onInvalidated = { [weak self] in self?.refreshMenuState() }
         lastTopology = DisplayIdentity.topology
         observeLifecycle()
@@ -536,7 +537,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         visibility.visible && !dropQueued && fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
         fileOrganizationController?.hasPendingRecovery == false &&
         overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true &&
-        quickHide?.isHidden != true && NSApp.modalWindow == nil && NSScreen.screens.count == 1
+        overlayCoordinator?.panelsHidden == false && quickHide?.isHidden != true &&
+        NSApp.modalWindow == nil && currentOrganizationZones() != nil
     }
 
     @objc func toggleNativeDragTracking() {
@@ -544,7 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard canTrackNativeDrag else { return }
         let alert = NSAlert()
         alert.messageText = L10n.text("Remember groups after native Finder drags?")
-        alert.informativeText = L10n.text("For this session, a confirmed drag on the desktop refreshes stored group membership from the current icon positions. This never moves icons or files. It also removes saved assignments for identifiable icons now outside zones, while retaining missing members. Accessibility is required.")
+        alert.informativeText = L10n.text("For this session, a native Finder drag updates saved groups only for icons whose positions actually changed. This never moves icons or files. Ambiguous or cancelled drags leave saved groups unchanged. Accessibility is required.")
         alert.addButton(withTitle: L10n.text("Enable"))
         alert.addButton(withTitle: L10n.text("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn, canTrackNativeDrag else { return }
@@ -556,9 +558,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenuState()
     }
 
-    private func synchronizeNativeDrag() {
+    private func beginNativeDrag() -> NativeDragBaseline? {
+        guard canTrackNativeDrag, let zones = currentOrganizationZones() else { return nil }
+        desktopWatcher.cancelPending()
+        do { return try fileOrganizationController?.beginNativeDrag(zones: zones) }
+        catch {
+            NSLog("Desktop Zones native drag baseline unavailable: %@", error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func synchronizeNativeDrag(_ baseline: NativeDragBaseline) {
         guard canTrackNativeDrag, let zones = currentOrganizationZones() else { return }
-        do { try fileOrganizationController?.synchronizeDraggedGroups(zones: zones) }
+        do { try fileOrganizationController?.synchronizeDraggedGroups(baseline, zones: zones) }
         catch {
             dragObserver.stop()
             NSLog("Desktop Zones native drag tracking stopped: %@", error.localizedDescription)
@@ -597,7 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handleDesktopDirectoryChange() {
-        guard desktopWatcher.running, visibility.visible, !dropQueued, NSEvent.pressedMouseButtons == 0,
+        guard desktopWatcher.running, visibility.visible, !dropQueued, !dragObserver.isTracking, NSEvent.pressedMouseButtons == 0,
               let controller = fileOrganizationController, controller.isEnabled, !controller.isBusy,
               !controller.hasPendingRecovery,
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,

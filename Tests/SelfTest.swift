@@ -227,6 +227,37 @@ enum DesktopZonesSelfTest {
         let visibleOutside = FileMembershipSnapshot(finderItemCount: 1,
             memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: defaultZone), items: [])],
             outsideItems: [renamed], failures: [])
+        let draggedOutside = FileMembershipSnapshot(finderItemCount: 1,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: defaultZone), items: [])],
+            outsideItems: [FinderDesktopEntry(name: item.name, position: [100, 100])], failures: [])
+        let unchangedDrag = try PersistentMembershipStore.mergeDragged(previous: saved, before: captured, after: captured,
+            zones: [defaultZone], identities: [item.name: identity]) { _ in identity }
+        require(unchangedDrag == saved, "cancelled native drag leaves groups unchanged")
+        let movedDrag = try PersistentMembershipStore.mergeDragged(previous: saved, before: captured, after: draggedOutside,
+            zones: [defaultZone], identities: [item.name: identity]) { _ in identity }
+        require(movedDrag.members.isEmpty, "native drag only removes actually moved icon")
+        let renamedDuringDrag = try PersistentMembershipStore.mergeDragged(previous: saved, before: captured, after: visibleOutside,
+            zones: [defaultZone], identities: [item.name: identity]) { _ in identity }
+        require(renamedDuringDrag == saved, "rename or copy during native drag leaves groups unchanged")
+        let unrelatedIdentity = DesktopFileIdentity(volume: "test-volume", inode: 99, created: identity.created)
+        let unrelated = FinderDesktopEntry(name: "unrelated.txt", position: [120, 120])
+        let prior = PersistentZoneDocument(version: 1, members: saved.members + [
+            PersistentZoneMember(identity: unrelatedIdentity, zoneID: defaultZone.id)])
+        let beforeTwo = FileMembershipSnapshot(finderItemCount: 2, memberships: captured.memberships,
+            outsideItems: [unrelated], failures: [])
+        let afterTwo = FileMembershipSnapshot(finderItemCount: 2, memberships: draggedOutside.memberships,
+            outsideItems: draggedOutside.outsideItems + [unrelated], failures: [])
+        let scoped = try PersistentMembershipStore.mergeDragged(previous: prior, before: beforeTwo, after: afterTwo,
+            zones: [defaultZone], identities: [item.name: identity, unrelated.name: unrelatedIdentity]) {
+            $0 == item.name ? identity : unrelatedIdentity
+        }
+        require(scoped.members == [PersistentZoneMember(identity: unrelatedIdentity, zoneID: defaultZone.id)],
+            "unrelated icon saved assignment survives another native drag")
+        do {
+            _ = try PersistentMembershipStore.mergeDragged(previous: saved, before: captured, after: draggedOutside,
+                zones: [defaultZone], identities: [item.name: identity]) { _ in unrelatedIdentity }
+            require(false, "same-name replacement during native drag rejected")
+        } catch {}
         let remembered = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: visibleOutside) { _ in identity }
         require(remembered.members.isEmpty, "native drag outside removes visible assignment")
         let disconnectedRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: observed) { _ in identity }
@@ -466,7 +497,7 @@ enum DesktopZonesSelfTest {
         try testAdaptiveGridAndResizeReflow()
         testFileTypeGrouping()
         testFileOrganizationSettings()
-        print("Desktop Zones self-test passed (107 checks)")
+        print("Desktop Zones self-test passed")
     }
 
     @MainActor

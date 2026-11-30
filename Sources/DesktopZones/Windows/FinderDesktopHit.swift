@@ -11,12 +11,12 @@ enum FinderDesktopHit {
         let ordinaryWindowAncestor: Bool
         let verifiedDesktopLayer: Bool
         var isEmptyDesktop: Bool {
-            QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktopAncestor, subrole: subrole) ||
+            !ordinaryWindowAncestor && (QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktopAncestor, subrole: subrole) ||
             QuickHidePolicy.acceptsDesktopLayerFallback(role: role, hasOrdinaryWindowAncestor: ordinaryWindowAncestor,
-                verifiedFinderDesktopLayer: verifiedDesktopLayer)
+                verifiedFinderDesktopLayer: verifiedDesktopLayer))
         }
         var isDesktopIcon: Bool {
-            (desktopAncestor || (verifiedDesktopLayer && !ordinaryWindowAncestor)) &&
+            !ordinaryWindowAncestor && (desktopAncestor || verifiedDesktopLayer) &&
             ["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role)
         }
     }

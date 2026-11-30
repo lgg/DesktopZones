@@ -7,7 +7,7 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 | Multi-display visual zones | Implemented | Apple Silicon Mac, mixed DPI, hotplug, Spaces |
 | Quick Hide | Experimental wallpaper cover, optional solid fallback, validated two-click gesture and timeout, menu and configurable global shortcut | Real AX/layer hit behavior, stacking, performance. Native Finder visibility and unchanged dynamic wallpaper NOT implemented |
 | Zone settings / collapse | Implemented, collapse uses visual cover | Native rendering, icon footprint edges, dynamic wallpaper |
-| Native desktop drag | Native Finder drag, optional membership tracking and explicit locked-mode drop strips above eligible zones | Actual Finder drag delivery, multi-select, mixed monitors; normal zone bodies remain click-through |
+| Native desktop drag | Native Finder drag across click-through zone bodies, optional before/after scoped membership tracking and explicit locked-mode drop strips above eligible zones | Actual Finder drag delivery, multi-select, mixed monitors; normal zone bodies remain click-through |
 | Finder coordinate organization | Explicit rules, opt-in background rules, saved groups and edit-mode file URL drop | Permission and Finder scripting; Stacks off, automatic mode single-display only |
 | Multi-display Finder writes | Experimental session opt-in, defaults off | Validate actual Finder coordinate conventions before normal use |
 | Profiles | Named exact-topology profiles, optional session auto restore | Real docking and screen lifecycle |
@@ -16,6 +16,8 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 | Tests | Source assertions added to existing self-test harness | NOT run; no coverage claim |
 
 ## Latest static audit
+- Native drag tracking now captures pre-drop icon positions, file identities, group bytes, mapped zones and display topology. Only changed coordinates can update saved membership; cancellation, directory changes, ambiguous identities and collapsed/overlapping destinations do not rewrite groups. Tracking can use the existing experimental multi-display opt-in, pauses for hidden panels, and blocks background organization while active. Synchronous Finder baseline reads may affect drag latency; native event delivery, coordinate timing and performance remain unverified.
+- Gesture monitors cancel pending state on keyboard interaction; Quick Hide checks Accessibility revocation before its hidden-state early return. Finder hit classification rejects ordinary Finder windows for both icon and empty-desktop paths.
 - Group capture preserves unavailable assignments and validates the exact prior state across confirmation. Undo/recovery/archive likewise bind confirmation to the exact record bytes. Deferred background organization is canceled on input and lifecycle transitions; discarded events are not replayed.
 - Acceptance CLI returns nonzero on blocked/error/incomplete scan or plan; Finder queries and writes check the running Finder PID and bound individual AppleEvent waits. Scripts remain synchronous; this is not a total wall-clock deadline or measured responsiveness guarantee.
 - Full recovery rechecks every recorded item and prior Undo provenance; valid predecessor records retained and invalid legacy records archived before new operations.

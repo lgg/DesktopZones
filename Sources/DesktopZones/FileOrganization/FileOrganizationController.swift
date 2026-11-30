@@ -103,14 +103,35 @@ final class FileOrganizationController {
         }
     }
 
-    func synchronizeDraggedGroups(zones: [Zone]) throws {
-        guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery else { return }
+    func beginNativeDrag(zones: [Zone]) throws -> NativeDragBaseline? {
+        guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery,
+              let topology = currentTopology?() else { return nil }
         performingOperation = true
-        operationTopology = currentTopology?()
+        operationTopology = topology
+        defer { performingOperation = false; operationTopology = nil }
+        let state = try persistentGroups.captureBaseline()
+        let snapshot = try requireEnabledScan(zones: zones)
+        guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
+        var identities: [String: DesktopFileIdentity] = [:]
+        for item in snapshot.allItems {
+            if let identity = try? persistentGroups.identity(for: item.name) { identities[item.name] = identity }
+        }
+        guard Set(identities.values).count == identities.count else {
+            throw PersistentMembershipError.invalidDocument
+        }
+        try ensureCurrent(zones)
+        return NativeDragBaseline(zones: zones, topology: topology, snapshot: snapshot, identities: identities, state: state)
+    }
+
+    func synchronizeDraggedGroups(_ baseline: NativeDragBaseline, zones: [Zone]) throws {
+        guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery,
+              zones == baseline.zones, currentTopology?() == baseline.topology else { return }
+        performingOperation = true
+        operationTopology = baseline.topology
         defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
         let snapshot = try requireEnabledScan(zones: zones)
         try ensureCurrent(zones)
-        try persistentGroups.synchronizeVisible(snapshot)
+        try persistentGroups.synchronizeDrag(baseline, after: snapshot)
     }
 
     func capturePersistentGroups(zones: [Zone]) {

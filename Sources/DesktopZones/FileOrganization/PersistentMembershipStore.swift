@@ -35,6 +35,15 @@ enum PersistentMembershipError: LocalizedError {
     }
 }
 
+/// Immutable evidence captured before a native Finder drag completes.
+struct NativeDragBaseline {
+    let zones: [Zone]
+    let topology: LayoutTopology
+    let snapshot: FileMembershipSnapshot
+    let identities: [String: DesktopFileIdentity]
+    let state: Data?
+}
+
 @MainActor
 final class PersistentMembershipStore {
     private let url: URL
@@ -108,6 +117,67 @@ final class PersistentMembershipStore {
         if expectedBaseline != nil, Set(previous.members) == Set(document.members) { return document.members.count }
         try write(document, replacing: expectedBaseline, backup: true)
         return document.members.count
+    }
+
+    func synchronizeDrag(_ baseline: NativeDragBaseline, after: FileMembershipSnapshot) throws {
+        guard try stateBytes() == baseline.state else {
+            throw PersistentMembershipError.conflict(["Saved groups changed during the drag."])
+        }
+        let previous = try baseline.state.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
+        let document = try Self.mergeDragged(previous: previous, before: baseline.snapshot, after: after,
+            zones: baseline.zones, identities: baseline.identities, identify: identity(for:))
+        guard Set(document.members) != Set(previous.members) else { return }
+        try write(document, replacing: baseline.state, backup: false)
+    }
+
+    /// Only actual coordinate changes can update membership; an aborted drag
+    /// and unrelated icons never rewrite their saved assignments.
+    static func mergeDragged(previous: PersistentZoneDocument, before: FileMembershipSnapshot,
+                             after: FileMembershipSnapshot, zones: [Zone],
+                             identities: [String: DesktopFileIdentity],
+                             identify: (String) throws -> DesktopFileIdentity) throws -> PersistentZoneDocument {
+        guard valid(previous), before.isComplete, after.isComplete, LayoutValidation.valid(zones),
+              before.memberships.map(\.zone) == after.memberships.map(\.zone),
+              Set(before.memberships.map(\.zone.id)) == Set(zones.map(\.id)),
+              Set(identities.values).count == identities.count else {
+            throw PersistentMembershipError.invalidDocument
+        }
+        let old = Dictionary(uniqueKeysWithValues: before.allItems.map { ($0.name, $0) })
+        let latest = Dictionary(uniqueKeysWithValues: after.allItems.map { ($0.name, $0) })
+        // A drop onto a folder, a copy, rename or concurrent directory change
+        // is not a pure desktop repositioning. Do not infer group assignments.
+        guard Set(old.keys) == Set(latest.keys) else { return previous }
+        let changed = after.allItems.filter { old[$0.name]?.position != $0.position }
+        guard !changed.isEmpty else { return previous }
+        var members = Dictionary(uniqueKeysWithValues: previous.members.map { ($0.identity, $0.zoneID) })
+        // Check the identity of every resolvable item, not just changed names:
+        // same-name replacement and hard-link ambiguity must fail closed.
+        for item in after.allItems {
+            let actual = try? identify(item.name)
+            guard actual == identities[item.name] else {
+                throw PersistentMembershipError.conflict(["Desktop identity changed: \(item.name)"])
+            }
+        }
+        for item in changed {
+            guard let identity = identities[item.name] else { return previous }
+            let point = CGPoint(x: item.position[0], y: item.position[1])
+            let targets = zones.filter { FileZoneGeometry(zone: $0).rect.contains(point) }
+            guard targets.count <= 1, targets.first?.collapsed != true else { return previous }
+            if let target = targets.first {
+                members[identity] = target.id
+            } else {
+                // A genuinely moved icon is now outside all visible zones.
+                // Preserve an assignment belonging to a disconnected display.
+                if let assigned = members[identity], zones.contains(where: { $0.id == assigned }) {
+                    members.removeValue(forKey: identity)
+                }
+            }
+        }
+        let document = PersistentZoneDocument(version: 1, members: members.map {
+            PersistentZoneMember(identity: $0.key, zoneID: $0.value)
+        })
+        guard valid(document) else { throw PersistentMembershipError.invalidDocument }
+        return document
     }
 
     func synchronizeVisible(_ snapshot: FileMembershipSnapshot) throws {

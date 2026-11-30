@@ -18,3 +18,7 @@ Keep the current safe default. Do not silently write system settings or add a ba
 - Finder preference reference: https://macos.readthedocs.io/en/latest/api.html
 
 The external experiments are evidence of possible behavior on one tested machine, not results from this project; no code was copied from them.
+
+## Additional comparison
+- [Mica](https://github.com/Vedant-29/mica) also reports using WindowManager settings rather than covering wallpaper. This is corroborating implementation evidence, not a documented transient API or a guarantee of crash recovery.
+- QuietDesk's own experiment reports approximately two seconds for hiding, and Show Desktop can reveal items despite the setting. Native Quick Hide still requires measuring preference propagation, hidden-state gesture delivery and external-change behavior on a Mac. The app must not silently overwrite an externally changed preference or claim live restoration is guaranteed.
