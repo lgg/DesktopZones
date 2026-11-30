@@ -531,10 +531,14 @@ final class FileArrangementExecutor {
         }
         // Never automatically roll back by name inside AppleScript: a file may
         // have been replaced mid-operation. The journal allows verified recovery.
-        let script = NSAppleScript(source: Self.appleScript(items: items, expectedURLs: before.urls, metrics: before.metrics))
+        let changesCoordinates = items.contains { $0.originalPosition != $0.targetPosition }
+        var script: NSAppleScript?
         var errorInfo: NSDictionary?
-        guard let script, script.compileAndReturnError(&errorInfo) else {
-            throw FileOrganizationError.finder(message: errorInfo?[NSAppleScript.errorMessage] as? String ?? "Could not compile Finder operation.", number: errorInfo?[NSAppleScript.errorNumber] as? Int)
+        if changesCoordinates {
+            script = NSAppleScript(source: Self.appleScript(items: items, expectedURLs: before.urls, metrics: before.metrics))
+            guard let script, script.compileAndReturnError(&errorInfo) else {
+                throw FileOrganizationError.finder(message: errorInfo?[NSAppleScript.errorMessage] as? String ?? "Could not compile Finder operation.", number: errorInfo?[NSAppleScript.errorNumber] as? Int)
+            }
         }
         try authorizeWrite()
         try checkedTopology(topology)
@@ -544,10 +548,10 @@ final class FileArrangementExecutor {
         }
         // Group-only transactions do not need a Finder write or sorting check.
         let observed: [FinderDesktopEntry]
-        if items.allSatisfy({ $0.originalPosition == $0.targetPosition }) {
+        if !changesCoordinates {
             observed = before.entries.filter { before.urls[$0.name] != nil }
         } else {
-            guard let descriptor = script.executeAndReturnError(&errorInfo) else {
+            guard let script, let descriptor = script.executeAndReturnError(&errorInfo) else {
                 let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
                 let number = errorInfo?[NSAppleScript.errorNumber] as? Int
                 throw FileOrganizationError.finder(message: message, number: number)
@@ -558,8 +562,11 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.finder(message: "Finder restarted during coordinate writes.", number: nil)
         }
         guard observed.count == items.count,
-              Set(observed.map(\.name)).count == observed.count,
-              items.allSatisfy({ item in observed.contains { $0.name == item.name && $0.position == item.targetPosition } }) else {
+              FileMembershipSnapshot.unambiguousNames(observed.map(\.name)) else {
+            throw FileOrganizationError.malformedFinderResult
+        }
+        let observedPositions = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
+        guard items.allSatisfy({ observedPositions[$0.name] == $0.targetPosition }) else {
             throw FileOrganizationError.malformedFinderResult
         }
         let final = try FinderMembershipService().scan(zones: [])

@@ -1,12 +1,24 @@
 import AppKit
 
 @MainActor
+private final class OrganizationReportWindow: NSWindow {
+    var onClose: (() -> Void)?
+
+    override func close() {
+        let callback = onClose
+        onClose = nil
+        super.close()
+        callback?()
+    }
+}
+
+@MainActor
 final class FileOrganizationController {
     private let settings: FileOrganizationSettings
     private let membershipService = FinderMembershipService()
     private let executor = FileArrangementExecutor()
     private let persistentGroups = PersistentMembershipStore()
-    private var reportWindows: [NSWindow] = []
+    private var reportWindows: [String: NSWindow] = [:]
     private var resizeReflowSession: ResizeReflowSession?
     private var performingOperation = false
     var currentZones: (() -> [Zone]?)?
@@ -135,6 +147,8 @@ final class FileOrganizationController {
         defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
         let snapshot = try requireEnabledScan(zones: zones)
         try ensureCurrent(zones)
+        guard NSEvent.pressedMouseButtons == 0,
+              NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
         try persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot)
     }
 
@@ -142,8 +156,7 @@ final class FileOrganizationController {
         perform {
             let baseline = try persistentGroups.captureBaseline()
             let snapshot = try requireEnabledScan(zones: zones)
-            let expected = try PersistentMembershipStore.identities(names: snapshot.memberships.flatMap(\.items).map(\.name), identify: persistentGroups.identity(for:))
-            guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
+            let expected = try persistentGroups.captureIdentities(snapshot)
             let count = snapshot.memberships.reduce(0) { $0 + $1.items.count }
             let alert = NSAlert()
             alert.messageText = "Save \(count) current group memberships?"
@@ -156,7 +169,7 @@ final class FileOrganizationController {
             guard latest == snapshot else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
             try PersistentMembershipStore.verify(expected, identify: persistentGroups.identity(for:))
             try ensureCurrent(zones)
-            let saved = try persistentGroups.capture(latest, expectedBaseline: baseline)
+            let saved = try persistentGroups.capture(latest, expectedBaseline: baseline, expectedIdentities: expected)
             showReport(title: L10n.text("Saved Groups"), text: "Saved \(saved) file identities. No files or icons moved.")
             onStateChanged?()
         }
@@ -519,7 +532,10 @@ final class FileOrganizationController {
     }
 
     private func showReport(title: String, text: String) {
-        let window = NSWindow(
+        // Keep only one report per title, and release closed reports promptly.
+        reportWindows = reportWindows.filter { $0.value.isVisible }
+        if let previous = reportWindows.removeValue(forKey: title) { previous.close() }
+        let window = OrganizationReportWindow(
             contentRect: NSRect(x: 0, y: 0, width: 700, height: 620),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
@@ -556,7 +572,10 @@ final class FileOrganizationController {
         window.contentView = scrollView
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        reportWindows.append(window)
-        reportWindows.removeAll { !$0.isVisible }
+        reportWindows[title] = window
+        window.onClose = { [weak self, weak window] in
+            guard let self, let window, self.reportWindows[title] === window else { return }
+            self.reportWindows.removeValue(forKey: title)
+        }
     }
 }

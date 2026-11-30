@@ -233,12 +233,41 @@ final class PersistentMembershipStore {
         }
     }
 
-    func capture(_ snapshot: FileMembershipSnapshot, expectedBaseline: Data?) throws -> Int {
+    /// Capture all identifiable visible objects, including outside icons
+    /// whose identity controls removal of a prior visible-zone assignment.
+    func captureIdentities(_ snapshot: FileMembershipSnapshot) throws -> [String: DesktopFileIdentity] {
+        guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
+        let required = Set(snapshot.memberships.flatMap(\.items).map(\.name))
+        var identities: [String: DesktopFileIdentity] = [:]
+        for item in snapshot.allItems {
+            if item.isDirectDesktopItem, let identity = try? identity(for: item.name) {
+                identities[item.name] = identity
+            } else if required.contains(item.name) {
+                throw PersistentMembershipError.unavailable(item.name)
+            }
+        }
+        guard Set(identities.values).count == identities.count else { throw PersistentMembershipError.invalidDocument }
+        return identities
+    }
+
+    func capture(_ snapshot: FileMembershipSnapshot, expectedBaseline: Data?,
+                 expectedIdentities: [String: DesktopFileIdentity]? = nil) throws -> Int {
         guard try stateBytes() == expectedBaseline else {
             throw PersistentMembershipError.conflict(["Saved groups changed after confirmation was opened."])
         }
         let previous = try expectedBaseline.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
-        let document = try Self.mergeVisible(previous: previous, snapshot: snapshot, identify: identity(for:))
+        let captured = try captureIdentities(snapshot)
+        if let expectedIdentities, captured != expectedIdentities {
+            throw PersistentMembershipError.conflict(["Desktop identities changed after group capture preview."])
+        }
+        let document = try Self.mergeVisible(previous: previous, snapshot: snapshot) { name in
+            guard let identity = captured[name] else { throw PersistentMembershipError.unavailable(name) }
+            return identity
+        }
+        guard try captureIdentities(snapshot) == captured else {
+            throw PersistentMembershipError.conflict(["Desktop identities changed during group capture."])
+        }
+        try requireBaseline(expectedBaseline)
         if expectedBaseline != nil, Set(previous.members) == Set(document.members) { return document.members.count }
         try write(document, replacing: expectedBaseline, backup: true)
         return document.members.count

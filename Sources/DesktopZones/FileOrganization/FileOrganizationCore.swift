@@ -405,11 +405,14 @@ final class FinderMembershipService {
 
     static func selectedNames(urls: [String], items: [FinderDesktopEntry]) -> Set<String>? {
         guard !urls.isEmpty, Set(urls).count == urls.count else { return nil }
+        var byURL: [String: String] = [:]
+        for item in items where item.isDirectDesktopItem {
+            guard let url = item.finderURL else { continue }
+            guard byURL.updateValue(item.name, forKey: url) == nil else { return nil }
+        }
         var names = Set<String>()
         for url in urls {
-            let matching = items.filter { $0.isDirectDesktopItem && $0.finderURL == url }
-            guard matching.count == 1, let item = matching.first,
-                  names.insert(item.name).inserted else { return nil }
+            guard let name = byURL[url], names.insert(name).inserted else { return nil }
         }
         return names
     }
