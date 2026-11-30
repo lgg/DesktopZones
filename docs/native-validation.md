@@ -95,3 +95,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify oriented JPEG, PNG and single/multi-frame HEIC/TIFF sources, and compare blur on Retina/non-Retina and downsampled screens. Multi-frame sources must refuse the static Quick Hide cover unless the explicitly chosen solid fallback is used. Measure source decoding and CoreImage memory on large images; no runtime claim yet.
 
 - Verify the Cancel Finder Operation menu appears during native drag and auto-rule reads without cancelling the initiating read. Check rapid gesture completion, permission loss and topology changes while a read drains. Replace a same-name Desktop item during native group preparation and verify saved membership is not changed.
+
+- Save groups on two non-overlapping zones, collapse one, then restore: only the expanded group may move, collapsed icons remain obstacles, and both saved memberships remain. A collapsed member obstructing the expanded target must still block the operation. Empty restore/arrange must preserve existing Undo.

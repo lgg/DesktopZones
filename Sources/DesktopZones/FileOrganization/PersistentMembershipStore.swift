@@ -531,7 +531,10 @@ final class PersistentMembershipStore {
         guard Set(geometries.map(\.id)).count == geometries.count else {
             throw PersistentMembershipError.invalidDocument
         }
-        let zoneIDs = Set(geometries.map(\.id))
+        // A saved group on a collapsed zone is not a request to move
+        // hidden icons. Keep its membership intact and its current icons
+        // as obstacles; expanded groups can still be restored independently.
+        let zoneIDs = Set(geometries.filter { !$0.isCollapsed }.map(\.id))
         let assignments = Dictionary(uniqueKeysWithValues: document.members.map { ($0.identity, $0.zoneID) })
         let items = observed.memberships.flatMap(\.items) + observed.outsideItems
         var assigned: [String: [FinderDesktopEntry]] = [:]

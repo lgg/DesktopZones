@@ -163,3 +163,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Background operation lifecycle
 - Native drag and automatic organization publish busy/idle changes through a presentation-only callback, avoiding cancellation of the originating gesture. Native drag completion notifies the application after its task actually drains; deferred topology restoration is revisited only when there is no active gesture. Native membership publication repeats identity and exact group-baseline checks after constructing the new document. Static review only.
+
+### Independent saved-group restore
+- Restoring saved groups skips collapsed and disconnected zones without modifying their membership; currently present skipped icons remain collision obstacles. Expanded groups can be restored independently. Empty arrangements/restores show a no-op report instead of a misleading zero-item confirmation and executor error, and restore reports include the omitted member count. Added synthetic regression sources for collapsed and mixed-zone restores. Generic Arrange continues to refuse populated collapsed zones rather than silently changing its scope.

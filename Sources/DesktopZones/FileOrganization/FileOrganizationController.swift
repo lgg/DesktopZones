@@ -119,6 +119,10 @@ final class FileOrganizationController {
             guard preview.warnings.isEmpty else {
                 throw FileOrganizationError.unsafePreview(preview.warnings)
             }
+            guard !preview.moves.isEmpty else {
+                showReport(title: L10n.text("Zone Arrangement Result"), text: L10n.text("No icons to arrange. Undo is unchanged."))
+                return
+            }
             let expected = try identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Arrange \(preview.moves.count) Finder icons in Zones?"
@@ -222,10 +226,17 @@ final class FileOrganizationController {
                 zones: zones, identify: persistentGroups.identity(for:))
             let preview = FileArrangementPlanner.plan(snapshot, groupByType: settings.groupByType)
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
+            let unavailableCount = document.members.count - preview.moves.count
+            let skipped = L10n.text("Saved members not included in this restore: ") + String(unavailableCount)
+            guard !preview.moves.isEmpty else {
+                showReport(title: L10n.text("Restored Groups"),
+                    text: L10n.text("No available saved members in expanded connected zones. Undo and saved groups are unchanged.") + "\n" + skipped)
+                return
+            }
             let expected = try identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Restore \(preview.moves.count) saved group members?"
-            alert.informativeText = L10n.text("Only currently available, positively identified members will be arranged. Missing files stay recorded. Files are not moved or renamed.\n\n") + String(preview.report.prefix(2800))
+            alert.informativeText = L10n.text("Only available, positively identified members of expanded connected zones will be arranged. Missing files and collapsed or disconnected groups stay recorded. Files are not moved or renamed.\n\n") + skipped + "\n\n" + String(preview.report.prefix(2800))
             alert.addButton(withTitle: L10n.text("Restore Groups"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -244,7 +255,7 @@ final class FileOrganizationController {
                 try self.ensureCurrent(zones)
                 try self.persistentGroups.requireBaseline(groupBaseline)
             }
-            showReport(title: L10n.text("Restored Groups"), text: result.report)
+            showReport(title: L10n.text("Restored Groups"), text: result.report + "\n\n" + skipped)
             onStateChanged?()
         }
     }

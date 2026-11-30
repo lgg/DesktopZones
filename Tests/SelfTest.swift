@@ -238,6 +238,32 @@ enum DesktopZonesSelfTest {
         let restored = try PersistentMembershipStore.retarget(document: saved, observed: observed,
             zones: [defaultZone]) { _ in identity }
         require(restored.memberships[0].items == [renamed], "saved group follows stable identity after rename")
+        var collapsedSavedZone = defaultZone
+        collapsedSavedZone.collapsed = true
+        let collapsedRestore = try PersistentMembershipStore.retarget(document: saved, observed: observed,
+            zones: [collapsedSavedZone]) { _ in identity }
+        require(collapsedRestore.isComplete && collapsedRestore.memberships[0].items.isEmpty &&
+            collapsedRestore.outsideItems == [renamed], "collapsed group members remain untouched obstacles")
+        require(FileArrangementPlanner.plan(collapsedRestore).moves.isEmpty, "no coordinate moves into a collapsed saved group")
+        var otherZone = defaultZone
+        otherZone.id = "expanded-other"
+        otherZone.x = 0
+        otherZone.y = 0
+        otherZone.width = 300
+        otherZone.height = 300
+        let otherIdentity = DesktopFileIdentity(volume: "test-volume", inode: 987, created: identity.created)
+        let otherItem = FinderDesktopEntry(name: "other.txt", position: [500, 500])
+        let hiddenItem = FinderDesktopEntry(name: renamed.name, position: [Int(defaultZone.x + 50), Int(defaultZone.y + 50)])
+        let combinedDocument = PersistentZoneDocument(version: 1, members: saved.members + [
+            PersistentZoneMember(identity: otherIdentity, zoneID: otherZone.id)
+        ])
+        let combinedObserved = FileMembershipSnapshot(finderItemCount: 2, memberships: [],
+            outsideItems: [hiddenItem, otherItem], failures: [])
+        let combinedRestore = try PersistentMembershipStore.retarget(document: combinedDocument, observed: combinedObserved,
+            zones: [collapsedSavedZone, otherZone]) { $0 == otherItem.name ? otherIdentity : identity }
+        let combinedPlan = FileArrangementPlanner.plan(combinedRestore)
+        require(combinedPlan.warnings.isEmpty && combinedPlan.moves.map(\.name) == [otherItem.name] &&
+            combinedRestore.outsideItems == [hiddenItem], "expanded group can restore independently of collapsed group")
         let unavailable = try PersistentMembershipStore.retarget(document: saved, observed: observed,
             zones: []) { _ in identity }
         require(unavailable.isComplete && unavailable.outsideItems == [renamed], "unavailable saved zone leaves icon untouched")
