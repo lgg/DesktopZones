@@ -9,6 +9,7 @@ final class DesktopDragObserver {
     private var localMonitor: Any?
     private var startPoint: CGPoint?
     private var checkedSource = false
+    private var sourceWasDesktopIcon = false
     private var baseline: NativeDragBaseline?
     private var pending: DispatchWorkItem?
     private var generation = 0
@@ -52,6 +53,7 @@ final class DesktopDragObserver {
     private func reset() {
         startPoint = nil
         checkedSource = false
+        sourceWasDesktopIcon = false
         baseline = nil
     }
 
@@ -64,20 +66,24 @@ final class DesktopDragObserver {
             return
         }
         // Avoid remapping display/zone geometry on every mouseDragged event.
-        if event.type == .leftMouseDragged, checkedSource { return }
+        if event.type == .leftMouseDragged, checkedSource || startPoint == nil { return }
         guard canObserve?() == true,
               let point = event.cgEvent?.location else { cancelPending(); return }
         switch event.type {
         case .leftMouseDown:
             cancelPending()
-            // Finder may receive focus after the mouse down; verify on first drag.
+            // Establish the original hit before Finder can move the drag
+            // image. Finder focus itself is checked at the drag threshold.
+            guard event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
+            sourceWasDesktopIcon = FinderDesktopHit.at(point)?.isDesktopIcon == true
+            guard sourceWasDesktopIcon else { return }
             startPoint = point
         case .leftMouseDragged:
             guard let startPoint, !checkedSource,
                   hypot(point.x - startPoint.x, point.y - startPoint.y) >= 8 else { return }
             checkedSource = true
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
-            guard FinderDesktopHit.at(startPoint)?.isDesktopIcon == true,
+            guard sourceWasDesktopIcon,
                   event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
             baseline = onBeginDesktopDrag?()
         case .leftMouseUp:
@@ -92,8 +98,10 @@ final class DesktopDragObserver {
                 MainActor.assumeIsolated {
                     guard let self, self.generation == token else { return }
                     self.pending = nil
-                    guard AXIsProcessTrusted(), self.canObserve?() == true,
-                          NSEvent.pressedMouseButtons == 0 else { return }
+                    guard AXIsProcessTrusted() else { self.stop(); self.onInvalidated?(); return }
+                    guard self.canObserve?() == true,
+                          NSEvent.pressedMouseButtons == 0,
+                          NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
                     self.onDesktopDrag?(baseline)
                 }
             }

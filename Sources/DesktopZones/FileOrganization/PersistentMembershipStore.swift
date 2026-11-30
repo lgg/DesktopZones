@@ -159,7 +159,7 @@ final class PersistentMembershipStore {
 
     func requireTransitionSource(_ transition: PersistentGroupTransition) throws {
         guard try stateBytes() == transition.before else {
-            throw PersistentMembershipError.conflict(["Saved groups changed; no coordinate transaction was started."])
+            throw PersistentMembershipError.conflict(["Saved groups do not match the recorded transaction endpoint."])
         }
     }
 

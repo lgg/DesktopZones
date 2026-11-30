@@ -51,3 +51,5 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 - Recheck group endpoints before retiring the transaction journal; revalidate journal and Undo provenance after group writes.
 - Protect managed state paths even when symlinked; reject symlinked instance locks, validate lock descriptors, and close watcher/lock descriptors on exec.
 - Added source regressions for protected export destinations and instance-lock symlinks. No builds or tests executed.
+
+- Capture the original desktop icon hit at mouse-down (before the drag image can change); require Finder to remain frontmost at deferred completion. This is source-level gating; actual AX/event delivery and latency are still unverified.
