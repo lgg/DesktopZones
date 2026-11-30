@@ -8,6 +8,7 @@ self_test="$project_dir/.build/desktop-zones-self-test"
 
 mkdir -p "$project_dir/.build"
 swiftc \
+    -swift-version 6 \
     -parse-as-library \
     "$project_dir/Sources/DesktopZones/Appearance/AppearanceSettings.swift" \
     "$project_dir/Sources/DesktopZones/Appearance/WallpaperGlassParameters.swift" \

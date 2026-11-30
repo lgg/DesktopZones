@@ -7,6 +7,7 @@ final class LayoutStore {
     private(set) var nextOffset = 0
 
     private let storageURL: URL
+    private let readOnly: Bool
     private var viewport: CGSize
     private var displayViewports: [String: CGSize] = [:]
     private var primaryDisplayID: String?
@@ -15,8 +16,10 @@ final class LayoutStore {
     private(set) var lastPersistenceError: String?
     private var lastSavedData: Data?
 
-    init(storageURL: URL = LayoutStore.defaultStorageURL, viewport: CGSize) {
+    init(storageURL: URL = LayoutStore.defaultStorageURL, viewport: CGSize, readOnly: Bool = false) {
         self.storageURL = storageURL
+        self.readOnly = readOnly
+        self.writesBlocked = readOnly
         self.viewport = viewport
         self.zones = Self.freshDefaults(in: viewport)
         load()
@@ -265,7 +268,7 @@ final class LayoutStore {
             lastSavedData = data
         } catch {
             NSLog("Desktop Zones could not load layout: \(error.localizedDescription)")
-            writesBlocked = !backupInvalidLayout()
+            writesBlocked = readOnly || !backupInvalidLayout()
             if writesBlocked { lastPersistenceError = error.localizedDescription }
             zones = Self.freshDefaults(in: viewport)
             save()

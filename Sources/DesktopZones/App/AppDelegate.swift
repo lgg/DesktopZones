@@ -43,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         let viewport = DisplayIdentity.primary?.frame.size ?? CGSize(width: 1440, height: 900)
-        let store = LayoutStore(viewport: viewport)
+        let acceptance = Self.acceptanceCommand(arguments: ProcessInfo.processInfo.arguments)
+        let store = LayoutStore(viewport: viewport, readOnly: acceptance != nil)
         DisplayIdentity.refresh(store)
         let fileOrganizationSettings = FileOrganizationSettings()
         self.store = store
@@ -789,21 +790,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applicationObservers.removeAll()
     }
 
+    private static let acceptanceCommands = [
+        "--preview-scan-and-quit", "--preview-plan-and-quit", "--preview-arrange-and-quit",
+        "--preview-undo-and-quit", "--preview-resize-matrix-and-quit"
+    ]
+
+    private static func acceptanceCommand(arguments: [String]) -> String? {
+        acceptanceCommands.first(where: arguments.contains)
+    }
+
     private func runPreviewAcceptanceCommand(
         zones: [Zone],
         viewport: CGSize,
         settings: FileOrganizationSettings
     ) -> Bool {
-        guard settings.isAvailable else { return false }
         let arguments = ProcessInfo.processInfo.arguments
-        let commands = [
-            "--preview-scan-and-quit",
-            "--preview-plan-and-quit",
-            "--preview-arrange-and-quit",
-            "--preview-undo-and-quit",
-            "--preview-resize-matrix-and-quit",
-        ]
-        guard let command = commands.first(where: arguments.contains) else { return false }
+        guard let command = Self.acceptanceCommand(arguments: arguments) else { return false }
+        let selected = Self.acceptanceCommands.filter(arguments.contains)
+        guard settings.isAvailable, selected.count == 1 else {
+            try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: unsupported or ambiguous acceptance command")
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+            return true
+        }
+        let writes = command == "--preview-arrange-and-quit" || command == "--preview-undo-and-quit"
+        guard !writes || arguments.contains("--allow-finder-coordinate-writes") else {
+            try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: explicit --allow-finder-coordinate-writes is required")
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+            return true
+        }
         guard NSScreen.screens.count == 1 else {
             try? writePreviewAcceptanceReport(command: command, text: "BLOCKED: Finder coordinates require one display")
             DispatchQueue.main.async { NSApp.terminate(nil) }
@@ -832,7 +846,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     snapshot,
                     groupByType: settings.groupByType
                 )
-                report = preview.report + "\n\n" + (try executor.apply(preview)).report
+                let identityStore = PersistentMembershipStore()
+                let expected = try PersistentMembershipStore.identities(names: preview.moves.map(\.name), identify: identityStore.identity(for:))
+                report = preview.report + "\n\n" + (try executor.apply(preview, expectedIdentities: expected)).report
             case "--preview-undo-and-quit":
                 report = try executor.undo().report
             case "--preview-resize-matrix-and-quit":

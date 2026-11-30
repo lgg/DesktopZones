@@ -364,6 +364,7 @@ enum DesktopZonesSelfTest {
         try testPersistence()
         try testCorruptLayoutFallback()
         try testFutureLayoutPreserved()
+        try testReadOnlyLayout()
         testAppearancePersistence()
         testFileOrganizationCore()
         try testAdaptiveGridAndResizeReflow()
@@ -383,6 +384,25 @@ enum DesktopZonesSelfTest {
             let second = LayoutStore(storageURL: url, viewport: viewport)
             require(second.zones.count == 2, "zone count persistence")
             require(second.zones == first.zones, "layout value persistence")
+        }
+    }
+
+    @MainActor
+    private static func testReadOnlyLayout() throws {
+        try withTemporaryLayout { url in
+            let viewport = CGSize(width: 1200, height: 800)
+            let store = LayoutStore(storageURL: url, viewport: viewport, readOnly: true)
+            store.updateDisplays(["main": viewport], primary: "main")
+            store.flushSave()
+            require(!FileManager.default.fileExists(atPath: url.path), "read-only startup never creates layout")
+            let corrupt = Data("corrupt".utf8)
+            try corrupt.write(to: url)
+            let loaded = LayoutStore(storageURL: url, viewport: viewport, readOnly: true)
+            loaded.flushSave()
+            let persisted = try Data(contentsOf: url)
+            require(persisted == corrupt, "read-only corrupt data unchanged")
+            let files = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+            require(files.count == 1, "read-only inspection makes no backup")
         }
     }
 

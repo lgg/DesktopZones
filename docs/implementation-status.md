@@ -128,3 +128,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Twenty-fifth source pass — snapshot and zone conflict audit
 - Complete snapshot invariant (count, distinct names and zone IDs, positions, failures) enforced by planner, capture, recovery and reflow. Reject overlapping target zones, impossible grids, incomplete resize scans and stale reflow previews. Native drag group synchronization preserves saved assignments for disconnected zones rather than treating all outside icons as unassigned. Added source regressions, not executed.
+
+## Twenty-sixth source pass — CLI and test build parity
+- Fixed outdated acceptance CLI apply call after identity API change. Acceptance commands require a single recognized command; writes require an extra explicit opt-in flag. Read-only layout initialization avoids migration, corruption backup and default-file writes for all acceptance commands. Self-test compiler now explicitly uses Swift 6, matching package language mode. Source assertions added; not executed.
