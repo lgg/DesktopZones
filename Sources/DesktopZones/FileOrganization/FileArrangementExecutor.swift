@@ -63,6 +63,16 @@ final class FileArrangementExecutor {
             )
         }
         guard !items.isEmpty else { throw FileOrganizationError.noMoves }
+        guard Set(items.map(\.name)).count == items.count,
+              items.allSatisfy({ !$0.name.isEmpty && $0.originalPosition.count == 2 && $0.targetPosition.count == 2 }) else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+        // Keep the preceding verified undo instead of silently replacing the
+        // only recovery snapshot on the next attempted arrangement.
+        if fileManager.fileExists(atPath: undoURL.path) {
+            let previous = undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-undo.previous-\(UUID().uuidString).json")
+            try fileManager.copyItem(at: undoURL, to: previous)
+        }
         try saveUndo(FileArrangementUndoDocument(
             version: FileArrangementUndoDocument.currentVersion,
             createdAt: ISO8601DateFormatter().string(from: Date()),
@@ -91,6 +101,9 @@ final class FileArrangementExecutor {
             document: document,
             observed: snapshot.outsideItems
         )
+        guard snapshot.failures.isEmpty else {
+            throw FileOrganizationError.unsafePreview(snapshot.failures)
+        }
         guard issues.isEmpty else {
             let archive = try? quarantineUndoSnapshot()
             throw FileOrganizationError.staleUndoSnapshot(

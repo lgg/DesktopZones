@@ -34,3 +34,9 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Guard malformed/duplicate entries in resize reflow instead of triggering Dictionary precondition.
 - Added source tests for rename and replacement-file identity behavior.
 - Automatic background sorting, cross-display Finder mapping, native drag-to-group, real Quick Hide validation, full preferences/polish and final audit still pending.
+
+## Fifth source pass — static hardening only
+- File identity uses persistent filesystem volume UUID instead of transient device number; missing volume identity fails closed.
+- Revalidate saved-group preview after confirmation; block stale or changed inputs. Retain the previous undo snapshot before replacing it and reject partial Finder scans during undo.
+- Restore temporary Quick Hide covers before relevant editing and Finder commands.
+- No macOS build or test run performed; native behavior and SDK compatibility remain unverified. Older upstream builds ignore new optional layout fields: do not run the old build against this fork's layout without a backup.

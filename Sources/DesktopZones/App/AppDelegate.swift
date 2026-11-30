@@ -112,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Finder coordinates are not yet normalized across displays. Do not write a
     // potentially incorrect layout while more than one display is connected.
     private func organizationZones(showAlert: Bool = true) -> [Zone]? {
+        quickHide?.restore()
         guard NSScreen.screens.count == 1, let screen = DisplayIdentity.primary,
               let id = DisplayIdentity.id(for: screen), let store else {
             if showAlert {
@@ -162,6 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func resetLayout() {
+        quickHide?.restore()
         let alert = NSAlert()
         alert.messageText = "Reset all zone layouts?"
         alert.informativeText = "This also removes zones belonging to disconnected displays. Files remain unchanged."
@@ -182,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func importLayout() {
+        quickHide?.restore()
         guard let store else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
@@ -201,10 +204,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showAppearance() {
+        quickHide?.restore()
         appearancePanelController?.show()
     }
 
     @objc func refreshWallpaper() {
+        quickHide?.restore()
         overlayCoordinator?.refreshWallpaper()
     }
 

@@ -107,7 +107,16 @@ final class FileOrganizationController {
             alert.addButton(withTitle: "Restore Groups")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            let result = try executor.apply(preview)
+            // Revalidate identities and geometry-derived plan after the modal
+            // confirmation. A same-name replacement must not receive the old assignment.
+            let latest = try requireEnabledScan(zones: [])
+            let refreshed = try PersistentMembershipStore.retarget(document: document, observed: latest,
+                zones: zones, identify: persistentGroups.identity(for:))
+            let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
+            guard refreshedPreview == preview else {
+                throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
+            }
+            let result = try executor.apply(refreshedPreview)
             showReport(title: "Restored Groups", text: result.report)
             onStateChanged?()
         }

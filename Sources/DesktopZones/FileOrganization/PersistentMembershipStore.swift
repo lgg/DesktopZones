@@ -6,7 +6,7 @@ import CoreGraphics
 /// as an old member. Only real files resolvable in the user's Desktop folder
 /// are supported; virtual Finder items and ambiguous identities fail closed.
 struct DesktopFileIdentity: Codable, Hashable, Sendable {
-    let volume: UInt64
+    let volume: String
     let inode: UInt64
     let created: Date
 }
@@ -58,12 +58,12 @@ final class PersistentMembershipStore {
         }
         let item = desktop.appendingPathComponent(name, isDirectory: false)
         guard let attrs = try? fileManager.attributesOfItem(atPath: item.path),
-              let volume = attrs[.systemNumber] as? NSNumber,
+              let volume = try? item.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
               let inode = attrs[.systemFileNumber] as? NSNumber,
               let created = attrs[.creationDate] as? Date else {
             throw PersistentMembershipError.unavailable(name)
         }
-        return DesktopFileIdentity(volume: volume.uint64Value, inode: inode.uint64Value, created: created)
+        return DesktopFileIdentity(volume: volume, inode: inode.uint64Value, created: created)
     }
 
     func capture(_ snapshot: FileMembershipSnapshot) throws -> Int {
@@ -84,7 +84,7 @@ final class PersistentMembershipStore {
     static func valid(_ document: PersistentZoneDocument) -> Bool {
         document.version == 1
             && Set(document.members.map(\.identity)).count == document.members.count
-            && document.members.allSatisfy { !$0.zoneID.isEmpty }
+            && document.members.allSatisfy { !$0.zoneID.isEmpty && !$0.identity.volume.isEmpty }
     }
 
     static func makeDocument(snapshot: FileMembershipSnapshot,
