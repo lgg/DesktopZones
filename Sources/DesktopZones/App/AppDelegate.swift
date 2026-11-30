@@ -460,6 +460,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let topology = DisplayIdentity.topology
         let screens = topology?.screens ?? []
         let nativeHide = NativeHidePreferenceSnapshot.readForDiagnostics()
+        let nativeWindows = NativeHideEvidencePolicy.readForDiagnostics()
+        let nativeJournal = NativeHideJournalStore()
+        let nativeJournalStatus: String
+        do {
+            if let pending = try nativeJournal.read() {
+                switch pending.intent.recoveryDecision(observed: nativeHide) {
+                case .noWriteNeeded: nativeJournalStatus = "original preference present; journal retained"
+                case .explicitRestoreCandidate: nativeJournalStatus = "manual restore candidate; journal retained"
+                case .conflict: nativeJournalStatus = "conflict; journal retained"
+                }
+            } else { nativeJournalStatus = "none" }
+        } catch { nativeJournalStatus = "invalid or unreadable; retained" }
         let lines = [
             "Desktop Zones diagnostic summary (no file names, paths or display UUIDs)",
             "macOS: " + ProcessInfo.processInfo.operatingSystemVersionString,
@@ -470,6 +482,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "WindowManager hide preference (any host / current host / effective): " +
                 [nativeHide.anyHost.rawValue, nativeHide.currentHost.rawValue, nativeHide.effective.rawValue].joined(separator: " / "),
             "Native preference preparation: " + nativeHide.preparation.rawValue + " (not visibility evidence)",
+            "Native hide journal: " + nativeJournalStatus,
+            "Native desktop window evidence (heuristic): " + (nativeWindows?.map(\.rawValue).joined(separator: " / ") ?? "unavailable"),
+            "All displays have cover candidates: " + (nativeWindows.map(NativeHideEvidencePolicy.allCovered) == true ? "yes (unverified)" : "no / unknown"),
             "Last Quick Hide failure: " + (quickHide?.lastFailure?.rawValue ?? "none"),
             "Global shortcut: " + (quickHotKey.enabled ? general.shortcut.displayName : "disabled"),
             "Finder integration: " + (fileOrganizationController?.isEnabled == true ? "enabled" : "disabled"),

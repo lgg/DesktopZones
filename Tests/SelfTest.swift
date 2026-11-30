@@ -14,6 +14,7 @@ enum DesktopZonesSelfTest {
         require(readGate.acquire(), "slot reusable after actual completion")
         readGate.release()
         try testNativeHideRecoveryPolicy()
+        try testNativeHideEvidenceAndJournal()
         try testDirectoryEntrySignatures()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
@@ -1124,6 +1125,56 @@ enum DesktopZonesSelfTest {
         let malformed = NativeHidePreferenceSnapshot(anyHost: .unsupported, currentHost: .absent, effective: .shown)
         require(malformed.preparation == .unsupported, "non-boolean preference blocks preparation")
         require(NativeHidePreferenceValue.decode(nil) == .absent, "missing preference differs from false")
+    }
+
+    private static func testNativeHideEvidenceAndJournal() throws {
+        let left = CGRect(x: -1200, y: 0, width: 1200, height: 800)
+        let right = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let finderLeft = NativeHideWindowEvidence(role: .finderDesktop, frame: left, alpha: 1)
+        let finderRight = NativeHideWindowEvidence(role: .finderDesktop, frame: right, alpha: 1)
+        let coverLeft = NativeHideWindowEvidence(role: .windowManagerCandidate, frame: left, alpha: 1)
+        let coverRight = NativeHideWindowEvidence(role: .windowManagerCandidate, frame: right, alpha: 1)
+        let reveal = NativeHideWindowEvidence(role: .dockRevealCandidate, frame: right, alpha: 1)
+        let partial = NativeHideWindowEvidence(role: .windowManagerCandidate, frame: right.insetBy(dx: 20, dy: 20), alpha: 1)
+        let transparent = NativeHideWindowEvidence(role: .windowManagerCandidate, frame: right, alpha: 0.5)
+        require(NativeHideEvidencePolicy.classify(display: left, windows: [coverLeft, finderLeft]) == .coverCandidate,
+            "ordered covering candidate on negative-origin screen")
+        require(NativeHideEvidencePolicy.classify(display: right, windows: [finderRight, coverRight]) == .finderInFront,
+            "candidate behind Finder is not hidden evidence")
+        require(NativeHideEvidencePolicy.classify(display: right, windows: [coverRight, reveal, finderRight]) == .revealCandidate,
+            "possible Show Desktop reveal overrides covering candidate")
+        require(NativeHideEvidencePolicy.classify(display: right, windows: [partial, finderRight]) == .inconclusive,
+            "partial window does not cover display")
+        require(NativeHideEvidencePolicy.classify(display: right, windows: [transparent, finderRight]) == .inconclusive,
+            "translucent window is inconclusive")
+        require(NativeHideEvidencePolicy.classify(display: right, windows: [coverRight]) == .inconclusive,
+            "missing Finder window is not hiding evidence")
+        require(!NativeHideEvidencePolicy.allCovered([.coverCandidate, .revealCandidate]) &&
+            !NativeHideEvidencePolicy.allCovered([]), "all connected displays require candidate evidence")
+
+        try withTemporaryLayout { url in
+            let journal = NativeHideJournalStore(url: url)
+            let original = NativeHidePreferenceSnapshot(anyHost: .absent, currentHost: .absent, effective: .absent)
+            var current = original
+            let pending = try journal.prepare(original: original) { current }
+            let loaded = try journal.read()
+            require(loaded == pending && journal.hasPending, "exact native hide intent persisted")
+            do { _ = try journal.prepare(original: original) { current }; require(false, "second intent refused") }
+            catch {}
+            current = pending.intent.expectedHidden
+            do { try journal.retireAfterManualRestoration(pending) { current }; require(false, "hidden state cannot retire journal") }
+            catch {}
+            require(journal.hasPending, "journal retained until manual restoration")
+            current = original
+            try journal.retireAfterManualRestoration(pending) { current }
+            require(!journal.hasPending, "verified original allows intent retirement")
+            let next = try journal.prepare(original: original) { current }
+            try Data("external".utf8).write(to: url)
+            do { try journal.retireAfterManualRestoration(next) { current }; require(false, "external journal edit blocks retirement") }
+            catch {}
+            let external = try Data(contentsOf: url)
+            require(external == Data("external".utf8), "external native journal preserved")
+        }
     }
 
     @MainActor

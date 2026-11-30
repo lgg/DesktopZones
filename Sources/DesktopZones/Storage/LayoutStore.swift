@@ -452,7 +452,8 @@ final class LayoutStore {
                 let name = target.lastPathComponent.lowercased()
                 if name == "layout-profiles.json" || name.hasPrefix("layout-profiles.previous-") ||
                     name.hasPrefix("layout.before-") || name.hasPrefix("layout.corrupt-") ||
-                    name.hasPrefix("persistent-membership") || name.hasPrefix("file-organization-") { return true }
+                    name.hasPrefix("persistent-membership") || name.hasPrefix("file-organization-") ||
+                    name.hasPrefix("native-hide-") { return true }
             }
         }
         return false

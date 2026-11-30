@@ -142,3 +142,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Async transaction isolation audit
 - All executor instances share a transaction reservation until completion, including archive; Finder PID is pinned across the full transaction and checked after awaited reads. Test-injected access cannot execute real coordinate writes. Stale scan errors are discarded, stale UI commands cannot cancel an active transaction by accident, and explicit Quit during a read first cancels and drains rather than exits. Drag observer rejects delayed input. Regression sources added; no native execution.
+
+### Native Quick Hide evidence and journal preparation
+- Read-only diagnostics include per-display ordered system-window candidate evidence and native intent journal status. Added pure classification for complete, partial, transparent, absent, and possible Show Desktop reveal windows. Native journal storage uses exclusive publication and byte-checked archival after independently observed original preference; existing/unreadable journals block preparation and are retained. The app does not publish an intent or mutate preferences. Synthetic regression sources added. True native hiding remains unimplemented pending macOS validation.
