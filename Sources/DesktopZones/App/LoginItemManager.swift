@@ -31,6 +31,9 @@ final class LoginItemManager {
     }
 
     var state: LoginItemState {
+        // A legacy plist must not be hidden by a newly available main-app
+        // service after upgrading. Resolve it first, without creating a second registration.
+        if ManagedStateFile.existsOrUncertain(launchAgentURL) { return legacyState }
         if SMAppService.mainApp.status != .notFound {
             return Self.state(for: SMAppService.mainApp.status)
         }
@@ -38,7 +41,9 @@ final class LoginItemManager {
     }
 
     func performMenuAction() throws {
-        if SMAppService.mainApp.status != .notFound {
+        if ManagedStateFile.existsOrUncertain(launchAgentURL) {
+            try performLegacyAction()
+        } else if SMAppService.mainApp.status != .notFound {
             try performServiceManagementAction()
         } else {
             try performLegacyAction()
@@ -60,8 +65,9 @@ final class LoginItemManager {
     }
 
     private var legacyState: LoginItemState {
-        guard fileManager.fileExists(atPath: launchAgentURL.path) else {
-            return .disabled
+        guard ManagedStateFile.existsOrUncertain(launchAgentURL) else { return .disabled }
+        guard let bytes = try? ManagedStateFile.read(launchAgentURL), Self.isOwnedLegacyPlist(bytes) else {
+            return .unavailable
         }
         switch SMAppService.statusForLegacyPlist(at: launchAgentURL) {
         case .requiresApproval:
@@ -69,8 +75,17 @@ final class LoginItemManager {
         case .notRegistered, .enabled, .notFound:
             return .enabled
         @unknown default:
-            return .enabled
+            return .unavailable
         }
+    }
+
+    static func isOwnedLegacyPlist(_ bytes: Data) -> Bool {
+        guard let plist = (try? PropertyListSerialization.propertyList(from: bytes, options: [], format: nil)) as? [String: Any],
+              let args = plist["ProgramArguments"] as? [String], args.count == 3,
+              args[0] == "/usr/bin/open", args[1] == "-gja",
+              args[2].hasPrefix("/"), args[2].hasSuffix(".app") else { return false }
+        let expected = launchAgentPropertyList(appURL: URL(fileURLWithPath: args[2]))
+        return NSDictionary(dictionary: plist).isEqual(to: expected)
     }
 
     private static func state(for status: SMAppService.Status) -> LoginItemState {
@@ -117,22 +132,23 @@ final class LoginItemManager {
             format: .xml,
             options: 0
         )
-        try data.write(to: launchAgentURL, options: .atomic)
-
+        try ManagedStateFile.createExclusive(data, at: launchAgentURL)
         let domain = "gui/\(getuid())"
+        // A failed bootstrap may have partially registered the job. Keep the
+        // exact plist for diagnosis rather than deleting uncertain state.
         let exitCode = try runLaunchctl(["bootstrap", domain, launchAgentURL.path])
-        guard exitCode == 0 else {
-            try? fileManager.removeItem(at: launchAgentURL)
-            throw LoginItemError.launchctlFailed(exitCode)
-        }
+        guard exitCode == 0 else { throw LoginItemError.launchctlFailed(exitCode) }
     }
 
     private func removeLegacyLaunchAgent() throws {
-        let target = "gui/\(getuid())/\(Self.legacyLabel)"
-        _ = try? runLaunchctl(["bootout", target])
-        if fileManager.fileExists(atPath: launchAgentURL.path) {
-            try fileManager.removeItem(at: launchAgentURL)
+        guard let original = try ManagedStateFile.read(launchAgentURL), Self.isOwnedLegacyPlist(original) else {
+            throw LoginItemError.unavailable
         }
+        let target = "gui/\(getuid())/\(Self.legacyLabel)"
+        let status = try runLaunchctl(["bootout", target])
+        guard status == 0 else { throw LoginItemError.launchctlFailed(status) }
+        guard try ManagedStateFile.read(launchAgentURL) == original else { throw LoginItemError.unavailable }
+        try fileManager.removeItem(at: launchAgentURL)
     }
 
     private func runLaunchctl(_ arguments: [String]) throws -> Int32 {
@@ -155,7 +171,7 @@ final class LoginItemManager {
             case .unavailable:
                 "Launch at Login is unavailable for this copy of Desktop Zones."
             case let .launchctlFailed(code):
-                "Desktop Zones could not enable Launch at Login (launchctl status \(code))."
+                "Desktop Zones could not change Launch at Login (launchctl status \(code))."
             }
         }
     }

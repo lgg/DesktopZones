@@ -574,7 +574,7 @@ enum DesktopZonesSelfTest {
         testWallpaperLayout()
         testWallpaperRendering()
         try testSingleInstanceGuard()
-        testLaunchAgentConfiguration()
+        try testLaunchAgentConfiguration()
 
         try testPersistence()
         try testCorruptLayoutFallback()
@@ -584,6 +584,7 @@ enum DesktopZonesSelfTest {
         try testLayoutBackupRestore()
         try testFinderDescriptorDecoding()
         try testChangedRecoveryConfirmation()
+        try testManagedStateSafety()
         testAppearancePersistence()
         testFileOrganizationCore()
         try testAdaptiveGridAndResizeReflow()
@@ -700,6 +701,28 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
+    private static func testManagedStateSafety() throws {
+        try withTemporaryLayout { url in
+            let first = Data("first".utf8)
+            let second = Data("second".utf8)
+            try ManagedStateFile.createExclusive(first, at: url)
+            do { try ManagedStateFile.createExclusive(second, at: url); require(false, "exclusive state creation refuses replacement") }
+            catch {}
+            let original = try ManagedStateFile.read(url)
+            require(original == first, "original journal preserved")
+            let dangling = url.deletingLastPathComponent().appendingPathComponent("dangling.json")
+            try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: url.deletingLastPathComponent().appendingPathComponent("missing.json"))
+            require(ManagedStateFile.existsOrUncertain(dangling), "dangling journal is not absent")
+            do { _ = try ManagedStateFile.read(dangling); require(false, "managed state refuses symlink") }
+            catch {}
+            let executor = FileArrangementExecutor(undoURL: url)
+            let pending = url.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
+            try FileManager.default.createSymbolicLink(at: pending, withDestinationURL: dangling)
+            require(executor.hasPendingRecovery && !executor.canUndo, "unreadable pending entry blocks coordinate operations")
+        }
+    }
+
+    @MainActor
     private static func testExternalLayoutChange() throws {
         try withTemporaryLayout { url in
             let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
@@ -800,7 +823,7 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
-    private static func testLaunchAgentConfiguration() {
+    private static func testLaunchAgentConfiguration() throws {
         let appURL = URL(fileURLWithPath: "/Applications/Desktop Zones.app")
         let propertyList = LoginItemManager.launchAgentPropertyList(appURL: appURL)
         require(
@@ -813,6 +836,12 @@ enum DesktopZonesSelfTest {
             "launch agent opens app bundle safely"
         )
         require(propertyList["RunAtLoad"] as? Bool == true, "launch agent runs at login")
+        let bytes = try PropertyListSerialization.data(fromPropertyList: propertyList, format: .xml, options: 0)
+        require(LoginItemManager.isOwnedLegacyPlist(bytes), "known legacy plist recognized")
+        var foreign = propertyList
+        foreign["ProgramArguments"] = ["/bin/sh", "-c", "echo unrelated"]
+        let foreignBytes = try PropertyListSerialization.data(fromPropertyList: foreign, format: .xml, options: 0)
+        require(!LoginItemManager.isOwnedLegacyPlist(foreignBytes), "unrelated launch agent is not owned")
     }
 
     @MainActor
@@ -863,6 +892,7 @@ enum DesktopZonesSelfTest {
         require(migrated.settings.wallpaperTone == .dark, "wallpaper tone migration default")
     }
 
+    @MainActor
     private static func testWallpaperLayout() {
         let image = CGSize(width: 400, height: 300)
         let viewport = CGSize(width: 1600, height: 900)

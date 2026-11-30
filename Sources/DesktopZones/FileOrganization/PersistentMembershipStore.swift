@@ -81,7 +81,7 @@ final class PersistentMembershipStore {
         self.fileManager = fileManager
     }
 
-    var hasSavedGroups: Bool { fileManager.fileExists(atPath: url.path) }
+    var hasSavedGroups: Bool { ManagedStateFile.existsOrUncertain(url) }
 
     nonisolated static func isSafeName(_ name: String) -> Bool {
         !name.isEmpty && name != "." && name != ".." && !name.contains("/") &&
@@ -276,8 +276,7 @@ final class PersistentMembershipStore {
     }
 
     private func stateBytes() throws -> Data? {
-        guard fileManager.fileExists(atPath: url.path) else { return nil }
-        return try Data(contentsOf: url)
+        try ManagedStateFile.read(url)
     }
 
     private func write(_ document: PersistentZoneDocument, replacing baseline: Data?, backup: Bool) throws {
@@ -339,7 +338,8 @@ final class PersistentMembershipStore {
     }
 
     func load() throws -> PersistentZoneDocument {
-        try Self.decodeDocument(Data(contentsOf: url))
+        guard let bytes = try stateBytes() else { throw PersistentMembershipError.invalidDocument }
+        return try Self.decodeDocument(bytes)
     }
 
     nonisolated static func decodeDocument(_ bytes: Data) throws -> PersistentZoneDocument {

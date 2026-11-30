@@ -60,3 +60,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Finder object identity audit
 - Finder scans retain raw item URLs and distinguish direct local Desktop files from volumes, remote or unverifiable items; virtual items remain obstacles, never eligible for group writes. The coordinate executor checks Finder URLs during preflight, each write and endpoint verification, in addition to filesystem identities. Source assertions cover same-name mounted volumes and direct-file URL decoding. Finder AppleScript URL behavior still requires macOS validation; failures intentionally block writes.
+
+### State and login audit
+- Managed-state readers distinguish missing from inaccessible/nonregular/symlinked entries and bound reads. Pending journal publication uses exclusive same-directory creation, without replacing an external pending entry. A dangling pending symlink blocks coordinate writes and Undo. Legacy login agents are validated before modification and prioritized over a newer service registration; failed launchctl operations retain uncertain state. Added regression source cases. No native launchctl operations were executed.

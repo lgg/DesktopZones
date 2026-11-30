@@ -60,8 +60,7 @@ final class LayoutProfileStore {
     }
 
     private func stateBytes() throws -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try Data(contentsOf: url)
+        try ManagedStateFile.read(url)
     }
 
     private func decodeCatalog(_ bytes: Data?) throws -> LayoutProfileCatalog {

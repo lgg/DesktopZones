@@ -68,8 +68,8 @@ final class FileArrangementExecutor {
     }
 
     private var pendingURL: URL { undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json") }
-    var hasPendingRecovery: Bool { fileManager.fileExists(atPath: pendingURL.path) }
-    var canUndo: Bool { !hasPendingRecovery && fileManager.fileExists(atPath: undoURL.path) }
+    var hasPendingRecovery: Bool { ManagedStateFile.existsOrUncertain(pendingURL) }
+    var canUndo: Bool { !hasPendingRecovery && ManagedStateFile.existsOrUncertain(undoURL) }
 
     private func requireNoPendingRecovery() throws {
         guard !hasPendingRecovery else {
@@ -84,19 +84,19 @@ final class FileArrangementExecutor {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try requireNoPendingRecovery()
         let bytes = try encoder.encode(transaction)
-        try bytes.write(to: pendingURL, options: .atomic)
+        try ManagedStateFile.createExclusive(bytes, at: pendingURL)
         return bytes
     }
 
     func pendingBaseline() throws -> Data {
-        guard hasPendingRecovery else { throw FileOrganizationError.noUndoSnapshot }
-        return try Data(contentsOf: pendingURL)
+        guard let bytes = try ManagedStateFile.read(pendingURL) else { throw FileOrganizationError.noUndoSnapshot }
+        return bytes
     }
 
     func undoBaseline() throws -> Data {
         try requireNoPendingRecovery()
-        guard canUndo else { throw FileOrganizationError.noUndoSnapshot }
-        return try Data(contentsOf: undoURL)
+        guard let bytes = try ManagedStateFile.read(undoURL) else { throw FileOrganizationError.noUndoSnapshot }
+        return bytes
     }
 
     private func archivePending(reason: String = "resolved", expected: Data? = nil) throws {
@@ -112,7 +112,7 @@ final class FileArrangementExecutor {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
         // Do not trust an active undo after an unresolved coordinate transaction.
-        if fileManager.fileExists(atPath: undoURL.path) { _ = try quarantineUndoSnapshot() }
+        if ManagedStateFile.existsOrUncertain(undoURL) { _ = try quarantineUndoSnapshot() }
         try archivePending(reason: "abandoned", expected: expected)
     }
 
@@ -166,15 +166,16 @@ final class FileArrangementExecutor {
         }
         // A crash after writing a new undo record but before clearing the pending
         // journal must not leave an active undo for an already rolled-back move.
-        if transaction.action == "ARRANGE", fileManager.fileExists(atPath: undoURL.path),
-           let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: Data(contentsOf: undoURL)),
+        if transaction.action == "ARRANGE", ManagedStateFile.existsOrUncertain(undoURL),
+           let bytes = try ManagedStateFile.read(undoURL),
+           let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes),
            active == transaction.document {
             _ = try quarantineUndoSnapshot()
         }
-        if transaction.action == "ARRANGE", !fileManager.fileExists(atPath: undoURL.path), let previous = transaction.previousUndo {
+        if transaction.action == "ARRANGE", !ManagedStateFile.existsOrUncertain(undoURL), let previous = transaction.previousUndo {
             try saveUndo(previous)
         }
-        if transaction.action == "UNDO", !fileManager.fileExists(atPath: undoURL.path) {
+        if transaction.action == "UNDO", !ManagedStateFile.existsOrUncertain(undoURL) {
             try saveUndo(transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
                 createdAt: transaction.document.createdAt, items: transaction.originalUndoItems, topology: transaction.document.topology))
         }
@@ -223,8 +224,7 @@ final class FileArrangementExecutor {
         // Keep the preceding verified undo instead of silently replacing the
         // only recovery snapshot on the next attempted arrangement.
         var previousUndo: FileArrangementUndoDocument?
-        if fileManager.fileExists(atPath: undoURL.path) {
-            let bytes = try Data(contentsOf: undoURL)
+        if let bytes = try ManagedStateFile.read(undoURL) {
             if let previous = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes), previous.isValidForWrites {
                 previousUndo = previous
                 let backup = undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-undo.previous-\(UUID().uuidString).json")
@@ -312,7 +312,7 @@ final class FileArrangementExecutor {
             if let change = pending.groupChange { try groupStore.applyTransition(change) }
             try verifyActiveUndo(for: transaction)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            if fileManager.fileExists(atPath: undoURL.path) { _ = try quarantineUndoSnapshot() }
+            if ManagedStateFile.existsOrUncertain(undoURL) { _ = try quarantineUndoSnapshot() }
             if let change = pending.groupChange { try groupStore.requireTransitionSource(change.reversed) }
             try archivePending(expected: journal)
             return result
@@ -340,8 +340,8 @@ final class FileArrangementExecutor {
     }
 
     private func verifyActiveUndo(for transaction: PendingFinderTransaction) throws {
-        guard fileManager.fileExists(atPath: undoURL.path) else { return }
-        guard let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: Data(contentsOf: undoURL)),
+        guard let bytes = try ManagedStateFile.read(undoURL) else { return }
+        guard let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes),
               transaction.acceptsActiveUndo(active) else {
             throw PersistentMembershipError.conflict(["The active Undo record changed or is invalid. The recovery journal has been retained."])
         }
@@ -355,7 +355,10 @@ final class FileArrangementExecutor {
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(document).write(to: undoURL, options: .atomic)
+        let bytes = try encoder.encode(document)
+        // Reject nonregular or unreadable existing state before replacement.
+        _ = try ManagedStateFile.read(undoURL)
+        try bytes.write(to: undoURL, options: .atomic)
     }
 
     private func quarantineUndoSnapshot() throws -> URL {

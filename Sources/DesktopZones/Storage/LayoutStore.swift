@@ -1,5 +1,46 @@
 import AppKit
 import Foundation
+import Darwin
+
+/// App-owned state must be a regular file. Missing is distinct from an
+/// unreadable path or dangling symlink; neither may be silently overwritten.
+enum ManagedStateFile {
+    static func existsOrUncertain(_ url: URL) -> Bool {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return true }
+        return errno != ENOENT
+    }
+
+    static func read(_ url: URL) throws -> Data? {
+        var info = stat()
+        if lstat(url.path, &info) != 0 {
+            let code = errno
+            if code == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              info.st_uid == geteuid(),
+              info.st_size >= 0, info.st_size <= 64 * 1024 * 1024 else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let bytes = try Data(contentsOf: url)
+        guard bytes.count <= 64 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+        return bytes
+    }
+
+    /// Publish a complete new journal without replacing an existing entry.
+    /// The temporary file is in the same directory; no coordinate writes occur
+    /// until the link succeeds.
+    static func createExclusive(_ bytes: Data, at url: URL) throws {
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".state-\(UUID().uuidString).tmp")
+        try bytes.write(to: temp, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        guard link(temp.path, url.path) == 0 else {
+            let code = errno
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+}
 
 @MainActor
 final class LayoutStore {
@@ -269,13 +310,8 @@ final class LayoutStore {
     }
 
     private func load() {
-        guard FileManager.default.fileExists(atPath: storageURL.path) else {
-            save()
-            return
-        }
-
         do {
-            let data = try Data(contentsOf: storageURL)
+            guard let data = try ManagedStateFile.read(storageURL) else { save(); return }
             lastSavedData = data
             struct Header: Decodable { let version: Int }
             let header = try JSONDecoder().decode(Header.self, from: data)
@@ -342,14 +378,12 @@ final class LayoutStore {
         // Atomic replacement protects against torn writes, but does not detect
         // another process editing our file between operations.
         let current: Data?
-        if FileManager.default.fileExists(atPath: storageURL.path) {
-            do { current = try Data(contentsOf: storageURL) }
-            catch {
-                writesBlocked = true
-                lastPersistenceError = error.localizedDescription
-                throw error
-            }
-        } else { current = nil }
+        do { current = try ManagedStateFile.read(storageURL) }
+        catch {
+            writesBlocked = true
+            lastPersistenceError = error.localizedDescription
+            throw error
+        }
         guard current == lastSavedData else {
             writesBlocked = true
             lastPersistenceError = "Layout changed on disk; automatic writes disabled. Restart to reload."
