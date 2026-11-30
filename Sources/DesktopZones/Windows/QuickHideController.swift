@@ -114,40 +114,10 @@ final class QuickHideController {
         guard QuickHidePolicy.acceptsClick(count: event.clickCount,
             modified: !event.modifierFlags.intersection(modifiers).isEmpty),
               let point = event.cgEvent?.location else { return }
-        let system = AXUIElementCreateSystemWide()
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-              let hit else { return }
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(hit, &pid) == .success,
-              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
-              let role = attribute(hit, kAXRoleAttribute as CFString) as? String else { return }
-        // Only accept a known desktop container. Never treat a file, generic
-        // Finder window, menu or an inaccessible element as empty desktop.
-        var ancestor: AXUIElement? = hit
-        var desktop = false
-        for _ in 0..<12 {
-            guard let element = ancestor else { break }
-            let role = attribute(element, kAXRoleAttribute as CFString) as? String
-            let subrole = attribute(element, kAXSubroleAttribute as CFString) as? String
-            if role == "AXDesktop" || subrole == "AXDesktop" {
-                desktop = true
-                break
-            }
-            guard let parent = attribute(element, kAXParentAttribute as CFString),
-                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
-            ancestor = (parent as! AXUIElement)
-        }
-        let subrole = attribute(hit, kAXSubroleAttribute as CFString) as? String
-        guard QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktop, subrole: subrole) else { return }
+        guard FinderDesktopHit.at(point)?.isEmptyDesktop == true else { return }
         _ = toggle()
     }
 
-    private func attribute(_ element: AXUIElement, _ name: CFString) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name, &value) == .success else { return nil }
-        return value
-    }
 }
 
 private final class QuickHideCoverView: NSImageView {

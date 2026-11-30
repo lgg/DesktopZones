@@ -25,6 +25,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private var automaticProfilesItem: NSMenuItem?
     private var multiFinderItem: NSMenuItem?
     private var recoveryItem: NSMenuItem?
+    private var dragTrackingItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
@@ -237,6 +238,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             recovery.isEnabled = false
             submenu.addItem(recovery)
             recoveryItem = recovery
+            let drag = NSMenuItem(title: "Remember Native Desktop Drags (This Session)", action: #selector(AppDelegate.toggleNativeDragTracking), keyEquivalent: "")
+            drag.target = target
+            drag.isEnabled = false
+            submenu.addItem(drag)
+            dragTrackingItem = drag
             captureGroupsItem = capture
             restoreGroupsItem = restore
             submenu.insertItem(.separator(), at: 1)
@@ -276,6 +282,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         editItem.state = mode == .editing ? .on : .off
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(nativeDragTracking: Bool, available: Bool) {
+        dragTrackingItem?.state = nativeDragTracking ? .on : .off
+        dragTrackingItem?.isEnabled = nativeDragTracking || available
     }
 
     func update(recoveryPending: Bool, enabled: Bool) {

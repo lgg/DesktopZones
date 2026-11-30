@@ -92,3 +92,7 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - General Settings controls persistent shortcut choice/enabled state, gesture enablement and optional solid-cover fallback for dynamic/unreadable wallpapers. Default remains strict static wallpaper. Fallback temporarily changes appearance rather than reproducing the animated wallpaper; no Finder preference changes.
 - Gesture triggers on mouse-up, supports explicit AXDesktop window subrole, reports revoked accessibility permission; configurable global shortcut presets. Cover snapshots downsample across displays to fit aggregate budget rather than simply refusing large screen configurations.
 - Added source-only settings, gesture and pixel budget checks. Native Carbon/AX/cover behavior still needs SDK and hardware validation.
+
+## Seventeenth source pass — not built or tested
+- Shared conservative Finder AX desktop hit test; opt-in session-only native locked-mode drag observer, without intercepting clicks or moving icons. Confirmed desktop-icon drags rescan current spatial memberships and persist identifiable assignments; missing members retained and ambiguous/failed scans stop tracking. Requires Accessibility; currently single-display only. Actual Finder AX roles need native validation. This is native drag tracking, not a custom drag destination in locked mode.
+- Added source tests for visible assignment removal and missing-member preservation.

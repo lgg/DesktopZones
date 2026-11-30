@@ -133,6 +133,11 @@ enum DesktopZonesSelfTest {
             _ = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [300, 300])])
             require(false, "user-moved icon must block recovery")
         } catch {}
+        let remembered = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: observed) { _ in identity }
+        require(remembered.members.isEmpty, "native drag outside removes visible assignment")
+        let missingSnapshot = FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: [])
+        let missingRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: missingSnapshot) { _ in identity }
+        require(missingRetained == saved, "native drag sync retains unavailable members")
         let replacementIdentity = DesktopFileIdentity(volume: "test-volume", inode: 43, created: identity.created)
         let replacement = try PersistentMembershipStore.retarget(document: saved, observed: observed,
             zones: [defaultZone]) { _ in replacementIdentity }

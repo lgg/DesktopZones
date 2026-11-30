@@ -92,6 +92,16 @@ final class FileOrganizationController {
         }
     }
 
+    func synchronizeDraggedGroups(zones: [Zone]) throws {
+        guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery else { return }
+        performingOperation = true
+        operationTopology = currentTopology?()
+        defer { performingOperation = false; operationTopology = nil; onStateChanged?() }
+        let snapshot = try requireEnabledScan(zones: zones)
+        try ensureCurrent(zones)
+        try persistentGroups.synchronizeVisible(snapshot)
+    }
+
     func capturePersistentGroups(zones: [Zone]) {
         perform {
             let snapshot = try requireEnabledScan(zones: zones)

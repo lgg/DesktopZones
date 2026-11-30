@@ -1,5 +1,6 @@
 import AppKit
 import UniformTypeIdentifiers
+import ApplicationServices
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -15,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let quickHotKey = QuickHideHotKey()
     private let general = GeneralSettings()
     private let desktopWatcher = DesktopDirectoryWatcher()
+    private let dragObserver = DesktopDragObserver()
     private var autoSortError: String?
     private let profiles = LayoutProfileStore()
     private var lastTopology: LayoutTopology?
@@ -117,6 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.autoSortError = "Desktop folder changed or became inaccessible."
             self?.refreshMenuState()
         }
+        dragObserver.canObserve = { [weak self] in self?.canTrackNativeDrag == true }
+        dragObserver.onDesktopDrag = { [weak self] in self?.synchronizeNativeDrag() }
+        dragObserver.onInvalidated = { [weak self] in self?.refreshMenuState() }
         lastTopology = DisplayIdentity.topology
         observeLifecycle()
         refreshMenuState()
@@ -124,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         desktopWatcher.stop()
+        dragObserver.stop()
         quickHotKey.stop()
         quickHide?.stop()
         overlayCoordinator?.saveNow()
@@ -393,8 +399,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleFileOrganization() {
         fileOrganizationController?.toggleEnabled()
-        if fileOrganizationController?.isEnabled != true { desktopWatcher.stop() }
+        if fileOrganizationController?.isEnabled != true { desktopWatcher.stop(); dragObserver.stop() }
         refreshMenuState()
+    }
+
+    private var canTrackNativeDrag: Bool {
+        fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
+        fileOrganizationController?.hasPendingRecovery == false &&
+        overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true &&
+        quickHide?.isHidden != true && NSApp.modalWindow == nil && NSScreen.screens.count == 1
+    }
+
+    @objc func toggleNativeDragTracking() {
+        if dragObserver.enabled { dragObserver.stop(); refreshMenuState(); return }
+        guard canTrackNativeDrag else { return }
+        let alert = NSAlert()
+        alert.messageText = "Remember groups after native Finder drags?"
+        alert.informativeText = "For this session, a confirmed drag on the desktop refreshes stored group membership from the current icon positions. This never moves icons or files. It also removes saved assignments for identifiable icons now outside zones, while retaining missing members. Accessibility is required."
+        alert.addButton(withTitle: "Enable")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) || !dragObserver.start() {
+            let error = NSAlert()
+            error.messageText = "Grant Accessibility access and enable again."
+            error.runModal()
+        }
+        refreshMenuState()
+    }
+
+    private func synchronizeNativeDrag() {
+        guard canTrackNativeDrag, let zones = currentOrganizationZones() else { return }
+        do { try fileOrganizationController?.synchronizeDraggedGroups(zones: zones) }
+        catch {
+            dragObserver.stop()
+            NSLog("Desktop Zones native drag tracking stopped: %@", error.localizedDescription)
+            refreshMenuState()
+        }
     }
 
     @objc func toggleAutoOrganization() {
@@ -528,6 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             workspaceObservers.append(
                 workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated {
+                        self?.dragObserver.cancelPending()
                         self?.quickHide?.restore()
                         self?.overlayCoordinator?.setSessionVisible(false)
                     }
@@ -557,6 +598,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.dragObserver.cancelPending()
                     self?.quickHide?.restore()
                     self?.overlayCoordinator?.refreshScreen()
                     self?.handleTopologyChange()
@@ -607,6 +649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         menuBarManager?.update(recoveryPending: fileOrganizationController?.hasPendingRecovery == true,
             enabled: fileOrganizationController?.isEnabled == true && currentOrganizationZones() != nil)
+        menuBarManager?.update(nativeDragTracking: dragObserver.enabled, available: canTrackNativeDrag)
         menuBarManager?.update(multiDisplayFinder: multiDisplayFinderEnabled)
         menuBarManager?.update(autoOrganization: desktopWatcher.running,
             available: fileOrganizationController?.isEnabled == true && NSScreen.screens.count == 1,

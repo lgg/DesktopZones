@@ -75,6 +75,49 @@ final class PersistentMembershipStore {
         return document.members.count
     }
 
+    func synchronizeVisible(_ snapshot: FileMembershipSnapshot) throws {
+        let previous = hasSavedGroups ? try load() : PersistentZoneDocument(version: 1, members: [])
+        let document = try Self.mergeVisible(previous: previous, snapshot: snapshot, identify: identity(for:))
+        guard document != previous else { return }
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(document).write(to: url, options: .atomic)
+    }
+
+    static func mergeVisible(previous: PersistentZoneDocument, snapshot: FileMembershipSnapshot,
+                             identify: (String) throws -> DesktopFileIdentity) throws -> PersistentZoneDocument {
+        guard valid(previous), snapshot.failures.isEmpty else { throw PersistentMembershipError.invalidDocument }
+        let all = snapshot.memberships.flatMap(\.items) + snapshot.outsideItems
+        guard all.count == snapshot.finderItemCount, Set(all.map(\.name)).count == all.count,
+              all.allSatisfy({ $0.position.count == 2 }) else { throw PersistentMembershipError.invalidDocument }
+        let geometries = snapshot.memberships.map(\.zone)
+        for (index, geometry) in geometries.enumerated() {
+            guard !geometries.dropFirst(index + 1).contains(where: { $0.rect.intersects(geometry.rect) }) else {
+                throw PersistentMembershipError.conflict(["Overlapping zones make automatic membership ambiguous."])
+            }
+        }
+        var seen = Set<DesktopFileIdentity>()
+        var assignments: [PersistentZoneMember] = []
+        for membership in snapshot.memberships {
+            for item in membership.items {
+                let identity = try identify(item.name)
+                guard seen.insert(identity).inserted else { throw PersistentMembershipError.invalidDocument }
+                assignments.append(PersistentZoneMember(identity: identity, zoneID: membership.zone.id))
+            }
+        }
+        // Virtual/unidentifiable outside entries are ignored, never rewritten.
+        for item in snapshot.outsideItems {
+            if let identity = try? identify(item.name) {
+                guard seen.insert(identity).inserted else { throw PersistentMembershipError.invalidDocument }
+            }
+        }
+        let document = PersistentZoneDocument(version: 1,
+            members: previous.members.filter { !seen.contains($0.identity) } + assignments)
+        guard valid(document) else { throw PersistentMembershipError.invalidDocument }
+        return document
+    }
+
     func load() throws -> PersistentZoneDocument {
         let document = try JSONDecoder().decode(PersistentZoneDocument.self, from: Data(contentsOf: url))
         guard Self.valid(document) else { throw PersistentMembershipError.invalidDocument }
