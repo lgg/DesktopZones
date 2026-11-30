@@ -1,6 +1,23 @@
 import AppKit
 import CoreImage
 import ImageIO
+import Darwin
+
+/// Detect same-size/same-mtime replacements and in-place changes.
+struct WallpaperFileRevision: Equatable {
+    let device: Int64
+    let inode: UInt64
+    let changedSeconds: Int64
+    let changedNanoseconds: Int64
+
+    static func read(_ url: URL) -> Self? {
+        guard url.isFileURL else { return nil }
+        var info = stat()
+        guard stat(url.path, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return nil }
+        return Self(device: Int64(info.st_dev), inode: UInt64(info.st_ino),
+            changedSeconds: Int64(info.st_ctimespec.tv_sec), changedNanoseconds: Int64(info.st_ctimespec.tv_nsec))
+    }
+}
 
 /// Cache identity includes presentation options, not just the image path.
 struct WallpaperSourceState: Equatable {
@@ -10,10 +27,12 @@ struct WallpaperSourceState: Equatable {
     let scaling: NSImageScaling
     let allowsClipping: Bool
     let fillColor: NSColor
+    var revision: WallpaperFileRevision? = nil
 
     @MainActor
     static func read(for screen: NSScreen) -> Self? {
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
+              let revision = WallpaperFileRevision.read(url),
               let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
               let modified = values.contentModificationDate, let fileSize = values.fileSize else { return nil }
         let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
@@ -22,7 +41,7 @@ struct WallpaperSourceState: Equatable {
         return Self(url: url, modified: modified, fileSize: fileSize,
             scaling: NSImageScaling(rawValue: raw) ?? .scaleProportionallyUpOrDown,
             allowsClipping: (options[.allowClipping] as? NSNumber)?.boolValue ?? true,
-            fillColor: options[.fillColor] as? NSColor ?? .black)
+            fillColor: options[.fillColor] as? NSColor ?? .black, revision: revision)
     }
 }
 
@@ -32,6 +51,7 @@ struct WallpaperSnapshot {
     let backingScale: CGFloat
     let sourceURL: URL
     var sourceState: WallpaperSourceState? = nil
+    var staticImage: Bool = false
 }
 
 enum WallpaperLayout {
@@ -91,7 +111,9 @@ final class WallpaperProvider {
     }
 
     func coverCrop(snapshot: WallpaperSnapshot, zone: Zone) -> CGImage? {
-        guard Self.isStaticImage(snapshot.sourceURL),
+        guard snapshot.staticImage,
+              let revision = snapshot.sourceState?.revision,
+              WallpaperFileRevision.read(snapshot.sourceURL) == revision,
               zone.x >= 0, zone.y >= 0,
               zone.x + zone.width <= snapshot.viewportSize.width,
               zone.y + zone.height <= snapshot.viewportSize.height else { return nil }
@@ -158,12 +180,13 @@ final class WallpaperProvider {
             return nil
         }
 
+        let staticImage = Self.isStaticImage(url)
         guard WallpaperSourceState.read(for: screen) == state else { return nil }
         return WallpaperSnapshot(
             image: rendered,
             viewportSize: viewportSize,
             backingScale: backingScale,
-            sourceURL: url, sourceState: state
+            sourceURL: url, sourceState: state, staticImage: staticImage
         )
     }
 

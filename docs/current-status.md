@@ -112,3 +112,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Event-driven directory audit
 - The directory watcher validates the opened directory identity and tracks visible entry signatures (device/inode/birth time/type), not contents or modification times. Hidden Finder metadata does not trigger an arrangement; same-name replacement and visible adds/removes do. Verify the directory and entry baseline again at debounce delivery. Events observed during pause are consumed rather than replayed; inconsistent enumeration or a replaced directory disables automatic organization. Enumeration is synchronous and bounded to 4096 visible entries after listing. Source tests only.
+
+### Raster budget and delayed gesture audit
+- Both overlay and Quick Hide calculate a bounded shared scale using exact rounded dimensions and per-image caps, then account for actual retained raster pixels. Wallpaper source identity includes file device/inode/change time; static-image suitability is cached and collapse checks the current file revision before masking. Stale global Quick Hide input is rejected rather than applying a queued double-click after later activity. AX hit role is not requested twice. No native hide or dynamic wallpaper support is claimed. Regression sources added.

@@ -61,3 +61,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Test same-name variants on case-sensitive APFS (case, accents, width), selection changes, and a view change during multi-item writes. Ambiguity must fail closed. Verify explicit Undo is not immediately superseded by a previously queued auto-rule event.
 
 - Verify metadata-only Finder .DS_Store writes and in-place content edits do not initiate an arrangement, while a visible add/remove/rename/replacement does. Check paused and canceled events, directory rename/replacement and churn during debounce. A failed enumeration should disable automation safely rather than retrying writes.
+
+- Verify exact aggregate raster allocation on mixed-scale displays, same-path wallpaper replacement with identical size/mtime, collapsed cover invalidation, and delayed global click delivery while Finder/AppKit is busy. Pixel budgets are not total process RSS guarantees.

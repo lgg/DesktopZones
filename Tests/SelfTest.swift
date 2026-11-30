@@ -22,6 +22,20 @@ enum DesktopZonesSelfTest {
         require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXLayoutArea", hasOrdinaryWindowAncestor: true, verifiedFinderDesktopLayer: true), "fallback rejects ordinary windows")
         require(QuickHidePolicy.snapshotScale(totalPixels: 128_000_000) == 0.5, "multi-display cover downsampling")
         require(QuickHidePolicy.snapshotScale(totalPixels: 0) == nil, "invalid pixel budget input")
+        let mixedRasters = [CGSize(width: 7680, height: 4320), CGSize(width: 5120, height: 2880)]
+        guard let mixedScale = QuickHidePolicy.snapshotScale(sizes: mixedRasters) else {
+            require(false, "mixed raster scale available"); return
+        }
+        let mixedCost = mixedRasters.reduce(0.0) { total, size in
+            total + (Double(size.width) * mixedScale).rounded() * (Double(size.height) * mixedScale).rounded()
+        }
+        require(mixedScale < 1 && mixedCost <= 32_000_000, "rounded mixed-screen aggregate budget")
+        let wide = QuickHidePolicy.snapshotScale(sizes: [CGSize(width: 30_000, height: 200)])!
+        require((30_000 * wide).rounded() <= 16_384, "per-raster width limit")
+        require(QuickHidePolicy.snapshotScale(sizes: [CGSize(width: 0, height: 10)]) == nil, "invalid screen size")
+        require(QuickHidePolicy.eventIsFresh(timestamp: 10, now: 10.1), "fresh gesture")
+        require(!QuickHidePolicy.eventIsFresh(timestamp: 10, now: 11), "queued stale gesture rejected")
+        require(!QuickHidePolicy.eventIsFresh(timestamp: 11, now: 10), "future gesture rejected")
         require(QuickHidePolicy.rasterCost(width: 100, height: 100, budget: 10_000) == 10_000, "raster budget exact fit")
         require(QuickHidePolicy.rasterCost(width: 100, height: 100, budget: 9_999) == nil, "raster budget exceeded")
         var click = DesktopDoubleClickState()
@@ -1062,6 +1076,11 @@ enum DesktopZonesSelfTest {
         let recolored = WallpaperSourceState(url: source.url, modified: source.modified, fileSize: source.fileSize,
             scaling: source.scaling, allowsClipping: source.allowsClipping, fillColor: .white)
         require(source != recolored, "wallpaper cache invalidates when fill color changes")
+        var replacedSource = source
+        replacedSource.revision = WallpaperFileRevision(device: 1, inode: 2, changedSeconds: 1, changedNanoseconds: 0)
+        var sameSizeReplacement = replacedSource
+        sameSizeReplacement.revision = WallpaperFileRevision(device: 1, inode: 3, changedSeconds: 1, changedNanoseconds: 0)
+        require(replacedSource != sameSizeReplacement, "same path/size/mtime with new inode invalidates wallpaper")
         let fill = WallpaperLayout.destinationRect(
             imageSize: image,
             viewportSize: viewport,

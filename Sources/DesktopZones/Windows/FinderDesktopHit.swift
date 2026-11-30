@@ -44,8 +44,11 @@ enum FinderDesktopHit {
             guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             guard let element = ancestor else { break }
             _ = AXUIElementSetMessagingTimeout(element, 0.08)
-            let role = attribute(element, kAXRoleAttribute as CFString) as? String
-            let subrole = attribute(element, kAXSubroleAttribute as CFString) as? String
+            // Reuse the initial role query for the hit itself.
+            let elementRole = CFEqual(element, hit) ? role : attribute(element, kAXRoleAttribute as CFString) as? String
+            let elementSubrole = CFEqual(element, hit) ? subrole : attribute(element, kAXSubroleAttribute as CFString) as? String
+            let role = elementRole
+            let subrole = elementSubrole
             if role == "AXDesktop" || subrole == "AXDesktop" { desktop = true; break }
             if role == "AXWindow" || role == "AXDialog" || role == "AXSheet" {
                 // Unknown Finder windows require the independent exact desktop

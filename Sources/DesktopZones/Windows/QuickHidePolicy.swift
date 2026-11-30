@@ -20,6 +20,39 @@ enum QuickHidePolicy {
         return min(1, sqrt(budget / totalPixels))
     }
 
+    /// Exact raster allocation bounds after rounding. Both aggregate area
+    /// and each bitmap dimension are constrained on mixed-scale displays.
+    static func snapshotScale(sizes: [CGSize], budget: Int = 32_000_000) -> Double? {
+        guard !sizes.isEmpty, sizes.count <= 32, budget > 0,
+              sizes.allSatisfy({ $0.width.isFinite && $0.height.isFinite && $0.width > 0 && $0.height > 0 }) else { return nil }
+        func fits(_ scale: Double) -> Bool {
+            var remaining = budget
+            for size in sizes {
+                let width = (Double(size.width) * scale).rounded()
+                let height = (Double(size.height) * scale).rounded()
+                guard let cost = rasterCost(width: width, height: height, budget: remaining) else { return false }
+                remaining -= cost
+            }
+            return true
+        }
+        // Display dimensions are normally hundreds of points or more. At
+        // the lower scale limit, a zero-sized rounded raster is unsupported.
+        guard fits(0.05) else { return nil }
+        if fits(1) { return 1 }
+        var lower = 0.05
+        var upper = 1.0
+        for _ in 0..<32 {
+            let middle = (lower + upper) / 2
+            if fits(middle) { lower = middle } else { upper = middle }
+        }
+        return lower
+    }
+
+    static func eventIsFresh(timestamp: TimeInterval, now: TimeInterval, maximumAge: TimeInterval = 0.5) -> Bool {
+        timestamp.isFinite && now.isFinite && maximumAge.isFinite && maximumAge >= 0 &&
+            now >= timestamp && now - timestamp <= maximumAge
+    }
+
     static func rasterCost(width: Double, height: Double, budget: Int) -> Int? {
         guard width.isFinite, height.isFinite, width > 0, height > 0, budget > 0,
               width <= 16_384, height <= 16_384 else { return nil }

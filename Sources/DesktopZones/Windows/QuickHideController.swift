@@ -59,22 +59,30 @@ final class QuickHideController {
         guard let baseline = DisplayIdentity.topology else { lastFailure = .displayChanged; return false }
         let screens = NSScreen.screens
         guard !screens.isEmpty else { lastFailure = .displayChanged; return false }
-        let pixels = screens.reduce(0.0) { total, screen in
-            total + Double(screen.frame.width * screen.frame.height * screen.backingScaleFactor * screen.backingScaleFactor)
-        }
-        guard let scale = QuickHidePolicy.snapshotScale(totalPixels: pixels), scale >= 0.05 else {
+        let sizes = screens.map { CGSize(width: $0.frame.width * $0.backingScaleFactor,
+            height: $0.frame.height * $0.backingScaleFactor) }
+        guard let scale = QuickHidePolicy.snapshotScale(sizes: sizes) else {
             lastFailure = .rasterBudget; return false
         }
         var snapshots: [(NSScreen, WallpaperSnapshot?)] = []
+        var remainingPixels = 32_000_000
         for screen in screens {
             let snapshot: WallpaperSnapshot?
             if let url = NSWorkspace.shared.desktopImageURL(for: screen), WallpaperProvider.isStaticImage(url),
-               let loaded = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale)),
+               let loaded = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale)), loaded.staticImage,
                loaded.sourceURL == url, let source = loaded.sourceState,
                WallpaperSourceState.read(for: screen) == source {
                 snapshot = loaded
             } else { snapshot = nil }
             guard snapshot != nil || fallback == .solid else { lastFailure = .wallpaperUnavailable; return false }
+            if let snapshot {
+                guard let cost = QuickHidePolicy.rasterCost(width: Double(snapshot.image.width),
+                    height: Double(snapshot.image.height), budget: remainingPixels) else {
+                    lastFailure = .rasterBudget
+                    return false
+                }
+                remainingPixels -= cost
+            }
             snapshots.append((screen, snapshot))
         }
         guard DisplayIdentity.topology == baseline else { lastFailure = .displayChanged; return false }
@@ -164,7 +172,10 @@ final class QuickHideController {
             gesture.reset()
             return
         }
-        guard canHide?() == true else { gesture.reset(); return }
+        guard canHide?() == true,
+              QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) else {
+            gesture.reset(); return
+        }
         if event.type == .keyDown || event.type == .rightMouseDown || event.type == .otherMouseDown || event.type == .flagsChanged {
             gesture.reset()
             return
@@ -182,7 +193,8 @@ final class QuickHideController {
             gesture.reset()
         case .leftMouseUp:
             let empty = !modified && gesture.hasPendingPress && FinderDesktopHit.at(point)?.isEmptyDesktop == true
-            if gesture.up(count: event.clickCount, point: point, eligible: empty, timestamp: event.timestamp) { _ = toggle() }
+            if gesture.up(count: event.clickCount, point: point, eligible: empty, timestamp: event.timestamp),
+               NSEvent.pressedMouseButtons == 0 { _ = toggle() }
         default: gesture.reset()
         }
     }

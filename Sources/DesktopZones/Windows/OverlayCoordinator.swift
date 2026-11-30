@@ -141,10 +141,10 @@ final class OverlayCoordinator {
         DisplayIdentity.refresh(store)
         var connected: Set<String> = []
         let screens = NSScreen.screens
-        let totalPixels = screens.reduce(0.0) { total, screen in
-            total + Double(screen.frame.width * screen.frame.height * screen.backingScaleFactor * screen.backingScaleFactor)
-        }
-        let snapshotScale = CGFloat(QuickHidePolicy.snapshotScale(totalPixels: totalPixels) ?? 0)
+        let sizes = screens.map { CGSize(width: $0.frame.width * $0.backingScaleFactor,
+            height: $0.frame.height * $0.backingScaleFactor) }
+        let snapshotScale = CGFloat(QuickHidePolicy.snapshotScale(sizes: sizes) ?? 0)
+        var remainingPixels = 32_000_000
         for screen in screens {
             guard let id = DisplayIdentity.id(for: screen) else { continue }
             connected.insert(id)
@@ -155,6 +155,12 @@ final class OverlayCoordinator {
                     (state.wallpaper == nil && source != nil) {
                     // A stale crop from a different geometry or source is not safe to reuse.
                     state.wallpaper = snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil
+                }
+                if let wallpaper = state.wallpaper {
+                    if let cost = QuickHidePolicy.rasterCost(width: Double(wallpaper.image.width),
+                        height: Double(wallpaper.image.height), budget: remainingPixels) {
+                        remainingPixels -= cost
+                    } else { state.wallpaper = nil }
                 }
                 state.snapshotScale = snapshotScale
                 state.wallpaperSource = source
@@ -174,10 +180,16 @@ final class OverlayCoordinator {
                 let canvas = OverlayCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
                 configureEditCallbacks(canvas)
                 editor.contentView = canvas
+                var wallpaper = snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil
+                if let loaded = wallpaper {
+                    if let cost = QuickHidePolicy.rasterCost(width: Double(loaded.image.width),
+                        height: Double(loaded.image.height), budget: remainingPixels) {
+                        remainingPixels -= cost
+                    } else { wallpaper = nil }
+                }
                 displays[id] = DisplayState(frame: screen.frame, backingScale: screen.backingScaleFactor,
                     snapshotScale: snapshotScale, wallpaperSource: source,
-                    wallpaper: snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil,
-                    editor: editor, canvas: canvas)
+                    wallpaper: wallpaper, editor: editor, canvas: canvas)
             }
         }
         for id in Array(displays.keys) where !connected.contains(id) {
