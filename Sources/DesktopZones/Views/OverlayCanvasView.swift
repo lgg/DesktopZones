@@ -8,6 +8,7 @@ final class OverlayCanvasView: NSView {
     var onTransfer: ((String) -> Void)?
     var onConfigure: ((String) -> Void)?
     var onDropFiles: ((String, [URL]) -> Bool)?
+    var onToggleCollapse: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
     private var zoneViews: [String: ZoneView] = [:]
@@ -56,6 +57,7 @@ final class OverlayCanvasView: NSView {
                 zoneView.onTransfer = { [weak self] in self?.onTransfer?($0) }
                 zoneView.onConfigure = { [weak self] in self?.onConfigure?($0) }
                 zoneView.onDropFiles = { [weak self] in self?.onDropFiles?($0, $1) ?? false }
+                zoneView.onToggleCollapse = { [weak self] in self?.onToggleCollapse?($0) }
                 zoneView.onOperationEnded = { [weak self] in self?.onOperationEnded?() }
                 zoneViews[zone.id] = zoneView
                 addSubview(zoneView)

@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import ImageIO
 
 struct WallpaperSnapshot {
     let image: CGImage
@@ -57,6 +58,27 @@ enum WallpaperLayout {
 @MainActor
 final class WallpaperProvider {
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    static func isStaticImage(_ url: URL) -> Bool {
+        guard ["jpg", "jpeg", "png", "tiff", "tif", "bmp", "heic", "heif"].contains(url.pathExtension.lowercased()),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
+        return CGImageSourceGetCount(source) == 1
+    }
+
+    func coverCrop(snapshot: WallpaperSnapshot, zone: Zone) -> CGImage? {
+        guard Self.isStaticImage(snapshot.sourceURL),
+              zone.x >= 0, zone.y >= 0,
+              zone.x + zone.width <= snapshot.viewportSize.width,
+              zone.y + zone.height <= snapshot.viewportSize.height else { return nil }
+        let sx = CGFloat(snapshot.image.width) / snapshot.viewportSize.width
+        let sy = CGFloat(snapshot.image.height) / snapshot.viewportSize.height
+        // CGImage cropping uses pixel coordinates relative to the image's top-left.
+        let crop = CGRect(x: zone.x * sx, y: zone.y * sy,
+            width: zone.width * sx, height: zone.height * sy).integral
+        guard !crop.isEmpty, crop.minX >= 0, crop.minY >= 0,
+              crop.maxX <= CGFloat(snapshot.image.width), crop.maxY <= CGFloat(snapshot.image.height) else { return nil }
+        return snapshot.image.cropping(to: crop)
+    }
 
     func load(for screen: NSScreen) -> WallpaperSnapshot? {
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen),

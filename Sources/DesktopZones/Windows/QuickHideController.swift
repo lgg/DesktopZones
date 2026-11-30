@@ -1,7 +1,6 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
-import ImageIO
 
 /// A temporary visual cover, not a Finder preference change. Windows disappear
 /// automatically if the process exits, so no recovery of user settings is needed.
@@ -54,9 +53,7 @@ final class QuickHideController {
         for screen in screens {
             // Accept only a single-frame readable image; no dynamic/video snapshot.
             guard let url = NSWorkspace.shared.desktopImageURL(for: screen),
-                  let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  CGImageSourceGetCount(source) == 1,
-                  ["jpg", "jpeg", "png", "tiff", "tif", "bmp", "heic", "heif"].contains(url.pathExtension.lowercased()) else { return false }
+                  WallpaperProvider.isStaticImage(url) else { return false }
             pixels += Double(screen.frame.width * screen.frame.height * screen.backingScaleFactor * screen.backingScaleFactor)
             // Bound transient cover memory to about 128 MiB of RGBA pixels.
             guard pixels.isFinite, pixels <= 32_000_000,

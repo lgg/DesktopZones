@@ -15,6 +15,7 @@ final class OverlayCoordinator {
     }
     private var displays: [String: DisplayState] = [:]
     private var lockedWindows: [String: (DesktopOverlayWindow, ZoneView)] = [:]
+    private var collapsedWindows: [String: DesktopOverlayWindow] = [:]
     private(set) var mode: LayoutMode = .locked
     private(set) var panelsHidden = false
     private var desktopCovered = false
@@ -230,6 +231,20 @@ final class OverlayCoordinator {
             self.store.flushSave()
             self.render()
         }
+        canvas.onToggleCollapse = { [weak self] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
+            if zone.collapsed != true {
+                let alert = NSAlert()
+                alert.messageText = "Collapse this zone in Locked Layout?"
+                alert.informativeText = "A temporary wallpaper cover hides icons within the zone. Double-click its title to expand. Requires a static wallpaper and a non-overlapping zone wholly on one display."
+                alert.addButton(withTitle: "Collapse")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+            }
+            self.store.setCollapsed(id: id, collapsed: zone.collapsed != true)
+            self.store.flushSave()
+            self.render()
+        }
         canvas.onDropFiles = { [weak self] in self?.onDropFiles?($0, $1) ?? false }
         canvas.onOperationEnded = { [weak self] in self?.store.flushSave() }
     }
@@ -240,6 +255,7 @@ final class OverlayCoordinator {
         var editAppearance = appearance
         if renderer == .wallpaperGlass { editAppearance.renderer = .nativeMaterial }
         var currentIDs: Set<String> = []
+        var collapsedIDs: Set<String> = []
         for (id, state) in displays {
             let zones = store.zones(on: id)
             currentIDs.formUnion(zones.map(\.id))
@@ -249,12 +265,56 @@ final class OverlayCoordinator {
             } else {
                 images = [:]
             }
-            if renderLocked { renderLockedWindows(zones: zones, frame: state.frame, wallpaperImages: images) }
+            if renderLocked {
+                var expanded: [Zone] = []
+                for zone in zones {
+                    if zone.collapsed == true,
+                       let wallpaper = state.wallpaper,
+                       !zones.contains(where: { other in
+                           other.id != zone.id && CGRect(x: other.x, y: other.y, width: other.width, height: other.height)
+                               .intersects(CGRect(x: zone.x, y: zone.y, width: zone.width, height: zone.height))
+                       }),
+                       let crop = wallpaperProvider.coverCrop(snapshot: wallpaper, zone: zone) {
+                        collapsedIDs.insert(zone.id)
+                        renderCollapsed(zone: zone, frame: state.frame, image: crop)
+                        lockedWindows.removeValue(forKey: zone.id)?.0.orderOut(nil)
+                    } else { expanded.append(zone) }
+                }
+                renderLockedWindows(zones: expanded, frame: state.frame, wallpaperImages: images)
+            }
             state.canvas.render(zones: zones, editing: true, appearance: editAppearance, wallpaperImages: [:])
+        }
+        for id in Array(collapsedWindows.keys) where !currentIDs.contains(id) || (renderLocked && !collapsedIDs.contains(id)) {
+            collapsedWindows.removeValue(forKey: id)?.orderOut(nil)
         }
         for id in Array(lockedWindows.keys) where !currentIDs.contains(id) {
             lockedWindows.removeValue(forKey: id)?.0.orderOut(nil)
         }
+    }
+
+    private func renderCollapsed(zone: Zone, frame: NSRect, image: CGImage) {
+        let rect = NSRect(x: frame.minX + zone.x, y: frame.maxY - zone.y - zone.height,
+            width: zone.width, height: zone.height)
+        let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        let window: DesktopOverlayWindow
+        if let existing = collapsedWindows[zone.id] { window = existing }
+        else {
+            window = DesktopOverlayWindow(frame: rect, level: level, interactive: true, keyable: false)
+            window.backgroundColor = .black
+            window.isOpaque = true
+            collapsedWindows[zone.id] = window
+        }
+        window.setFrame(rect, display: true)
+        let view = CollapsedZoneView(frame: NSRect(origin: .zero, size: rect.size), image: image,
+            title: zone.name ?? "Zone")
+        view.onExpand = { [weak self] in
+            guard let self else { return }
+            self.store.setCollapsed(id: zone.id, collapsed: false)
+            self.store.flushSave()
+            self.render()
+        }
+        window.contentView = view
+        window.orderFrontRegardless()
     }
 
     private func renderLockedWindows(zones: [Zone], frame: NSRect, wallpaperImages: [String: CGImage]) {
@@ -294,6 +354,7 @@ final class OverlayCoordinator {
     private func showCurrentMode() {
         guard sessionVisible else {
             lockedWindows.values.forEach { $0.0.orderOut(nil) }
+            collapsedWindows.values.forEach { $0.orderOut(nil) }
             displays.values.forEach { $0.editor.orderOut(nil) }
             return
         }
@@ -303,8 +364,12 @@ final class OverlayCoordinator {
             lockedWindows.values.forEach {
                 if panelsHidden || desktopCovered { $0.0.orderOut(nil) } else { $0.0.orderFrontRegardless() }
             }
+            collapsedWindows.values.forEach {
+                if panelsHidden || desktopCovered { $0.orderOut(nil) } else { $0.orderFrontRegardless() }
+            }
         case .editing:
             lockedWindows.values.forEach { $0.0.orderOut(nil) }
+            collapsedWindows.values.forEach { $0.orderOut(nil) }
             NSApp.activate(ignoringOtherApps: true)
             displays.values.forEach { $0.editor.orderFrontRegardless() }
             if let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) {

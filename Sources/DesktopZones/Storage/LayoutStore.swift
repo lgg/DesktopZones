@@ -99,6 +99,15 @@ final class LayoutStore {
         scheduleSave()
     }
 
+    func setCollapsed(id: String, collapsed: Bool) {
+        update(id: id) { original in
+            var zone = original
+            zone.collapsed = collapsed ? true : nil
+            return zone
+        }
+        scheduleSave()
+    }
+
     func configure(id: String, transparency: Double?, extensions: [String], exclusions: [String]) {
         update(id: id) { original in
             var zone = original

@@ -16,6 +16,7 @@ final class ZoneView: NSView {
     var onTransfer: ((String) -> Void)?
     var onConfigure: ((String) -> Void)?
     var onDropFiles: ((String, [URL]) -> Bool)?
+    var onToggleCollapse: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
 
     private let effectView = MouseTransparentVisualEffectView()
@@ -245,8 +246,14 @@ final class ZoneView: NSView {
         let settings = NSMenuItem(title: "Zone Settings…", action: #selector(configureZone), keyEquivalent: "")
         settings.target = self
         menu.addItem(settings)
+        let collapse = NSMenuItem(title: zone.collapsed == true ? "Expand Zone When Locked" : "Collapse Zone When Locked",
+            action: #selector(toggleCollapse), keyEquivalent: "")
+        collapse.target = self
+        menu.addItem(collapse)
         return menu
     }
+
+    @objc private func toggleCollapse() { onToggleCollapse?(zone.id) }
 
     @objc private func configureZone() { onConfigure?(zone.id) }
 

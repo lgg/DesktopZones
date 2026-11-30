@@ -79,3 +79,7 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - New coordinate transactions bind Undo to stable file identities and verify the returned result; legacy name-only undo is intentionally blocked. Original files are never moved. Finder name lookup remains non-atomic with filesystem identity verification; real-world race/rollback cases need native validation.
 - Regular arrangement rechecks the full preview after confirmation. Planner rejects malformed/duplicate entries and unreasonable geometry instead of risking arithmetic/index errors.
 - README distinguishes the upstream release from the uncompiled fork.
+
+## Fourteenth source pass — not built or tested
+- Individual zone collapse preference (Edit Layout context menu), persisted across restarts. In Locked Layout, non-overlapping fully on-screen zones with static wallpaper receive a temporary opaque wallpaper cover and title bar; double-click title or accessibility action to expand. Unavailable cover falls back to expanded zone. This is visual masking, not a native Finder icon-visibility operation; partially overlapping icon footprints and actual macOS stacking require validation.
+- Collapse cover windows obey session visibility and global Quick Hide, and are destroyed when no longer applicable.

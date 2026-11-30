@@ -24,6 +24,7 @@ enum DesktopZonesSelfTest {
             let added = store.zones(on: "external")[0]
             store.rename(id: added.id, name: "  Work  ")
             store.configure(id: added.id, transparency: 0.5, extensions: ["pdf"], exclusions: ["private.pdf"])
+            store.setCollapsed(id: added.id, collapsed: true)
             store.flushSave()
             store.updateDisplays(["main": large], primary: "main")
             require(store.zones(on: "external").isEmpty, "disconnected zone not rendered")
@@ -33,6 +34,7 @@ enum DesktopZonesSelfTest {
             require(loaded.zones(on: "external").first?.name == "Work", "name and display persisted")
             require(loaded.zones(on: "external").first?.transparencyOverride == 0.5, "zone appearance persisted")
             require(loaded.zones(on: "external").first?.extensionRules == ["pdf"], "zone rules persisted")
+            require(loaded.zones(on: "external").first?.collapsed == true, "collapsed state persisted")
             require(loaded.zones(on: "external").first?.id == added.id, "reconnected zone retains identity")
             let topology = LayoutTopology(primaryID: "main", screens: [
                 .init(id: "main", x: 0, y: 0, width: 1440, height: 900, scale: 2)

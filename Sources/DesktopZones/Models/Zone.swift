@@ -17,6 +17,7 @@ struct Zone: Codable, Equatable, Identifiable, Sendable {
     var transparencyOverride: Double? = nil
     var extensionRules: [String]? = nil
     var excludedNames: [String]? = nil
+    var collapsed: Bool? = nil
 
     func appearance(using global: AppearanceSettings) -> AppearanceSettings {
         guard let value = transparencyOverride else { return global }
