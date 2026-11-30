@@ -289,6 +289,17 @@ enum DesktopZonesSelfTest {
         var corruptUndoTransaction = undoTransaction
         corruptUndoTransaction.previousUndo = unrelatedUndo
         require(!corruptUndoTransaction.isValid, "interrupted Undo rejects mismatched predecessor")
+        var exactUndoTransaction = undoTransaction
+        var predecessorBytes = try transaction.document.encodedForStorage()
+        predecessorBytes.append(Data("\n ".utf8))
+        exactUndoTransaction.previousUndoBytes = predecessorBytes
+        require(exactUndoTransaction.isValid && exactUndoTransaction.acceptsActiveUndoBytes(predecessorBytes),
+            "exact predecessor bytes validate")
+        let reformatted = try transaction.document.encodedForStorage()
+        require(!exactUndoTransaction.acceptsActiveUndoBytes(reformatted),
+            "same-content external predecessor rewrite is not accepted")
+        exactUndoTransaction.previousUndoBytes = try unrelatedUndo.encodedForStorage()
+        require(!exactUndoTransaction.isValid, "raw predecessor must match decoded document")
         require(transaction.document.hasChanges, "changed transaction recognized")
         let same = FileArrangementUndoItem(name: "original.txt", originalPosition: [100, 100], targetPosition: [100, 100], identity: identity)
         let unchanged = FileArrangementUndoDocument(version: 1, createdAt: "test", items: [same])
@@ -898,6 +909,29 @@ enum DesktopZonesSelfTest {
             let restored = try ManagedStateFile.read(groupsURL)
             require(restored == nil && !executor.hasPendingRecovery && !executor.canUndo,
                 "group-only Undo restores absence and retires journal")
+
+            let predecessor = FileArrangementUndoDocument(version: 1, createdAt: "predecessor",
+                items: [FileArrangementUndoItem(name: name, originalPosition: [point[0] - 100, point[1]],
+                    targetPosition: point, identity: identity)], iconMetrics: .baseline)
+            var predecessorBytes = try predecessor.encodedForStorage()
+            predecessorBytes.append(Data("\n ".utf8))
+            try ManagedStateFile.createExclusive(predecessorBytes, at: undoURL)
+            reads = 0
+            cancelAt = 3
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition)
+                require(false, "interrupted arrangement with predecessor must retain journal")
+            } catch {}
+            require(executor.hasPendingRecovery, "predecessor recorded in interrupted transaction")
+            let exactJournal = try executor.pendingBaseline()
+            // Simulate the predecessor being absent after a partially
+            // completed archival/recovery step, in this temporary fixture.
+            try FileManager.default.removeItem(at: undoURL)
+            cancelAt = nil
+            _ = try await executor.recoverPending(expected: exactJournal)
+            let recoveredPredecessor = try ManagedStateFile.read(undoURL)
+            require(recoveredPredecessor == predecessorBytes && !executor.hasPendingRecovery && executor.canUndo,
+                "recovery restores exact predecessor bytes, including formatting")
         }
     }
 

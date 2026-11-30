@@ -5,10 +5,18 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
     let action: String
     let document: FileArrangementUndoDocument
     var previousUndo: FileArrangementUndoDocument? = nil
+    // Optional for compatibility with existing version-1 journals. New
+    // transactions retain the predecessor's exact serialized representation.
+    var previousUndoBytes: Data? = nil
 
     var isValid: Bool {
         guard version == 1, ["ARRANGE", "UNDO"].contains(action),
               document.isValidForWrites, previousUndo?.isValidForWrites ?? true else { return false }
+        if let previousUndoBytes {
+            guard let previousUndo, previousUndoBytes.count <= 64 * 1024 * 1024,
+                  let decoded = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: previousUndoBytes),
+                  decoded == previousUndo else { return false }
+        }
         if action == "UNDO", let previousUndo {
             return previousUndo.items == originalUndoItems && compatibleUndoTopology(previousUndo) &&
                 previousUndo.groupChange?.reversed == document.groupChange &&
@@ -30,6 +38,20 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
                 compatibleUndoTopology(active) && (active.iconMetrics == nil || active.iconMetrics == document.iconMetrics)
         default: return false
         }
+    }
+
+    /// Legacy journals used semantic comparison. New journals with a raw
+    /// predecessor reject even a same-content independent rewrite.
+    func acceptsActiveUndoBytes(_ bytes: Data?) -> Bool {
+        guard isValid else { return false }
+        guard let bytes else { return true }
+        guard let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes),
+              acceptsActiveUndo(active) else { return false }
+        guard let previousUndoBytes else { return true }
+        if active == previousUndo, bytes == previousUndoBytes { return true }
+        if action == "ARRANGE", active == document,
+           let committed = try? document.encodedForStorage(), bytes == committed { return true }
+        return false
     }
 
     private func compatibleUndoTopology(_ undo: FileArrangementUndoDocument) -> Bool {

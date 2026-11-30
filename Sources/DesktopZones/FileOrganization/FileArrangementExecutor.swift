@@ -32,6 +32,13 @@ struct FileArrangementUndoDocument: Codable, Equatable, Sendable {
     }
 
     var hasChanges: Bool { groupChange != nil || items.contains { $0.originalPosition != $0.targetPosition } }
+
+    func encodedForStorage() throws -> Data {
+        guard isValidForWrites else { throw FileOrganizationError.invalidUndoSnapshot }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(self)
+    }
 }
 
 struct FileArrangementExecutionResult: Equatable, Sendable {
@@ -259,14 +266,14 @@ final class FileArrangementExecutor {
                 finalUndoBytes = nil
             }
             if finalUndo == nil, let previous = transaction.previousUndo {
-                finalUndoBytes = try saveUndo(previous)
+                finalUndoBytes = try saveUndo(previous, exactBytes: transaction.previousUndoBytes)
                 finalUndo = previous
             }
         } else if finalUndo == nil {
             let previous = transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
                 createdAt: transaction.document.createdAt, items: transaction.originalUndoItems,
                 topology: transaction.document.topology, iconMetrics: transaction.document.iconMetrics)
-            finalUndoBytes = try saveUndo(previous)
+            finalUndoBytes = try saveUndo(previous, exactBytes: transaction.previousUndoBytes)
             finalUndo = previous
         }
         try requireUndoBytes(finalUndoBytes)
@@ -345,7 +352,8 @@ final class FileArrangementExecutor {
             version: FileArrangementUndoDocument.currentVersion,
             createdAt: ISO8601DateFormatter().string(from: Date()),
             items: items, topology: topology, groupChange: groupChange, iconMetrics: verified.metrics)
-        let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE", document: document, previousUndo: previousUndo)
+        let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE", document: document,
+            previousUndo: previousUndo, previousUndoBytes: previousUndo == nil ? nil : expectedUndoBytes)
         try validateContext()
         try requireUndoBytes(expectedUndoBytes)
         if let groupChange { try groupStore.requireTransitionSource(groupChange) }
@@ -441,7 +449,8 @@ final class FileArrangementExecutor {
             createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: baseline,
             groupChange: document.groupChange?.reversed, iconMetrics: verified.metrics)
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
-        let transaction = PendingFinderTransaction(version: 1, action: "UNDO", document: pending, previousUndo: document)
+        let transaction = PendingFinderTransaction(version: 1, action: "UNDO", document: pending,
+            previousUndo: document, previousUndoBytes: baselineBytes)
         try requireUndoBytes(baselineBytes)
         if let change = pending.groupChange { try groupStore.requireTransitionSource(change) }
         let journal = try writePending(transaction)
@@ -489,9 +498,8 @@ final class FileArrangementExecutor {
     }
 
     private func verifyActiveUndo(for transaction: PendingFinderTransaction) throws {
-        guard let bytes = try ManagedStateFile.read(undoURL) else { return }
-        guard let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes),
-              transaction.acceptsActiveUndo(active) else {
+        let bytes = try ManagedStateFile.read(undoURL)
+        guard transaction.acceptsActiveUndoBytes(bytes) else {
             throw PersistentMembershipError.conflict(["The active Undo record changed or is invalid. The recovery journal has been retained."])
         }
     }
@@ -503,15 +511,22 @@ final class FileArrangementExecutor {
     }
 
     @discardableResult
-    private func saveUndo(_ document: FileArrangementUndoDocument, expected: Data? = nil) throws -> Data {
+    private func saveUndo(_ document: FileArrangementUndoDocument, expected: Data? = nil,
+                          exactBytes: Data? = nil) throws -> Data {
         guard document.isValidForWrites else { throw FileOrganizationError.invalidUndoSnapshot }
+        let bytes: Data
+        if let exactBytes {
+            guard try JSONDecoder().decode(FileArrangementUndoDocument.self, from: exactBytes) == document else {
+                throw FileOrganizationError.invalidUndoSnapshot
+            }
+            bytes = exactBytes
+        } else {
+            bytes = try document.encodedForStorage()
+        }
         try fileManager.createDirectory(
             at: undoURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let bytes = try encoder.encode(document)
         try ManagedStateFile.replace(bytes, at: undoURL, expected: expected)
         try requireUndoBytes(bytes)
         return bytes

@@ -99,3 +99,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Save groups on two non-overlapping zones, collapse one, then restore: only the expanded group may move, collapsed icons remain obstacles, and both saved memberships remain. A collapsed member obstructing the expanded target must still block the operation. Empty restore/arrange must preserve existing Undo.
 
 - Revoke Accessibility, then open the menu or reactivate the session: tracking must stop and a gesture-owned cover must restore without prompting. Verify AX fallback with ordinary Finder windows, menu overlays and icon hits. Use VoiceOver to restore Quick Hide and switch keyboard shortcuts rapidly; stale key releases must not toggle the new registration.
+
+- Run the exact-predecessor fixture: interrupt a group-only transaction after journal creation, simulate absent active Undo, and verify recovery restores the original serialized bytes. Reformat an active predecessor independently and verify recovery refuses it. Confirm legacy journal compatibility and oversized-journal refusal.

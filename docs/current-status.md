@@ -169,3 +169,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Gesture and accessibility lifecycle audit
 - Finder AX ancestry now requires the same Finder process and known roles, rejects self-parent loops, and rechecks the deadline and permission after window-layer fallback. Both event monitors are required for native drag/Quick Hide gestures. Menu opening and session activation revalidate permissions without prompting. Quick Hide builds all cover windows before committing presentation and exposes an accessibility restore action. Carbon hotkey callbacks check the current registration generation and reject stale releases after changing the shortcut. Native settings are still untouched. No builds/tests.
+
+### Exact Undo predecessor recovery
+- New transaction journals include the exact previous Undo bytes alongside the decoded predecessor. Recovery validates both representations, rejects a same-content independently rewritten predecessor when raw evidence is available, and restores exact bytes when the prior file is absent. Older version-1 journals retain semantic compatibility. Added synthetic interruption/restore and malformed-predecessor source regressions. Journal size remains bounded by managed-state limits; unusually large predecessors can cause safe refusal. No execution.
