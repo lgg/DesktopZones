@@ -367,13 +367,14 @@ final class FileOrganizationController {
 
     func archiveInterruptedOperation() {
         perform(allowDuringReflow: true, allowPendingRecovery: true) {
+            let expected = try executor.pendingBaseline()
             let alert = NSAlert()
             alert.messageText = L10n.text("Archive unresolved operation?")
             alert.informativeText = L10n.text("No icon positions will be changed. The pending journal and active Undo will be archived, not deleted. Use only if recovery is impossible or you have manually restored your layout.")
             alert.addButton(withTitle: L10n.text("Archive"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            try executor.archiveUnrecoverablePending()
+            try executor.archiveUnrecoverablePending(expected: expected)
         }
         onStateChanged?()
     }
@@ -381,6 +382,7 @@ final class FileOrganizationController {
     func recoverInterruptedOperation() {
         perform(allowDuringReflow: true, allowPendingRecovery: true) {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
+            let expected = try executor.pendingBaseline()
             let alert = NSAlert()
             alert.messageText = L10n.text("Recover interrupted icon arrangement?")
             alert.informativeText = L10n.text("Restore pre-operation coordinates only for positively identified files still at recorded positions. Missing, moved or obstructed icons block recovery. No files are moved.")
@@ -391,7 +393,7 @@ final class FileOrganizationController {
                   let baseline = operationTopology, currentTopology?() == baseline else {
                 throw PersistentMembershipError.conflict(["Session or display configuration changed."])
             }
-            let result = try executor.recoverPending()
+            let result = try executor.recoverPending(expected: expected)
             showReport(title: L10n.text("Recovery Result"), text: result.report)
         }
         onStateChanged?()
@@ -401,6 +403,7 @@ final class FileOrganizationController {
         defer { onStateChanged?() }
         perform {
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
+            let expected = try executor.undoBaseline()
             let alert = NSAlert()
             alert.messageText = L10n.text("Undo the last Zone arrangement?")
             alert.informativeText = L10n.text("Finder icon coordinates will be restored from the last verified snapshot. Files will not be moved or renamed.")
@@ -410,7 +413,7 @@ final class FileOrganizationController {
             guard settings.isEnabled, let baseline = operationTopology, currentTopology?() == baseline, currentZones?() != nil else {
                 throw PersistentMembershipError.conflict(["Display configuration changed."])
             }
-            let result = try executor.undo()
+            let result = try executor.undo(expected: expected)
             showReport(title: L10n.text("Zone Arrangement Undo"), text: result.report)
         }
     }

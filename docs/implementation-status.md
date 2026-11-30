@@ -183,3 +183,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Forty-third source pass — deferred background interaction safety
 - Cancel queued directory and drag work on mode/visibility/desktop changes, drop acceptance, Finder relaunch and screen/Space transitions. Native drag observer cancels stale scans on new mouse interaction (including local app clicks and other mouse buttons), validates permission and no active mouse press at dispatch. Automatic organization skips active mouse presses, pending recovery and queued drops. Paused events are intentionally discarded rather than replayed after unrelated actions. Native delivery/timing remains unverified; no build/test execution.
+
+## Forty-fourth source pass — bind recovery confirmation to exact records
+- Capture the exact pending/Undo bytes before modal confirmation. Refuse recovery, archive or Undo when the underlying record changes; recheck journal before coordinate writes and before final archive. Added temporary-file source tests that reject stale confirmations before contacting Finder. No test execution. Byte comparisons reduce race windows but do not make unrelated external writers atomic.

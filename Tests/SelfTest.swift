@@ -460,6 +460,7 @@ enum DesktopZonesSelfTest {
         try testExternalLayoutChange()
         try testLayoutBackupRestore()
         try testFinderDescriptorDecoding()
+        try testChangedRecoveryConfirmation()
         testAppearancePersistence()
         testFileOrganizationCore()
         try testAdaptiveGridAndResizeReflow()
@@ -500,6 +501,36 @@ enum DesktopZonesSelfTest {
             require(store.zones == expected, "managed layout backup can be restored directly")
             do { try store.exportLayout(to: backup); require(false, "backup cannot be overwritten by export") }
             catch {}
+        }
+    }
+
+    @MainActor
+    private static func testChangedRecoveryConfirmation() throws {
+        try withTemporaryLayout { url in
+            let executor = FileArrangementExecutor(undoURL: url)
+            let pending = url.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
+            let first = Data("original".utf8)
+            let replacement = Data("changed".utf8)
+            try first.write(to: pending)
+            let expected = try executor.pendingBaseline()
+            try replacement.write(to: pending)
+            do { try executor.archiveUnrecoverablePending(expected: expected); require(false, "stale archive refused") }
+            catch {}
+            do { _ = try executor.recoverPending(expected: expected); require(false, "stale recovery refused before Finder") }
+            catch {}
+            let persisted = try Data(contentsOf: pending)
+            require(persisted == replacement, "changed journal preserved")
+        }
+        try withTemporaryLayout { url in
+            let executor = FileArrangementExecutor(undoURL: url)
+            try Data("original".utf8).write(to: url)
+            let expected = try executor.undoBaseline()
+            let replacement = Data("changed".utf8)
+            try replacement.write(to: url)
+            do { _ = try executor.undo(expected: expected); require(false, "stale undo refused before Finder") }
+            catch {}
+            let persisted = try Data(contentsOf: url)
+            require(persisted == replacement, "changed undo preserved")
         }
     }
 

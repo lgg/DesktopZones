@@ -83,16 +83,32 @@ final class FileArrangementExecutor {
         try encoder.encode(transaction).write(to: pendingURL, options: .atomic)
     }
 
-    private func archivePending(reason: String = "resolved") throws {
+    func pendingBaseline() throws -> Data {
+        guard hasPendingRecovery else { throw FileOrganizationError.noUndoSnapshot }
+        return try Data(contentsOf: pendingURL)
+    }
+
+    func undoBaseline() throws -> Data {
+        try requireNoPendingRecovery()
+        guard canUndo else { throw FileOrganizationError.noUndoSnapshot }
+        return try Data(contentsOf: undoURL)
+    }
+
+    private func archivePending(reason: String = "resolved", expected: Data? = nil) throws {
+        if let expected, try pendingBaseline() != expected {
+            throw PersistentMembershipError.conflict(["The pending journal changed; it was not archived."])
+        }
         let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
         try fileManager.moveItem(at: pendingURL, to: archive)
     }
 
-    func archiveUnrecoverablePending() throws {
-        guard hasPendingRecovery else { throw FileOrganizationError.noUndoSnapshot }
+    func archiveUnrecoverablePending(expected: Data) throws {
+        guard try pendingBaseline() == expected else {
+            throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
+        }
         // Do not trust an active undo after an unresolved coordinate transaction.
         if fileManager.fileExists(atPath: undoURL.path) { _ = try quarantineUndoSnapshot() }
-        try archivePending(reason: "abandoned")
+        try archivePending(reason: "abandoned", expected: expected)
     }
 
     private func checkedTopology(_ expected: LayoutTopology?) throws {
@@ -103,9 +119,11 @@ final class FileArrangementExecutor {
         }
     }
 
-    func recoverPending() throws -> FileArrangementExecutionResult {
-        guard hasPendingRecovery else { throw FileOrganizationError.noUndoSnapshot }
-        let transaction = try JSONDecoder().decode(PendingFinderTransaction.self, from: Data(contentsOf: pendingURL))
+    func recoverPending(expected: Data) throws -> FileArrangementExecutionResult {
+        guard try pendingBaseline() == expected else {
+            throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
+        }
+        let transaction = try JSONDecoder().decode(PendingFinderTransaction.self, from: expected)
         guard transaction.isValid else { throw FileOrganizationError.invalidUndoSnapshot }
         try verifyActiveUndo(for: transaction)
         if let provider = topologyProvider {
@@ -117,6 +135,7 @@ final class FileArrangementExecutor {
         let snapshot = try FinderMembershipService().scan(zones: [])
         guard snapshot.isComplete else { throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"]) }
         let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems)
+        guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if !moves.isEmpty { _ = try execute(items: moves, action: "RECOVER", topology: transaction.document.topology) }
         // Recheck the whole journal, including items already at their original
         // endpoints. A successful subset of writes is not proof of full recovery.
@@ -129,6 +148,7 @@ final class FileArrangementExecutor {
         try verifyIdentities(transaction.document.items)
         try checkedTopology(transaction.document.topology)
         try verifyActiveUndo(for: transaction)
+        guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         // A crash after writing a new undo record but before clearing the pending
         // journal must not leave an active undo for an already rolled-back move.
         if transaction.action == "ARRANGE", fileManager.fileExists(atPath: undoURL.path),
@@ -144,7 +164,7 @@ final class FileArrangementExecutor {
                 createdAt: transaction.document.createdAt, items: transaction.originalUndoItems, topology: transaction.document.topology))
         }
         try checkedTopology(transaction.document.topology)
-        try archivePending()
+        try archivePending(expected: expected)
         let affected = Set(transaction.document.items.map(\.name))
         return FileArrangementExecutionResult(action: "RECOVER", items: finalSnapshot.outsideItems.filter { affected.contains($0.name) })
     }
@@ -210,13 +230,12 @@ final class FileArrangementExecutor {
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
     }
 
-    func undo() throws -> FileArrangementExecutionResult {
-        try requireNoPendingRecovery()
-        guard canUndo else { throw FileOrganizationError.noUndoSnapshot }
-        let document = try JSONDecoder().decode(
-            FileArrangementUndoDocument.self,
-            from: Data(contentsOf: undoURL)
-        )
+    func undo(expected: Data? = nil) throws -> FileArrangementExecutionResult {
+        let baselineBytes = try undoBaseline()
+        if let expected, baselineBytes != expected {
+            throw PersistentMembershipError.conflict(["The Undo record changed after confirmation was opened."])
+        }
+        let document = try JSONDecoder().decode(FileArrangementUndoDocument.self, from: baselineBytes)
         guard document.isValidForWrites else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
@@ -237,6 +256,7 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
         try checkedTopology(baseline)
+        guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         guard issues.isEmpty else {
             let archive = try? quarantineUndoSnapshot()
             throw FileOrganizationError.staleUndoSnapshot(
@@ -251,6 +271,7 @@ final class FileArrangementExecutor {
         let pending = FileArrangementUndoDocument(version: document.version,
             createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: baseline)
         try preflight(items: reversed, topology: pending.topology, action: "UNDO")
+        guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         let transaction = PendingFinderTransaction(version: 1, action: "UNDO", document: pending, previousUndo: document)
         try verifyActiveUndo(for: transaction)
         try writePending(transaction)
