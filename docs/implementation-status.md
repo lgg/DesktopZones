@@ -164,3 +164,6 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 
 ## Thirty-seventh source pass — UI/persistence guards and handoff updates
 - Invalid zone settings are explicitly rejected without overwriting prior values, with UI error reporting; reset flushes persistence before reporting. Write-capable acceptance CLI requires valid persisted layout, not synthetic fallback. Block reset/import/profile replacement during active or interrupted Finder coordinate work. Appearance sliders apply on release instead of repeated crop rendering. Updated current status, Russian guide and native acceptance checklist for optional locked-mode drop strips. Source tests remain unexecuted.
+
+## Thirty-eighth source pass — full recovery verification
+- Recovery now checks active Undo provenance before any writes and before finalizing, re-scans all affected icons after subset recovery (including previously unchanged endpoints), revalidates identities/topology, preserves the original undo document for interrupted Undo, and refuses replacement of an existing pending journal. Unexpected active Undo is left intact; explicit archive remains available. Added source regressions, not executed.

@@ -179,6 +179,17 @@ enum DesktopZonesSelfTest {
                 items: [FileArrangementUndoItem(name: "original.txt", originalPosition: [100, 100],
                     targetPosition: [200, 200], identity: identity)]))
         require(transaction.isValid, "valid recovery journal")
+        require(transaction.acceptsActiveUndo(nil), "recovery permits missing active undo")
+        require(transaction.acceptsActiveUndo(transaction.document), "recovery permits own active undo")
+        let unrelatedUndo = FileArrangementUndoDocument(version: 1, createdAt: "other",
+            items: [FileArrangementUndoItem(name: "original.txt", originalPosition: [50, 50],
+                targetPosition: [90, 90], identity: identity)])
+        require(!transaction.acceptsActiveUndo(unrelatedUndo), "unrelated undo blocks recovery")
+        let undoTransaction = PendingFinderTransaction(version: 1, action: "UNDO",
+            document: FileArrangementUndoDocument(version: 1, createdAt: "undo", items: transaction.originalUndoItems),
+            previousUndo: transaction.document)
+        require(undoTransaction.acceptsActiveUndo(transaction.document), "interrupted undo recognizes original record")
+        require(!undoTransaction.acceptsActiveUndo(unrelatedUndo), "interrupted undo rejects unrelated record")
         require(transaction.document.hasChanges, "changed transaction recognized")
         let same = FileArrangementUndoItem(name: "original.txt", originalPosition: [100, 100], targetPosition: [100, 100], identity: identity)
         let unchanged = FileArrangementUndoDocument(version: 1, createdAt: "test", items: [same])

@@ -11,6 +11,26 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         document.isValidForWrites && (previousUndo?.isValidForWrites ?? true)
     }
 
+    /// An unrelated active Undo may have been restored or edited externally.
+    /// Never replace or silently accept that record during journal recovery.
+    func acceptsActiveUndo(_ active: FileArrangementUndoDocument?) -> Bool {
+        guard let active else { return true }
+        switch action {
+        case "ARRANGE": return active == document || active == previousUndo
+        case "UNDO":
+            return active.isValidForWrites && active.items == originalUndoItems &&
+                (active.topology == document.topology || (active.topology == nil && document.topology?.screens.count == 1))
+        default: return false
+        }
+    }
+
+    var originalUndoItems: [FileArrangementUndoItem] {
+        document.items.map {
+            FileArrangementUndoItem(name: $0.name, originalPosition: $0.targetPosition,
+                targetPosition: $0.originalPosition, identity: $0.identity)
+        }
+    }
+
     /// Restore the pre-operation state only if each affected icon is still at
     /// either endpoint. Unknown positions may be deliberate user changes.
     func recoveryMoves(observed: [FinderDesktopEntry]) throws -> [FileArrangementUndoItem] {
