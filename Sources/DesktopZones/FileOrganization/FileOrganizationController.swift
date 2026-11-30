@@ -257,36 +257,23 @@ final class FileOrganizationController {
             let expected = try self.identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Assign \(names.count) Desktop items to this zone?"
-            alert.informativeText = L10n.text("Finder icon coordinates change and selected items are saved in the receiving group. Existing target members may be reflowed. Undo restores coordinates only; saved groups can be refreshed separately.\n\n") + String(preview.report.prefix(2800))
+            alert.informativeText = L10n.text("Finder icon coordinates change and selected items are saved in the receiving group. Existing target members may be reflowed. Undo also restores the recorded group state if it has not changed independently.\n\n") + String(preview.report.prefix(2800))
             alert.addButton(withTitle: L10n.text("Assign"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
             let refreshed = try plan()
             guard refreshed == preview else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
-            guard try persistentGroups.captureBaseline() == groupBaseline else {
-                throw PersistentMembershipError.conflict(["Saved groups changed after preview; try again."])
+            guard let target = zones.first(where: { $0.id == targetID && $0.collapsed != true }) else {
+                throw PersistentMembershipError.invalidDocument
             }
-            let result = try executor.apply(refreshed, expectedIdentities: expected)
-            do {
-                try ensureCurrent(zones)
-                guard let target = zones.first(where: { $0.id == targetID && $0.collapsed != true }) else {
-                    throw PersistentMembershipError.invalidDocument
-                }
-                let rect = FileZoneGeometry(zone: target).rect
-                let selected = result.items.filter { names.contains($0.name) }
-                guard Set(selected.map(\.name)) == names, selected.allSatisfy({
-                    $0.position.count == 2 && rect.contains(CGPoint(x: $0.position[0], y: $0.position[1]))
-                }) else { throw PersistentMembershipError.invalidDocument }
-                try persistentGroups.assignExplicit(identities, targetID: targetID, expectedBaseline: groupBaseline)
-            } catch {
-                // Coordinate writes already committed and verified; do not report
-                // a full rollback or overwrite newer membership state.
-                throw PersistentMembershipError.conflict([
-                    "Finder coordinate operation completed, but group assignment was not saved. Review Save Current Groups or Undo Coordinates.",
-                    error.localizedDescription
-                ])
-            }
+            let rect = FileZoneGeometry(zone: target).rect
+            let selected = refreshed.moves.filter { names.contains($0.name) }
+            guard Set(selected.map(\.name)) == names, selected.allSatisfy({
+                $0.targetPosition.count == 2 && rect.contains(CGPoint(x: $0.targetPosition[0], y: $0.targetPosition[1]))
+            }) else { throw PersistentMembershipError.invalidDocument }
+            let groupChange = try persistentGroups.prepareExplicit(identities, targetID: targetID, expectedBaseline: groupBaseline)
+            _ = try executor.apply(refreshed, expectedIdentities: expected, groupChange: groupChange)
             onStateChanged?()
         }
     }
@@ -450,7 +437,7 @@ final class FileOrganizationController {
             let expected = try executor.undoBaseline()
             let alert = NSAlert()
             alert.messageText = L10n.text("Undo the last Zone arrangement?")
-            alert.informativeText = L10n.text("Finder icon coordinates will be restored from the last verified snapshot. Files will not be moved or renamed.")
+            alert.informativeText = L10n.text("Finder icon coordinates will be restored from the last verified snapshot, along with any recorded group change. Independently changed groups block combined Undo. Files will not be moved or renamed.")
             alert.addButton(withTitle: L10n.text("Restore Positions"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }

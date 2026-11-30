@@ -35,6 +35,28 @@ enum PersistentMembershipError: LocalizedError {
     }
 }
 
+/// The exact group-file endpoints associated with a coordinate transaction.
+struct PersistentGroupTransition: Codable, Equatable, Sendable {
+    let before: Data?
+    let after: Data?
+
+    var reversed: Self { Self(before: after, after: before) }
+
+    func isValid(for identities: Set<DesktopFileIdentity>) -> Bool {
+        guard before != after else { return false }
+        do {
+            let old = try before.map(PersistentMembershipStore.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
+            let new = try after.map(PersistentMembershipStore.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
+            let oldMembers = Dictionary(uniqueKeysWithValues: old.members.map { ($0.identity, $0.zoneID) })
+            let newMembers = Dictionary(uniqueKeysWithValues: new.members.map { ($0.identity, $0.zoneID) })
+            let changed = Set(oldMembers.keys).union(newMembers.keys).filter { oldMembers[$0] != newMembers[$0] }
+            return !changed.isEmpty && Set(changed).isSubset(of: identities)
+        } catch { return false }
+    }
+
+    func accepts(_ value: Data?) -> Bool { value == before || value == after }
+}
+
 /// Immutable evidence captured before a native Finder drag completes.
 struct NativeDragBaseline {
     let zones: [Zone]
@@ -119,18 +141,55 @@ final class PersistentMembershipStore {
         return document.members.count
     }
 
-    /// Persist only the explicitly selected identities, after a verified
-    /// coordinate transaction. Never replace unrelated or unavailable members.
-    func assignExplicit(_ identities: [String: DesktopFileIdentity], targetID: String,
-                        expectedBaseline: Data?) throws {
+    /// Prepare a journalable, identity-scoped update before any coordinate
+    /// writes. The executor owns applying it, Undo and interrupted recovery.
+    func prepareExplicit(_ identities: [String: DesktopFileIdentity], targetID: String,
+                         expectedBaseline: Data?) throws -> PersistentGroupTransition? {
         guard try stateBytes() == expectedBaseline else {
             throw PersistentMembershipError.conflict(["Saved groups changed after drop confirmation."])
         }
         try Self.verify(identities, identify: identity(for:))
         let previous = try expectedBaseline.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
         let document = try Self.mergeExplicit(previous: previous, identities: Array(identities.values), targetID: targetID)
-        guard Set(document.members) != Set(previous.members) else { return }
-        try write(document, replacing: expectedBaseline, backup: true)
+        guard Set(document.members) != Set(previous.members) else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return PersistentGroupTransition(before: expectedBaseline, after: try encoder.encode(document))
+    }
+
+    func requireTransitionSource(_ transition: PersistentGroupTransition) throws {
+        guard try stateBytes() == transition.before else {
+            throw PersistentMembershipError.conflict(["Saved groups changed; no coordinate transaction was started."])
+        }
+    }
+
+    func requireTransitionEndpoint(_ transition: PersistentGroupTransition) throws {
+        guard transition.accepts(try stateBytes()) else {
+            throw PersistentMembershipError.conflict(["Saved groups differ from both recorded recovery endpoints."])
+        }
+    }
+
+    /// The caller has persisted the journal and verified identities. Restore
+    /// absence by archiving the app-owned file, never deleting user files.
+    func applyTransition(_ transition: PersistentGroupTransition, allowAlreadyApplied: Bool = false) throws {
+        let current = try stateBytes()
+        if allowAlreadyApplied, current == transition.after { return }
+        guard current == transition.before else {
+            throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
+        }
+        if let after = transition.after {
+            _ = try Self.decodeDocument(after)
+            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard try stateBytes() == current else { throw PersistentMembershipError.invalidDocument }
+            try after.write(to: url, options: .atomic)
+        } else {
+            guard current != nil, try stateBytes() == current else { throw PersistentMembershipError.invalidDocument }
+            let archive = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.restored-absence-\(UUID().uuidString).json")
+            try fileManager.moveItem(at: url, to: archive)
+        }
+        guard try stateBytes() == transition.after else {
+            throw PersistentMembershipError.conflict(["Saved group endpoint could not be verified."])
+        }
     }
 
     static func mergeExplicit(previous: PersistentZoneDocument, identities: [DesktopFileIdentity],
@@ -280,13 +339,13 @@ final class PersistentMembershipStore {
         try Self.decodeDocument(Data(contentsOf: url))
     }
 
-    private static func decodeDocument(_ bytes: Data) throws -> PersistentZoneDocument {
+    nonisolated static func decodeDocument(_ bytes: Data) throws -> PersistentZoneDocument {
         let document = try JSONDecoder().decode(PersistentZoneDocument.self, from: bytes)
         guard Self.valid(document) else { throw PersistentMembershipError.invalidDocument }
         return document
     }
 
-    static func valid(_ document: PersistentZoneDocument) -> Bool {
+    nonisolated static func valid(_ document: PersistentZoneDocument) -> Bool {
         document.version == 1
             && Set(document.members.map(\.identity)).count == document.members.count
             && document.members.allSatisfy { !$0.zoneID.isEmpty && $0.zoneID.count <= 256 &&

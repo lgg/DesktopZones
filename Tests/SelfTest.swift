@@ -292,6 +292,51 @@ enum DesktopZonesSelfTest {
         }
         require(collapsedDrag == prior, "native drag into collapsed zone does not change membership")
         let explicit = try PersistentMembershipStore.mergeExplicit(previous: prior, identities: [identity], targetID: secondZone.id)
+        let explicitBytes = try JSONEncoder().encode(explicit)
+        let priorBytes = try JSONEncoder().encode(prior)
+        let groupChange = PersistentGroupTransition(before: priorBytes, after: explicitBytes)
+        require(groupChange.isValid(for: [identity]), "journal group delta scoped to coordinate identity")
+        require(!groupChange.isValid(for: [unrelatedIdentity]), "journal rejects changes to unrelated identities")
+        require(groupChange.reversed.reversed == groupChange, "group undo is reversible")
+        let dropUndo = FileArrangementUndoDocument(version: 1, createdAt: "test",
+            items: [same], groupChange: groupChange)
+        require(dropUndo.isValidForWrites && dropUndo.hasChanges, "group-only drop is undoable")
+        let dropUndoJournal = PendingFinderTransaction(version: 1, action: "UNDO",
+            document: FileArrangementUndoDocument(version: 1, createdAt: "test",
+                items: [same], groupChange: groupChange.reversed), previousUndo: dropUndo)
+        require(dropUndoJournal.isValid, "group-aware undo journal validates")
+        let wrongGroupJournal = PendingFinderTransaction(version: 1, action: "UNDO",
+            document: FileArrangementUndoDocument(version: 1, createdAt: "test",
+                items: [same], groupChange: groupChange), previousUndo: dropUndo)
+        require(!wrongGroupJournal.isValid, "undo journal rejects wrong group direction")
+        try withTemporaryLayout { url in
+            let groups = PersistentMembershipStore(url: url, desktop: nil)
+            try priorBytes.write(to: url)
+            try groups.requireTransitionSource(groupChange)
+            try groups.applyTransition(groupChange)
+            let committed = try Data(contentsOf: url)
+            require(committed == explicitBytes, "group endpoint committed exactly")
+            try groups.applyTransition(groupChange.reversed)
+            let restoredBytes = try Data(contentsOf: url)
+            require(restoredBytes == priorBytes, "group undo restores exact prior bytes")
+            try groups.applyTransition(groupChange.reversed, allowAlreadyApplied: true)
+            let conflicting = Data("external-change".utf8)
+            try conflicting.write(to: url)
+            do { try groups.applyTransition(groupChange); require(false, "external group update blocks transaction") }
+            catch {}
+            let actualConflict = try Data(contentsOf: url)
+            require(actualConflict == conflicting, "external group update not overwritten")
+        }
+        try withTemporaryLayout { url in
+            let groups = PersistentMembershipStore(url: url, desktop: nil)
+            let initial = PersistentZoneDocument(version: 1, members: [PersistentZoneMember(identity: identity, zoneID: defaultZone.id)])
+            let create = PersistentGroupTransition(before: nil, after: try JSONEncoder().encode(initial))
+            require(create.isValid(for: [identity]), "group creation is a valid transition")
+            try groups.applyTransition(create)
+            try groups.applyTransition(create.reversed)
+            require(!FileManager.default.fileExists(atPath: url.path), "undo restores absent group file")
+            try groups.applyTransition(create.reversed, allowAlreadyApplied: true)
+        }
         require(Set(explicit.members) == Set([
             PersistentZoneMember(identity: identity, zoneID: secondZone.id),
             PersistentZoneMember(identity: unrelatedIdentity, zoneID: defaultZone.id)

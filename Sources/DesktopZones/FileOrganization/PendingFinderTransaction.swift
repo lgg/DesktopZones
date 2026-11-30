@@ -10,8 +10,10 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         guard version == 1, ["ARRANGE", "UNDO"].contains(action),
               document.isValidForWrites, previousUndo?.isValidForWrites ?? true else { return false }
         if action == "UNDO", let previousUndo {
-            return previousUndo.items == originalUndoItems && compatibleUndoTopology(previousUndo)
+            return previousUndo.items == originalUndoItems && compatibleUndoTopology(previousUndo) &&
+                previousUndo.groupChange?.reversed == document.groupChange
         }
+        if action == "UNDO", document.groupChange != nil { return false }
         return true
     }
 
@@ -23,7 +25,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         case "ARRANGE": return active == document || active == previousUndo
         case "UNDO":
             if let previousUndo { return active == previousUndo }
-            return active.isValidForWrites && active.items == originalUndoItems && compatibleUndoTopology(active)
+            return active.isValidForWrites && active.groupChange == nil && active.items == originalUndoItems && compatibleUndoTopology(active)
         default: return false
         }
     }
