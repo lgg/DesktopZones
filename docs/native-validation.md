@@ -37,3 +37,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - For explicit drop strips, confirm persisted group membership across restart, including already-positioned icons and group-file changes while the preview is open. Verify combined Undo, group-only Undo, recovery after coordinate writes but before group write, recovery after group write but before journal archival, originally absent group state and external group edits blocking combined recovery. Check cover double-click interruption and Accessibility revocation.
 
 - Test legacy/SMAppService upgrade paths, foreign or damaged launch agent plists, failed bootstrap/bootout and duplicate registration prevention. Test unreadable and symlinked state, exclusive pending publication and interrupted journal creation; do not manually delete uncertain recovery records.
+
+- Test clean staged build, signature verification, upgrade with existing backup, invalid bundle identity, running app refusal, failed staged copy and rollback after replacement interruption. No installer/build script was executed during the source phase.

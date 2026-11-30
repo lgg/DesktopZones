@@ -40,7 +40,7 @@ From the `DesktopZones` folder:
 open "$HOME/Applications/Desktop Zones.app"
 ```
 
-The install script puts the app in `~/Applications`. If an older installed build exists, it becomes the single `Desktop Zones.previous.app` rollback copy. An older rollback is moved to the Trash instead of accumulating searchable duplicates.
+The fork installer puts the app in `~/Applications` after the user quits the running app. It verifies a staged bundle before replacement, retains the previous bundle in a unique hidden rollback directory, and prints its path. This revised installer is source-only and not yet tested.
 
 ## Use
 
@@ -134,9 +134,9 @@ Only one Desktop Zones process may run in a user session. A second launch detect
 
 ## Upgrade, rollback, and uninstall
 
-Running `./scripts/install-app.sh` builds the new version, asks any running Desktop Zones process to quit even if its bundle was moved, verifies that it stopped, and only then replaces the installed bundle. The previous bundle becomes `Desktop Zones.previous.app` in `~/Applications`; any separately retained frozen backup is not touched. Layouts and appearance preferences are not changed.
+The fork's `./scripts/install-app.sh` requires Desktop Zones to be closed before installation. It stages and verifies the new bundle, checks the existing bundle identifier, and retains the old app in a unique hidden rollback directory in `~/Applications`. Existing backups are not removed. Layouts and appearance preferences are not changed.
 
-To roll back, quit Desktop Zones, move the current `~/Applications/Desktop Zones.app` aside, copy `Desktop Zones.previous.app` or another retained frozen backup to `Desktop Zones.app`, and open it. Layout format version 1 remains compatible with the current releases.
+To roll back, quit Desktop Zones, move the current `~/Applications/Desktop Zones.app` aside, copy the bundle from the printed rollback path (or an older `Desktop Zones.previous.app` backup) to `Desktop Zones.app`, and open it. Layout format version 1 remains compatible with the current releases.
 
 To uninstall:
 

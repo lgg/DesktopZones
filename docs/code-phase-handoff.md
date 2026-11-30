@@ -17,3 +17,6 @@ CI, runners, builds, tests, releases and merge to main remain prohibited until e
 
 ## Audit status
 Targeted reviews covered native drag membership, collapsed targets, Quick Hide gesture gating, combined transaction/Undo/recovery, state path protection, display geometry, layout/profile storage, file watcher and instance lifecycle. Full final audit gates are not satisfied. No verified passing tests or zero-defect claim.
+
+## Subsequent source pass
+Rendering/cache, focus lifecycle, Finder URL provenance, managed-file creation and legacy login/installer paths were reviewed and changed. Native hide still has no documented safe mechanism; do not treat these targeted changes as the final three full audits. Verify Finder URL AppleScript support, rendering cache behavior, installation interruption and legacy login service behavior on macOS only when approved.

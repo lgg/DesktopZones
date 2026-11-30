@@ -17,9 +17,11 @@ icon_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' \
 test "$icon_name" = "AppIcon"
 test -s "$app_path/Contents/Resources/AppIcon.icns"
 
-temporary_archive=$(mktemp "/tmp/Desktop-Zones-$version.XXXXXX")
-archive_path="$project_dir/build/Desktop-Zones-$version.zip"
+# Keep the final archive rename on the destination filesystem.
 mkdir -p "$project_dir/build"
+temporary_archive=$(mktemp "$project_dir/build/.Desktop-Zones-$version.XXXXXX")
+trap 'rm -f -- "$temporary_archive"' EXIT
+archive_path="$project_dir/build/Desktop-Zones-$version.zip"
 ditto -c -k --keepParent "$app_path" "$temporary_archive"
 mv -f "$temporary_archive" "$archive_path"
 

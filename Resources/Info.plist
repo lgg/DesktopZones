@@ -29,7 +29,7 @@
     <key>LSUIElement</key>
     <true/>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Desktop Zones reads Finder Desktop item names, public file types, and icon positions only when you explicitly request a membership preview, arrangement, or resize reflow. It changes icon coordinates only and never moves, renames, or deletes files.</string>
+    <string>Desktop Zones reads Finder Desktop item names, URLs, public file types, and icon positions for requested organization and explicitly enabled session-only drag tracking or automatic organization. It changes icon coordinates only and never moves, renames, or deletes files.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>

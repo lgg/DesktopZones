@@ -87,10 +87,7 @@ Zone 默认仍是视觉背景。0.7 可由用户显式开启 Finder Integration�
 ./scripts/install-app.sh
 ```
 
-安装器会先结束旧进程，再安装新版，并保留：
-
-- `Desktop Zones.previous.app`：最近一次滚动回退；
-- 用户另行保留的任何冻结备份不会被安装脚本修改。
+此分支的安装脚本要求先退出 Desktop Zones，验证新应用后再替换旧版，并在 `~/Applications` 的独立隐藏目录中保留旧应用。脚本会输出回退路径，不会删除已有备份。该脚本尚未在 macOS 上验证。
 
 布局和外观偏好不会随升级删除。
 

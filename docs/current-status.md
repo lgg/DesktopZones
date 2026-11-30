@@ -63,3 +63,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### State and login audit
 - Managed-state readers distinguish missing from inaccessible/nonregular/symlinked entries and bound reads. Pending journal publication uses exclusive same-directory creation, without replacing an external pending entry. A dangling pending symlink blocks coordinate writes and Undo. Legacy login agents are validated before modification and prioritized over a newer service registration; failed launchctl operations retain uncertain state. Added regression source cases. No native launchctl operations were executed.
+
+### Packaging and installation audit
+- Build uses a clean staging bundle and verifies its signature before publishing it. Installer no longer kills processes by name, verifies staged signature and existing bundle identifier, refuses unexpected paths, keeps unique rollback copies and attempts restoration after failed replacement. ZIP staging uses the destination filesystem. Automation permission text now describes optional background features. Scripts were edited only, not executed.
