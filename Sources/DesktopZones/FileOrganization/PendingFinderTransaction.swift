@@ -45,7 +45,7 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
     /// either endpoint. Unknown positions may be deliberate user changes.
     func recoveryMoves(observed: [FinderDesktopEntry]) throws -> [FileArrangementUndoItem] {
         guard isValid, Set(observed.map(\.name)).count == observed.count,
-              observed.allSatisfy({ $0.position.count == 2 }) else {
+              observed.allSatisfy(\.hasValidPosition) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
         let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })

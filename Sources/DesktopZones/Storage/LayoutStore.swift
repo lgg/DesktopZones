@@ -295,7 +295,7 @@ final class LayoutStore {
             .appendingPathComponent("layout.before-import-\(UUID().uuidString).json")
         try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
             withIntermediateDirectories: true)
-        try encodedLayout(zones).write(to: backupURL, options: .atomic)
+        try ManagedStateFile.createExclusive(encodedLayout(zones), at: backupURL)
         // Do not change in-memory state before the complete imported document is saved.
         let data = try encodedLayout(imported)
         try verifyDiskBaseline()
@@ -473,7 +473,8 @@ final class LayoutStore {
         let backupURL = storageURL.deletingLastPathComponent()
             .appendingPathComponent(filename)
         do {
-            try FileManager.default.copyItem(at: storageURL, to: backupURL)
+            guard let baseline = lastSavedData, try ManagedStateFile.read(storageURL) == baseline else { return false }
+            try ManagedStateFile.createExclusive(baseline, at: backupURL)
             NSLog("Desktop Zones backed up invalid layout to \(backupURL.path)")
             return true
         } catch {
@@ -497,7 +498,7 @@ final class LayoutStore {
         let data: Data
         if reason == "display-migration", let lastSavedData { data = lastSavedData }
         else { data = try encodedLayout(zones) }
-        try data.write(to: backup, options: .atomic)
+        try ManagedStateFile.createExclusive(data, at: backup)
     }
 
     private enum LayoutError: LocalizedError {

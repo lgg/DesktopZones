@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import Darwin
 
 /// A filesystem identity survives renames on the same volume. The creation
 /// date reduces the risk of treating a newly created file with a reused inode
@@ -93,11 +94,33 @@ final class PersistentMembershipStore {
         guard let desktop, Self.isSafeName(name) else {
             throw PersistentMembershipError.unavailable(name)
         }
-        let item = desktop.appendingPathComponent(name, isDirectory: false)
-        guard let attrs = try? fileManager.attributesOfItem(atPath: item.path),
-              let volume = try? item.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
+        let root = desktop.resolvingSymlinksInPath().standardizedFileURL
+        let item = root.appendingPathComponent(name, isDirectory: false)
+        var rootBefore = stat()
+        var before = stat()
+        guard lstat(root.path, &rootBefore) == 0,
+              (rootBefore.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              lstat(item.path, &before) == 0, before.st_dev == rootBefore.st_dev,
+              [(mode_t(S_IFREG)), mode_t(S_IFDIR)].contains(before.st_mode & mode_t(S_IFMT)),
+              let attrs = try? fileManager.attributesOfItem(atPath: item.path),
+              let volume = try? root.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
+              !volume.isEmpty,
               let inode = attrs[.systemFileNumber] as? NSNumber,
-              let created = attrs[.creationDate] as? Date else {
+              inode.uint64Value == UInt64(before.st_ino),
+              let created = attrs[.creationDate] as? Date,
+              created.timeIntervalSinceReferenceDate.isFinite else {
+            throw PersistentMembershipError.unavailable(name)
+        }
+        // Never follow a symlink or accept an item replaced while reading
+        // metadata. Retain the v1 volume/inode/Foundation creation-date format.
+        var after = stat()
+        var rootAfter = stat()
+        guard lstat(item.path, &after) == 0, lstat(root.path, &rootAfter) == 0,
+              rootBefore.st_dev == rootAfter.st_dev, rootBefore.st_ino == rootAfter.st_ino,
+              before.st_dev == after.st_dev, before.st_ino == after.st_ino,
+              before.st_mode == after.st_mode,
+              before.st_birthtimespec.tv_sec == after.st_birthtimespec.tv_sec,
+              before.st_birthtimespec.tv_nsec == after.st_birthtimespec.tv_nsec else {
             throw PersistentMembershipError.unavailable(name)
         }
         return DesktopFileIdentity(volume: volume, inode: inode.uint64Value, created: created)
@@ -289,7 +312,7 @@ final class PersistentMembershipStore {
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if backup, let baseline {
             let backupURL = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.previous-\(UUID().uuidString).json")
-            try baseline.write(to: backupURL, options: .atomic)
+            try ManagedStateFile.createExclusive(baseline, at: backupURL)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

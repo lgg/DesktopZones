@@ -43,3 +43,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Check that Finder exposes the actual desktop selection before and after the baseline scan. Confirm multiple selected icons update their groups, and unselected icons that change position independently cause no membership write.
 
 - Test rapid enable/disable of drag tracking, option/control modifier changes mid-drag, missing mouse-up, stale input and long drags. Verify newly written managed state permissions and recovery under interrupted filesystem publication.
+
+- Verify group-only changes when no coordinate write is needed; test a concurrent external icon move/add/remove during an arrangement and ensure the journal is retained, no automatic unrelated rollback occurs, and recovery reports the conflict. Test symlink and mounted-volume icons as unmovable obstacles.

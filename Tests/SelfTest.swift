@@ -707,6 +707,18 @@ enum DesktopZonesSelfTest {
         let valid = list([list([name, point])])
         let decoded = try FileArrangementExecutor.decode(valid)
         require(decoded.first?.position == [100, 100], "numeric coordinate decoded")
+        let planned = FileArrangementUndoItem(name: "test.txt", originalPosition: [100, 100], targetPosition: [200, 200])
+        let outside = FinderDesktopEntry(name: "other.txt", position: [500, 500])
+        let endpoint = FinderDesktopEntry(name: "test.txt", position: [200, 200])
+        require(FileArrangementExecutor.postflightConflicts(items: [planned], before: decoded + [outside], after: [endpoint, outside]).isEmpty,
+            "verified endpoints preserve unrelated coordinates")
+        let movedOutside = FinderDesktopEntry(name: outside.name, position: [501, 500])
+        require(!FileArrangementExecutor.postflightConflicts(items: [planned], before: decoded + [outside], after: [endpoint, movedOutside]).isEmpty,
+            "collateral icon movement detected")
+        require(!FileArrangementExecutor.postflightConflicts(items: [planned], before: decoded + [outside], after: [endpoint]).isEmpty,
+            "concurrent removal detected")
+        let invalidMove = FileArrangementUndoItem(name: "bad", originalPosition: [], targetPosition: [1, 2])
+        require(FileArrangementExecutor.appleScript(items: [invalidMove]).contains("7207"), "malformed script input fails safely")
         let invalid = list([list([name, list([name, coordinate])])])
         do { _ = try FileArrangementExecutor.decode(invalid); require(false, "text coordinate rejected") }
         catch {}

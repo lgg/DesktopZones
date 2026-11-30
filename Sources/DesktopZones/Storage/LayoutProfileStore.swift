@@ -155,7 +155,7 @@ final class LayoutProfileStore {
         guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
         if let baseline {
             let backup = url.deletingLastPathComponent().appendingPathComponent("layout-profiles.previous-\(UUID().uuidString).json")
-            try baseline.write(to: backup, options: .atomic)
+            try ManagedStateFile.createExclusive(baseline, at: backup)
         }
         let bytes = try encoder.encode(catalog)
         guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
