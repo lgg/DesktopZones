@@ -139,3 +139,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Deterministic transaction regression sources
 - Added a live-default read/identity/PID dependency boundary to the executor, retaining its real coordinate writer. New zero-coordinate-change fixture covers cancellation before preflight, invalid context before any read, cancellation after pending journal publication, recovery, exact group-only commit and Undo restoring the absent original membership. The test never invokes the Finder coordinate writer. All test sources remain unexecuted during the freeze.
+
+### Async transaction isolation audit
+- All executor instances share a transaction reservation until completion, including archive; Finder PID is pinned across the full transaction and checked after awaited reads. Test-injected access cannot execute real coordinate writes. Stale scan errors are discarded, stale UI commands cannot cancel an active transaction by accident, and explicit Quit during a read first cancels and drains rather than exits. Drag observer rejects delayed input. Regression sources added; no native execution.

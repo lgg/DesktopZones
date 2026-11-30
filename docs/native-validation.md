@@ -79,3 +79,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - During a slow read choose Cancel Finder Operation; verify the menu shows waiting until the read exits, competing commands remain disabled, and no new write begins. Cancel after journal publication and during postflight; recovery/archive must become available only after the operation drains. Confirm Russian labels and VoiceOver behavior.
 
 - Run the new deterministic async group-only transaction regression before real Finder coordinate tests. It must not issue an actual coordinate write; verify early cancellation leaves no journal and postflight cancellation leaves one for recovery. Then validate analogous cases with real coordinate writes.
+
+- Restart Finder between initial and execution preflight or during final verification; pre-publication restart must not publish a journal, post-publication restart retains recovery. Test competing executor calls, stale menu commands, and Quit during a read (first cancels; after drain, Quit works). Verify injected access refuses all coordinate writes.

@@ -96,6 +96,13 @@ final class DesktopDragObserver {
             if !event.modifierFlags.intersection([.option, .control]).isEmpty { cancelPending() }
             return
         }
+        // A newly delivered click after the previous asynchronous completion
+        // began must invalidate that completion even if the controller is busy.
+        if event.type == .leftMouseDown { cancelPending() }
+        guard QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) else {
+            cancelPending()
+            return
+        }
         // Reject stale gestures and modifier-copy even when a release event
         // is missing. This never intercepts the underlying Finder drag.
         if event.type == .leftMouseDragged || event.type == .leftMouseUp {
@@ -109,7 +116,6 @@ final class DesktopDragObserver {
               let point = event.cgEvent?.location else { cancelPending(); return }
         switch event.type {
         case .leftMouseDown:
-            cancelPending()
             // Establish the original hit before Finder can move the drag
             // image. Finder focus itself is checked at the drag threshold.
             guard event.modifierFlags.intersection([.option, .control]).isEmpty else { return }

@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopWatcher.canSchedule = { [weak self] in self?.canScheduleAutoOrganization == true }
         desktopWatcher.onChange = { [weak self] in self?.handleDesktopDirectoryChange() }
         desktopWatcher.onInvalidated = { [weak self] in
+            self?.fileOrganizationController?.invalidateOperationContext()
             self?.autoSortError = L10n.text("Desktop folder changed or became inaccessible.")
             self?.refreshMenuState()
         }
@@ -201,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func organizationZones(showAlert: Bool = true) -> [Zone]? {
+        guard fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return nil }
         cancelDeferredOrganization()
         quickHide?.restore()
         guard let zones = currentOrganizationZones() else {
@@ -737,11 +739,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func archiveInterruptedOperation() {
+        guard fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
         cancelDeferredOrganization()
         fileOrganizationController?.archiveInterruptedOperation()
     }
 
     @objc func recoverInterruptedOperation() {
+        guard fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
         guard recoveryAvailable else { return }
@@ -829,6 +833,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func quitApplication() {
+        guard NSApp.modalWindow == nil else { return }
+        if fileOrganizationController?.isPerformingOperation == true {
+            cancelFinderOperation()
+            return
+        }
         store?.flushSave()
         if store?.hasUnsavedChanges == true {
             let alert = NSAlert()

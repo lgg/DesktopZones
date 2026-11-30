@@ -784,15 +784,18 @@ enum DesktopZonesSelfTest {
             var reads = 0
             var cancelAt: Int? = 1
             var contextValid = true
+            var pid: pid_t = 1234
+            var restartAt: Int?
             let access = FinderTransactionAccess(read: {
                 reads += 1
                 await Task.yield()
                 if reads == cancelAt { throw CancellationError() }
+                if reads == restartAt { pid += 1 }
                 return snapshot
             }, identify: { requested in
                 guard requested == name else { throw PersistentMembershipError.unavailable(requested) }
                 return identity
-            }, runningPID: { 1234 })
+            }, runningPID: { pid })
             let executor = FileArrangementExecutor(undoURL: undoURL, access: access)
             let ids = [name: identity]
             do {
@@ -815,6 +818,24 @@ enum DesktopZonesSelfTest {
             require(reads == 0 && !executor.hasPendingRecovery, "invalid context is checked before any read")
 
             contextValid = true
+            reads = 0
+            restartAt = 1
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition)
+                require(false, "Finder restart during initial scan must refuse")
+            } catch {}
+            require(!executor.hasPendingRecovery && !executor.canUndo, "restart before publication is harmless")
+            restartAt = nil
+            let movingPreview = FileArrangementPreview(zonePlans: [ZoneFileArrangement(zone: FileZoneGeometry(zone: zone),
+                columns: 1, rows: 1, horizontalGap: 12, verticalGap: 12,
+                moves: [PlannedFinderMove(name: name, originalPosition: point, targetPosition: [point[0]+1, point[1]])])],
+                warnings: [], typeGroupingEnabled: false, iconMetrics: .baseline)
+            do {
+                _ = try await executor.apply(movingPreview, expectedIdentities: ids)
+                require(false, "injected test reader cannot reach production coordinate writer")
+            } catch {}
+            require(!executor.hasPendingRecovery, "fixture write refusal precedes journal publication")
+
             reads = 0
             cancelAt = 3 // initial preflight, execution preflight, postflight
             do {

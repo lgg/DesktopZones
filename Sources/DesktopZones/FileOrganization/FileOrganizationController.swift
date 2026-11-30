@@ -35,7 +35,7 @@ final class FileOrganizationController {
 
     private func checkOperationContext() throws {
         try Task.checkCancellation()
-        guard operationGeneration == contextGeneration else { throw CancellationError() }
+        guard let operationGeneration, operationGeneration == contextGeneration else { throw CancellationError() }
     }
     private var reflowTopology: LayoutTopology?
     private var reflowIdentities: [String: DesktopFileIdentity] = [:]
@@ -542,7 +542,15 @@ final class FileOrganizationController {
         try checkOperationContext()
         guard settings.isEnabled else { throw FileOrganizationError.disabled }
         guard let topology = operationTopology, currentTopology?() == topology else { throw CancellationError() }
-        let snapshot = try await membershipService.scanAsync(zones: zones, includeSelection: includeSelection)
+        let snapshot: FileMembershipSnapshot
+        do {
+            snapshot = try await membershipService.scanAsync(zones: zones, includeSelection: includeSelection)
+        } catch {
+            // A stale request may fail while draining; do not report that
+            // old failure as an error belonging to the current session.
+            try checkOperationContext()
+            throw error
+        }
         try checkOperationContext()
         guard settings.isEnabled, currentTopology?() == topology else { throw CancellationError() }
         if !zones.isEmpty { try ensureCurrent(zones) }

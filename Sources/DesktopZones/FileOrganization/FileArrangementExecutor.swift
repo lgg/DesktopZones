@@ -53,11 +53,22 @@ struct FinderTransactionAccess {
     let read: @MainActor () async throws -> FileMembershipSnapshot
     let identify: @MainActor (String) throws -> DesktopFileIdentity
     let runningPID: @MainActor () throws -> pid_t
+    private(set) var allowsCoordinateWrites = false
+
+    init(read: @escaping @MainActor () async throws -> FileMembershipSnapshot,
+         identify: @escaping @MainActor (String) throws -> DesktopFileIdentity,
+         runningPID: @escaping @MainActor () throws -> pid_t) {
+        self.read = read
+        self.identify = identify
+        self.runningPID = runningPID
+    }
 
     static var live: Self {
-        Self(read: { try await FinderMembershipService().scanAsync(zones: []) },
+        var access = Self(read: { try await FinderMembershipService().scanAsync(zones: []) },
              identify: { try PersistentMembershipStore().identity(for: $0) },
              runningPID: { try FinderMembershipService.runningFinderPID() })
+        access.allowsCoordinateWrites = true
+        return access
     }
 }
 
@@ -66,6 +77,23 @@ final class FileArrangementExecutor {
     private let fileManager: FileManager
     private let undoURL: URL
     private let access: FinderTransactionAccess
+    private static var transactionActive = false
+
+    private func reserveTransaction() throws {
+        try Task.checkCancellation()
+        guard !Self.transactionActive else {
+            throw PersistentMembershipError.conflict(["Another Finder transaction is still active."])
+        }
+        Self.transactionActive = true
+    }
+
+    private func checkFinder(_ expected: pid_t) throws {
+        try Task.checkCancellation()
+        guard expected > 0, try access.runningPID() == expected else {
+            throw FileOrganizationError.finder(message: "Finder restarted during the transaction.", number: nil)
+        }
+    }
+
     var topologyProvider: (() -> LayoutTopology?)?
 
     init(
@@ -134,6 +162,8 @@ final class FileArrangementExecutor {
     func undoStateForArchive() throws -> Data? { try ManagedStateFile.read(undoURL) }
 
     func archiveUnrecoverablePending(expected: Data, expectedUndo: Data? = nil) throws {
+        try reserveTransaction()
+        defer { Self.transactionActive = false }
         guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
@@ -153,6 +183,8 @@ final class FileArrangementExecutor {
 
     func recoverPending(expected: Data, expectedUndo: Data? = nil,
                         validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
+        try reserveTransaction()
+        defer { Self.transactionActive = false }
         guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
@@ -167,7 +199,9 @@ final class FileArrangementExecutor {
             }
         }
         try verifyIdentities(transaction.document.items)
+        let finderPID = try access.runningPID()
         let snapshot = try await access.read()
+        try checkFinder(finderPID)
         guard snapshot.isComplete else { throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"]) }
         let affectedNames = Set(transaction.document.items.map(\.name))
         guard snapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem) else {
@@ -179,11 +213,13 @@ final class FileArrangementExecutor {
         }
         let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems, metrics: metrics)
         try validateContext()
+        try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
         if !moves.isEmpty {
-            _ = try await execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics) {
+            guard access.allowsCoordinateWrites else { throw FileOrganizationError.invalidUndoSnapshot }
+            _ = try await execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics, finderPID: finderPID) {
                 try validateContext()
                 try self.requireUndoBytes(expectedUndo)
                 guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
@@ -195,6 +231,7 @@ final class FileArrangementExecutor {
         try checkedTopology(transaction.document.topology)
         try verifyIdentities(transaction.document.items)
         let finalSnapshot = try await access.read()
+        try checkFinder(finderPID)
         guard finalSnapshot.isComplete, finalSnapshot.iconMetrics == metrics,
               finalSnapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem),
               try transaction.recoveryMoves(observed: finalSnapshot.outsideItems, metrics: metrics).isEmpty else {
@@ -203,6 +240,7 @@ final class FileArrangementExecutor {
         try verifyIdentities(transaction.document.items)
         try checkedTopology(transaction.document.topology)
         try validateContext()
+        try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange {
@@ -243,6 +281,8 @@ final class FileArrangementExecutor {
     func apply(_ preview: FileArrangementPreview, expectedIdentities: [String: DesktopFileIdentity],
                groupChange: PersistentGroupTransition? = nil,
                validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
+        try reserveTransaction()
+        defer { Self.transactionActive = false }
         try requireNoPendingRecovery()
         try validateContext()
         let initialUndo = try ManagedStateFile.read(undoURL)
@@ -266,7 +306,12 @@ final class FileArrangementExecutor {
               items.allSatisfy({ !$0.name.isEmpty && $0.originalPosition.count == 2 && $0.targetPosition.count == 2 }) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
+        guard access.allowsCoordinateWrites || items.allSatisfy({ $0.originalPosition == $0.targetPosition }) else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+        let finderPID = try access.runningPID()
         let verified = try await preflight(items: items, topology: topology, action: "ARRANGE", expectedMetrics: preview.iconMetrics)
+        try checkFinder(finderPID)
         try validateContext()
         try requireNoPendingRecovery()
         try requireUndoBytes(initialUndo)
@@ -307,13 +352,14 @@ final class FileArrangementExecutor {
         let journal = try writePending(transaction)
         do {
             try requireUndoBytes(expectedUndoBytes)
-            let result = try await execute(items: items, action: "ARRANGE", topology: topology, expectedMetrics: document.iconMetrics) {
+            let result = try await execute(items: items, action: "ARRANGE", topology: topology, expectedMetrics: document.iconMetrics, finderPID: finderPID) {
                 try validateContext()
                 try self.requireUndoBytes(expectedUndoBytes)
                 guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let groupChange { try self.groupStore.requireTransitionSource(groupChange) }
             }
             try validateContext()
+            try checkFinder(finderPID)
             try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if let groupChange { try groupStore.applyTransition(groupChange) }
@@ -328,6 +374,8 @@ final class FileArrangementExecutor {
     }
 
     func undo(expected: Data? = nil, validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
+        try reserveTransaction()
+        defer { Self.transactionActive = false }
         let baselineBytes = try undoBaseline()
         if let expected, baselineBytes != expected {
             throw PersistentMembershipError.conflict(["The Undo record changed after confirmation was opened."])
@@ -345,7 +393,12 @@ final class FileArrangementExecutor {
             }
         }
         try verifyIdentities(document.items)
+        guard access.allowsCoordinateWrites || document.items.allSatisfy({ $0.originalPosition == $0.targetPosition }) else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+        let finderPID = try access.runningPID()
         let snapshot = try await access.read()
+        try checkFinder(finderPID)
         guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
@@ -374,6 +427,7 @@ final class FileArrangementExecutor {
                 targetPosition: $0.originalPosition, identity: $0.identity)
         }
         let verified = try await preflight(items: reversed, topology: baseline, action: "UNDO", expectedMetrics: document.iconMetrics)
+        try checkFinder(finderPID)
         try validateContext()
         let pending = FileArrangementUndoDocument(version: document.version,
             createdAt: ISO8601DateFormatter().string(from: Date()), items: reversed, topology: baseline,
@@ -385,13 +439,14 @@ final class FileArrangementExecutor {
         let journal = try writePending(transaction)
         do {
             try requireUndoBytes(baselineBytes)
-            let result = try await execute(items: reversed, action: "UNDO", topology: pending.topology, expectedMetrics: pending.iconMetrics) {
+            let result = try await execute(items: reversed, action: "UNDO", topology: pending.topology, expectedMetrics: pending.iconMetrics, finderPID: finderPID) {
                 try validateContext()
                 try self.requireUndoBytes(baselineBytes)
                 guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
                 if let change = pending.groupChange { try self.groupStore.requireTransitionSource(change) }
             }
             try validateContext()
+            try checkFinder(finderPID)
             try requireUndoBytes(baselineBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             if let change = pending.groupChange { try groupStore.applyTransition(change) }
@@ -493,6 +548,7 @@ final class FileArrangementExecutor {
         try checkedTopology(topology)
         try verifyIdentities(items)
         let snapshot = try await access.read()
+        try Task.checkCancellation()
         guard snapshot.isComplete else {
             throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"])
         }
@@ -561,9 +617,10 @@ final class FileArrangementExecutor {
         action: String,
         topology: LayoutTopology?,
         expectedMetrics: FinderIconMetrics?,
+        finderPID: pid_t,
         authorizeWrite: @MainActor () throws -> Void
     ) async throws -> FileArrangementExecutionResult {
-        let finderPID = try access.runningPID()
+        try checkFinder(finderPID)
         let before = try await preflight(items: items, topology: topology, action: action, expectedMetrics: expectedMetrics)
         try authorizeWrite()
         guard try access.runningPID() == finderPID else {
@@ -585,6 +642,7 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.malformedFinderResult
         }
         let final = try await access.read()
+        try checkFinder(finderPID)
         guard final.isComplete, final.iconMetrics == before.metrics else { throw FileOrganizationError.malformedFinderResult }
         let conflicts = Self.postflightConflicts(items: items, before: before.entries, after: final.outsideItems)
         guard conflicts.isEmpty else { throw FileOrganizationError.unsafePreview(conflicts) }
@@ -608,6 +666,7 @@ final class FileArrangementExecutor {
         var script: NSAppleScript?
         var errorInfo: NSDictionary?
         if changesCoordinates {
+            guard access.allowsCoordinateWrites else { throw FileOrganizationError.invalidUndoSnapshot }
             script = NSAppleScript(source: Self.appleScript(items: items, expectedURLs: before.urls, metrics: before.metrics))
             guard let script, script.compileAndReturnError(&errorInfo) else {
                 throw FileOrganizationError.finder(message: errorInfo?[NSAppleScript.errorMessage] as? String ?? "Could not compile Finder operation.", number: errorInfo?[NSAppleScript.errorNumber] as? Int)
