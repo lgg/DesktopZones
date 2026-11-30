@@ -88,7 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.refreshMenuState()
         }
         menuBarManager.onMenuWillOpen = { [weak self] in
-            self?.refreshMenuState()
+            guard let self else { return }
+            self.quickHide?.revalidateGesturePermission()
+            self.dragObserver.revalidatePermission()
+            self.refreshMenuState()
         }
         appearanceStore.onChange = { [weak overlayCoordinator] settings in
             overlayCoordinator?.updateAppearance(settings)
@@ -975,6 +978,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateSessionVisibility(_ blocker: SessionVisibilityState.Blocker, active: Bool) {
         guard visibility.set(blocker, active: active) else { return }
         if visibility.visible {
+            quickHide?.revalidateGesturePermission()
+            dragObserver.revalidatePermission()
             overlayCoordinator?.setSessionVisible(true)
             scheduleOverlayRefresh(after: 0.4)
         } else {

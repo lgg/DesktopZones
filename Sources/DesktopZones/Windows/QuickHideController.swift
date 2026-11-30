@@ -29,6 +29,18 @@ final class QuickHideController {
         self.defaults = defaults
     }
 
+    @discardableResult
+    func revalidateGesturePermission() -> Bool {
+        guard gestureEnabled else { return true }
+        guard AXIsProcessTrusted() else {
+            restore()
+            stopMonitor()
+            onGestureUnavailable?()
+            return false
+        }
+        return true
+    }
+
     func restoreGesturePreference() {
         if defaults.bool(forKey: enabledKey), AXIsProcessTrusted() {
             startMonitor()
@@ -94,18 +106,32 @@ final class QuickHideController {
         }) else { lastFailure = .wallpaperUnavailable; return false }
         guard canHide?() == true else { lastFailure = .unavailable; return false }
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+        var preparedWindows: [DesktopOverlayWindow] = []
         for (screen, snapshot) in snapshots {
             let window = DesktopOverlayWindow(frame: screen.frame, level: level, interactive: true, keyable: false)
             let cover = QuickHideCoverView(frame: NSRect(origin: .zero, size: screen.frame.size))
             if let snapshot { cover.image = NSImage(cgImage: snapshot.image, size: screen.frame.size) }
             else { cover.wantsLayer = true; cover.layer?.backgroundColor = NSColor.darkGray.cgColor }
             cover.imageScaling = .scaleAxesIndependently
+            cover.setAccessibilityElement(true)
+            cover.setAccessibilityRole(.button)
+            cover.setAccessibilityLabel(L10n.text("Restore desktop icons and zones"))
             cover.onDoubleClick = { [weak self] in self?.restore() }
             window.backgroundColor = .black
             window.isOpaque = true
             window.contentView = cover
-            coverWindows.append(window)
+            preparedWindows.append(window)
         }
+        guard DisplayIdentity.topology == baseline, canHide?() == true,
+              snapshots.allSatisfy({ screen, snapshot in
+                  guard let snapshot else { return true }
+                  guard let source = snapshot.sourceState else { return false }
+                  return WallpaperSourceState.read(for: screen) == source
+              }) else {
+            lastFailure = .displayChanged
+            return false
+        }
+        coverWindows = preparedWindows
         gesture.reset()
         coverWindows.forEach { $0.orderFrontRegardless() }
         onVisibilityChanged?(true)
@@ -145,6 +171,7 @@ final class QuickHideController {
             }
             return event
         }
+        guard localMonitor != nil else { stopMonitor(); return }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged]) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, self.monitorGeneration == token else { return }
@@ -164,7 +191,7 @@ final class QuickHideController {
     }
 
     private func handle(_ event: NSEvent) {
-        guard AXIsProcessTrusted() else { restore(); stopMonitor(); onGestureUnavailable?(); return }
+        guard revalidateGesturePermission() else { return }
         if isHidden {
             // Global events belong to another window/application, not our
             // covers. They invalidate an incomplete local double-click.
@@ -211,6 +238,16 @@ private final class QuickHideCoverView: NSImageView {
         gesture.down(count: event.clickCount, point: event.locationInWindow,
             eligible: event.modifierFlags.intersection(modifiers).isEmpty,
             timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard let onDoubleClick else { return false }
+        gesture.reset()
+        onDoubleClick()
+        return true
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== window { gesture.reset() }
+        super.viewWillMove(toWindow: newWindow)
     }
     override func mouseDragged(with event: NSEvent) { gesture.reset() }
     override func rightMouseDown(with event: NSEvent) { gesture.reset() }

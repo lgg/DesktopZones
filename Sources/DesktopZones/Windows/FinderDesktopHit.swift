@@ -35,8 +35,8 @@ enum FinderDesktopHit {
         var pid: pid_t = 0
         guard AXUIElementGetPid(hit, &pid) == .success,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
-              let role = attribute(hit, kAXRoleAttribute as CFString) as? String else { return nil }
-        let subrole = attribute(hit, kAXSubroleAttribute as CFString) as? String
+              let hitRole = attribute(hit, kAXRoleAttribute as CFString) as? String else { return nil }
+        let hitSubrole = attribute(hit, kAXSubroleAttribute as CFString) as? String
         var ancestor: AXUIElement? = hit
         var desktop = false
         var ordinaryWindow = false
@@ -45,11 +45,12 @@ enum FinderDesktopHit {
             guard let element = ancestor else { break }
             _ = AXUIElementSetMessagingTimeout(element, 0.08)
             // Reuse the initial role query for the hit itself.
-            let elementRole = CFEqual(element, hit) ? role : attribute(element, kAXRoleAttribute as CFString) as? String
-            let elementSubrole = CFEqual(element, hit) ? subrole : attribute(element, kAXSubroleAttribute as CFString) as? String
-            let role = elementRole
-            let subrole = elementSubrole
-            if role == "AXDesktop" || subrole == "AXDesktop" { desktop = true; break }
+            var ancestorPID: pid_t = 0
+            guard AXUIElementGetPid(element, &ancestorPID) == .success, ancestorPID == pid else { return nil }
+            let role = CFEqual(element, hit) ? hitRole : attribute(element, kAXRoleAttribute as CFString) as? String
+            let subrole = CFEqual(element, hit) ? hitSubrole : attribute(element, kAXSubroleAttribute as CFString) as? String
+            guard let role else { return nil }
+            if role == "AXDesktop" || (role == "AXWindow" && subrole == "AXDesktop") { desktop = true; break }
             if role == "AXWindow" || role == "AXDialog" || role == "AXSheet" {
                 // Unknown Finder windows require the independent exact desktop
                 // layer check; standard windows, dialogs and sheets never qualify.
@@ -60,12 +61,17 @@ enum FinderDesktopHit {
             }
             guard let parent = attribute(element, kAXParentAttribute as CFString),
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
-            ancestor = (parent as! AXUIElement)
+            let parentElement = parent as! AXUIElement
+            guard !CFEqual(parentElement, element) else { return nil }
+            ancestor = parentElement
         }
         guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
-        return Result(role: role, subrole: subrole, desktopAncestor: desktop,
-            ordinaryWindowAncestor: ordinaryWindow,
-            verifiedDesktopLayer: !desktop && !ordinaryWindow && confirmsDesktopLayer(point: point, finderPID: pid))
+        let verifiedLayer = !desktop && !ordinaryWindow && confirmsDesktopLayer(point: point, finderPID: pid)
+        guard ProcessInfo.processInfo.systemUptime < deadline,
+              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
+              AXIsProcessTrusted() else { return nil }
+        return Result(role: hitRole, subrole: hitSubrole, desktopAncestor: desktop,
+            ordinaryWindowAncestor: ordinaryWindow, verifiedDesktopLayer: verifiedLayer)
     }
 
     /// Conservative fallback for versions exposing the desktop as a layout area

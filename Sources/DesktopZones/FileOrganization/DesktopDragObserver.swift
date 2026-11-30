@@ -31,6 +31,17 @@ final class DesktopDragObserver {
     var onGestureEnded: (() -> Void)?
     var enabled: Bool { monitor != nil }
 
+    @discardableResult
+    func revalidatePermission() -> Bool {
+        guard enabled else { return true }
+        guard AXIsProcessTrusted() else {
+            stop()
+            onInvalidated?()
+            return false
+        }
+        return true
+    }
+
     func start() -> Bool {
         guard monitor == nil else { return true }
         guard AXIsProcessTrusted() else { return false }
@@ -45,6 +56,7 @@ final class DesktopDragObserver {
             }
             return event
         }
+        guard localMonitor != nil else { stop(); return false }
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged]) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, self.monitorGeneration == token else { return }
@@ -86,7 +98,7 @@ final class DesktopDragObserver {
     }
 
     private func handle(_ event: NSEvent) {
-        guard AXIsProcessTrusted() else { stop(); onInvalidated?(); return }
+        guard revalidatePermission() else { return }
         // A key press (including Escape) or another button interrupts the
         // gesture even if the event has no meaningful mouse location.
         if event.type == .keyDown || event.type == .rightMouseDown || event.type == .otherMouseDown {

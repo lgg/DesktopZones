@@ -166,3 +166,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Independent saved-group restore
 - Restoring saved groups skips collapsed and disconnected zones without modifying their membership; currently present skipped icons remain collision obstacles. Expanded groups can be restored independently. Empty arrangements/restores show a no-op report instead of a misleading zero-item confirmation and executor error, and restore reports include the omitted member count. Added synthetic regression sources for collapsed and mixed-zone restores. Generic Arrange continues to refuse populated collapsed zones rather than silently changing its scope.
+
+### Gesture and accessibility lifecycle audit
+- Finder AX ancestry now requires the same Finder process and known roles, rejects self-parent loops, and rechecks the deadline and permission after window-layer fallback. Both event monitors are required for native drag/Quick Hide gestures. Menu opening and session activation revalidate permissions without prompting. Quick Hide builds all cover windows before committing presentation and exposes an accessibility restore action. Carbon hotkey callbacks check the current registration generation and reject stale releases after changing the shortcut. Native settings are still untouched. No builds/tests.
