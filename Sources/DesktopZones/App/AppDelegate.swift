@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlayCoordinator?.updateAppearance(settings)
         }
         fileOrganizationController?.onStateChanged = { [weak self] in
-            self?.cancelDeferredOrganization()
+            self?.cancelDeferredOrganization(invalidateOperation: false)
             self?.refreshMenuState()
         }
         fileOrganizationController?.onBeginResizeReflow = { [weak overlayCoordinator] in
@@ -160,6 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        fileOrganizationController?.invalidateOperationContext()
         desktopWatcher.stop()
         dragObserver.stop()
         quickHotKey.stop()
@@ -582,9 +583,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenuState()
     }
 
-    private func cancelDeferredOrganization() {
+    private func cancelDeferredOrganization(invalidateOperation: Bool = true) {
         desktopWatcher.cancelPending()
         dragObserver.cancelPending()
+        if invalidateOperation { fileOrganizationController?.invalidateOperationContext() }
     }
 
     private var canTrackNativeDrag: Bool {
@@ -635,6 +637,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleAutoOrganization() {
         if desktopWatcher.running {
             desktopWatcher.stop()
+            fileOrganizationController?.invalidateOperationContext()
             autoSortError = nil
             refreshMenuState()
             return
@@ -675,12 +678,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleDesktopDirectoryChange() {
         guard canScheduleAutoOrganization, let controller = fileOrganizationController,
               let zones = currentOrganizationZones() else { return }
-        do { try controller.autoOrganize(zones: zones) }
-        catch {
-            desktopWatcher.stop()
-            autoSortError = error.localizedDescription
-            NSLog("Desktop Zones auto organization stopped: %@", error.localizedDescription)
-            refreshMenuState()
+        Task { @MainActor [weak self, weak controller] in
+            guard let self, let controller, self.canScheduleAutoOrganization,
+                  self.currentOrganizationZones() == zones else { return }
+            do {
+                try await controller.autoOrganize(zones: zones) {
+                    self.desktopWatcher.running && self.visibility.visible && !self.dropQueued &&
+                    !self.dragObserver.isTracking && NSEvent.pressedMouseButtons == 0 &&
+                    self.overlayCoordinator?.mode == .locked && self.overlayCoordinator?.panelsHidden == false &&
+                    self.quickHide?.isHidden != true && NSApp.modalWindow == nil &&
+                    self.currentOrganizationZones() == zones
+                }
+            } catch is CancellationError {
+                // State changed while reading; do not retry an obsolete event.
+            } catch {
+                self.desktopWatcher.stop()
+                self.autoSortError = error.localizedDescription
+                NSLog("Desktop Zones auto organization stopped: %@", error.localizedDescription)
+                self.refreshMenuState()
+            }
         }
     }
 

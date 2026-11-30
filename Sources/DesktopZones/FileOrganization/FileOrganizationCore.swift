@@ -286,7 +286,12 @@ struct ResizeReflowSession: Equatable, Sendable {
 
 @MainActor
 final class FinderMembershipService {
-    static let scanScript = """
+    // All background AppleScript work is serialized. Never pass an Apple
+    // event descriptor or NSAppleScript instance across isolation boundaries.
+    private nonisolated static let readQueue = DispatchQueue(label: "com.steven.DesktopZones.finder-read", qos: .userInitiated)
+    private static var asynchronousReadInFlight = false
+
+    nonisolated static let scanScript = """
     with timeout of 5 seconds
     tell application "Finder"
         set viewOptions to icon view options of container window of desktop
@@ -338,7 +343,7 @@ final class FinderMembershipService {
 
     /// Selection is queried only for explicitly enabled native drag tracking.
     /// Require the same selection on both sides of the coordinate scan.
-    static var scanScriptWithSelection: String {
+    nonisolated static var scanScriptWithSelection: String {
         let selectionBefore = """
         set selectedURLsBefore to {}
         repeat with selectedItem in (get selection)
@@ -373,16 +378,49 @@ final class FinderMembershipService {
     }
 
     func scan(zones: [Zone], includeSelection: Bool = false) throws -> FileMembershipSnapshot {
+        guard !Self.asynchronousReadInFlight else {
+            throw FileOrganizationError.finder(message: "Another Finder read is still in progress.", number: nil)
+        }
         let finderPID = try Self.runningFinderPID()
+        let snapshot = try Self.readSnapshot(zones: zones, includeSelection: includeSelection)
+        guard try Self.runningFinderPID() == finderPID else {
+            throw FileOrganizationError.finder(message: "Finder restarted during the scan.", number: nil)
+        }
+        return snapshot
+    }
+
+    /// Keep the gate until the worker actually finishes, even if the caller
+    /// invalidates its result. Cancellation cannot stop a live AppleEvent.
+    func scanAsync(zones: [Zone], includeSelection: Bool = false) async throws -> FileMembershipSnapshot {
+        try Task.checkCancellation()
+        guard !Self.asynchronousReadInFlight else {
+            throw FileOrganizationError.finder(message: "Another Finder read is still in progress.", number: nil)
+        }
+        let finderPID = try Self.runningFinderPID()
+        Self.asynchronousReadInFlight = true
+        defer { Self.asynchronousReadInFlight = false }
+        let snapshot: FileMembershipSnapshot = try await withCheckedThrowingContinuation { continuation in
+            Self.readQueue.async {
+                let result = autoreleasepool {
+                    Result { try Self.readSnapshot(zones: zones, includeSelection: includeSelection) }
+                }
+                continuation.resume(with: result)
+            }
+        }
+        try Task.checkCancellation()
+        guard try Self.runningFinderPID() == finderPID else {
+            throw FileOrganizationError.finder(message: "Finder restarted during the scan.", number: nil)
+        }
+        return snapshot
+    }
+
+    private nonisolated static func readSnapshot(zones: [Zone], includeSelection: Bool) throws -> FileMembershipSnapshot {
         let script = NSAppleScript(source: includeSelection ? Self.scanScriptWithSelection : Self.scanScript)
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
             let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
             let number = errorInfo?[NSAppleScript.errorNumber] as? Int
             throw FileOrganizationError.finder(message: message, number: number)
-        }
-        guard try Self.runningFinderPID() == finderPID else {
-            throw FileOrganizationError.finder(message: "Finder restarted during the scan.", number: nil)
         }
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
         let decoded = try Self.decode(descriptor, desktop: desktop)
@@ -401,12 +439,12 @@ final class FinderMembershipService {
         return snapshot
     }
 
-    static func integer(_ descriptor: NSAppleEventDescriptor) -> Int? {
+    nonisolated static func integer(_ descriptor: NSAppleEventDescriptor) -> Int? {
         guard descriptor.descriptorType == typeSInt32 || descriptor.descriptorType == typeSInt16 else { return nil }
         return Int(descriptor.int32Value)
     }
 
-    static func directDesktopURL(_ raw: String, name: String, desktop: URL?) -> Bool {
+    nonisolated static func directDesktopURL(_ raw: String, name: String, desktop: URL?) -> Bool {
         guard let desktop, PersistentMembershipStore.isSafeName(name),
               let url = URL(string: raw), url.isFileURL,
               (url.host == nil || url.host == "" || url.host == "localhost"),
@@ -415,7 +453,7 @@ final class FinderMembershipService {
             desktop.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
-    static func selectedNames(urls: [String], items: [FinderDesktopEntry]) -> Set<String>? {
+    nonisolated static func selectedNames(urls: [String], items: [FinderDesktopEntry]) -> Set<String>? {
         guard !urls.isEmpty, Set(urls).count == urls.count else { return nil }
         var byURL: [String: String] = [:]
         for item in items where item.isDirectDesktopItem {
@@ -429,7 +467,7 @@ final class FinderMembershipService {
         return names
     }
 
-    static func decode(
+    nonisolated static func decode(
         _ descriptor: NSAppleEventDescriptor, desktop: URL? = nil
     ) throws -> (totalCount: Int, items: [FinderDesktopEntry], failures: [String], selectedURLs: [String]?, iconMetrics: FinderIconMetrics?) {
         guard descriptor.descriptorType == typeAEList,
@@ -510,7 +548,7 @@ final class FinderMembershipService {
         return (total, items, failures, selectedURLs, metrics)
     }
 
-    static func assign(
+    nonisolated static func assign(
         items: [FinderDesktopEntry],
         finderItemCount: Int,
         failures: [String],
@@ -540,7 +578,7 @@ final class FinderMembershipService {
         )
     }
 
-    static func rowMajorSorted(
+    nonisolated static func rowMajorSorted(
         _ items: [FinderDesktopEntry],
         rowTolerance: Int = 40
     ) -> [FinderDesktopEntry] {

@@ -26,3 +26,6 @@ Source work now includes idempotent partial-edge geometry, malformed-coordinate 
 
 ## Current preparation checkpoint
 Rules preserve explicit group assignments; collapsed populated targets are blocked; editor callbacks cancel stale gestures; journal retirement verifies exact bytes. Scan limits reduce but do not eliminate synchronous Finder latency. Native-hide preference/recovery decisions are modeled and exposed read-only in diagnostics, with regression sources; no native mutation adapter or watchdog is connected. Native validation and full final audits remain open.
+
+## Async read checkpoint
+Most UI planning scans now run on a serial background queue with lifecycle-generation checks and a no-overlap gate. Actual write verification, native drag and resize completion still need review; no runtime responsiveness or SDK compilation is verified.

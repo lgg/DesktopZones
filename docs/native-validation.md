@@ -69,3 +69,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify save failures during reset, quit with unsaved edits, and coordinate organization immediately after a debounced edit. Exercise appearance controls with Russian labels, accessibility, environment renderer overrides and repeated display-menu refreshes. Verify state readback and failed publication handling.
 
 - Verify arrangements on display edges and with large icons/item info, including adjacent monitors. Compare native icon footprints to the estimate; exercise dense desktop capacity and measure planner latency. Undo and recovery should restore preexisting valid edge anchors without enforcing new-arrangement geometry.
+
+- Verify asynchronous read-only/preview responsiveness, cancellation on Space/display/session changes, and disabling automatic organization while a scan runs. Confirm serial AppleScript behavior and Automation permission attribution on supported macOS versions. A cancelled read must drain before any new transaction starts. Native drag and executor write scans are still synchronous at this checkpoint.
