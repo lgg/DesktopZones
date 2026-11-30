@@ -94,8 +94,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlayCoordinator?.updateAppearance(settings)
         }
         fileOrganizationController?.onStateChanged = { [weak self] in
-            self?.cancelDeferredOrganization(invalidateOperation: false)
-            self?.refreshMenuState()
+            guard let self else { return }
+            self.cancelDeferredOrganization(invalidateOperation: false)
+            self.refreshMenuState()
+            // A display change may have arrived while a transaction was
+            // draining. Revisit the pending topology only once idle.
+            if self.fileOrganizationController?.isBusy == false,
+               self.fileOrganizationController?.hasPendingRecovery == false,
+               self.autoProfilesEnabled, let topology = DisplayIdentity.topology,
+               topology != self.lastTopology {
+                self.scheduleOverlayRefresh(after: 0.25)
+            }
         }
         fileOrganizationController?.onBeginResizeReflow = { [weak overlayCoordinator] in
             overlayCoordinator?.setMode(.editing)
@@ -137,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
         overlayCoordinator.canAcceptDrop = { [weak self] id, urls in self?.dropContext(id: id, urls: urls) != nil }
         fileOrganizationController?.currentZones = { [weak self] in
-            guard let self, self.store?.confirmPersistedLayout() == true else { return nil }
+            guard let self, NSApp.modalWindow == nil, self.store?.confirmPersistedLayout() == true else { return nil }
             return self.currentOrganizationZones()
         }
         fileOrganizationController?.currentTopology = { [weak self] in
@@ -383,7 +392,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 confirm.addButton(withTitle: L10n.text("Cancel"))
                 if confirm.runModal() == .alertFirstButtonReturn, visibility.visible,
                    try profiles.captureBaseline().bytes == profileBaseline.bytes {
-                    try profiles.remove(id: profile.id, expected: profile)
+                    try profiles.remove(id: profile.id, expected: profile, expectedCatalog: profileBaseline)
                 }
             }
         } catch { NSAlert(error: error).runModal() }
@@ -459,6 +468,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showDiagnostics() {
+        guard NSApp.modalWindow == nil, fileOrganizationController?.isPerformingOperation != true, !dropQueued else { return }
+        cancelDeferredOrganization()
         quickHide?.restore()
         let topology = DisplayIdentity.topology
         let screens = topology?.screens ?? []
@@ -522,7 +533,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard prompt.runModal() == .alertFirstButtonReturn else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated {
-                    guard self != nil, let primary = DisplayIdentity.primary, NSApp.modalWindow == nil else { return }
+                    guard let self, self.visibility.visible, !self.dropQueued,
+                          self.fileOrganizationController?.isPerformingOperation != true,
+                          let primary = DisplayIdentity.primary, NSApp.modalWindow == nil else { return }
                     let pointer = NSEvent.mouseLocation
                     let point = CGPoint(x: pointer.x - primary.frame.minX, y: primary.frame.maxY - pointer.y)
                     let hit = FinderDesktopHit.at(point)
@@ -538,6 +551,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showGeneralSettings() {
+        guard !dropQueued, fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
+        cancelDeferredOrganization()
         quickHide?.restore()
         let alert = NSAlert()
         alert.messageText = L10n.text("General Settings")
@@ -565,19 +580,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.accessoryView = stack
         alert.addButton(withTitle: L10n.text("Save"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, visibility.visible,
+              !dropQueued, fileOrganizationController?.isPerformingOperation != true,
+              QuickHideShortcut.allCases.indices.contains(shortcut.indexOfSelectedItem),
+              AppLanguage.allCases.indices.contains(language.indexOfSelectedItem) else { return }
         general.lockedDropTargets = drops.state == .on
         general.fallback = fallback.state == .on ? .solid : .refuse
         quickHide?.fallback = general.fallback
         if (gesture.state == .on) != (quickHide?.gestureEnabled == true) { toggleQuickHideGesture() }
-        guard QuickHideShortcut.allCases.indices.contains(shortcut.indexOfSelectedItem),
-              AppLanguage.allCases.indices.contains(language.indexOfSelectedItem) else { return }
         let selected = QuickHideShortcut.allCases[shortcut.indexOfSelectedItem]
         if selected != general.shortcut || (hotkey.state == .on) != quickHotKey.enabled {
+            let previous = general.shortcut
+            let wasEnabled = quickHotKey.enabled
             quickHotKey.stop()
-            general.shortcut = selected
-            if hotkey.state == .on { toggleQuickHideHotKey() }
-            else { general.shortcutEnabled = false }
+            if hotkey.state == .off {
+                general.shortcut = selected
+                general.shortcutEnabled = false
+            } else if quickHotKey.start(shortcut: selected) {
+                general.shortcut = selected
+                general.shortcutEnabled = true
+            } else {
+                // A failed change should not silently discard a working
+                // shortcut. Restore the previous registration when possible.
+                let restored = wasEnabled && quickHotKey.start(shortcut: previous)
+                general.shortcut = previous
+                general.shortcutEnabled = restored
+                let warning = NSAlert()
+                warning.messageText = L10n.text("Could not register ") + selected.displayName
+                warning.informativeText = restored
+                    ? L10n.text("The previous shortcut remains active.")
+                    : L10n.text("The shortcut may already be used by another app. Menu and double-click controls remain available.")
+                warning.runModal()
+            }
         }
         let selectedLanguage = AppLanguage.allCases[language.indexOfSelectedItem]
         if selectedLanguage != general.language {
@@ -747,7 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var recoveryAvailable: Bool {
-        guard visibility.visible, overlayCoordinator?.isSessionVisible == true,
+        guard visibility.visible, overlayCoordinator?.isSessionVisible == true, NSApp.modalWindow == nil,
               fileOrganizationController?.isEnabled == true, let topology = DisplayIdentity.topology else { return false }
         return topology.screens.count == 1 || multiDisplayFinderEnabled
     }

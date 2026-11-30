@@ -184,20 +184,18 @@ final class LayoutStore {
 
     func move(id: String, x: CGFloat, y: CGFloat) {
         guard x.isFinite, y.isFinite else { return }
-        update(id: id) { zone in
+        if update(id: id, transform: { zone in
             let size = viewportFor(zone)
             return ZoneLayout.move(ZoneLayout.clamp(zone, to: size), toX: x, y: y, in: size)
-        }
-        scheduleSave()
+        }) { scheduleSave() }
     }
 
     func resize(id: String, width: CGFloat, height: CGFloat) {
         guard width.isFinite, height.isFinite else { return }
-        update(id: id) { zone in
+        if update(id: id, transform: { zone in
             let size = viewportFor(zone)
             return ZoneLayout.resize(ZoneLayout.clamp(zone, to: size), width: width, height: height, in: size)
-        }
-        scheduleSave()
+        }) { scheduleSave() }
     }
 
     // Persist display assignment once; disconnected zones remain in storage untouched.
@@ -227,21 +225,19 @@ final class LayoutStore {
 
     func rename(id: String, name: String?) {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        update(id: id) { original in
+        if update(id: id, transform: { original in
             var zone = original
-            zone.name = trimmed?.isEmpty == false ? String(trimmed!.prefix(256)) : nil
+            zone.name = trimmed.flatMap { $0.isEmpty ? nil : String($0.prefix(256)) }
             return zone
-        }
-        scheduleSave()
+        }) { scheduleSave() }
     }
 
     func setCollapsed(id: String, collapsed: Bool) {
-        update(id: id) { original in
+        if update(id: id, transform: { original in
             var zone = original
             zone.collapsed = collapsed ? true : nil
             return zone
-        }
-        scheduleSave()
+        }) { scheduleSave() }
     }
 
     @discardableResult

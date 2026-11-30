@@ -37,6 +37,7 @@ enum L10n {
         "Start": "Начать",
         "Archive Unresolved Operation…": "Архивировать прерванную операцию…",
         "Cancel Finder Operation": "Отменить операцию Finder",
+        "The previous shortcut remains active.": "Предыдущее сочетание клавиш остаётся активным.",
         "Waiting for Finder to Finish Reading…": "Ожидание завершения чтения Finder…",
         "Cancellation discards the result; an already sent AppleEvent must finish. A published recovery journal is preserved.": "При отмене результат отбрасывается, но отправленный AppleEvent должен завершиться. Созданный журнал восстановления сохраняется.",
         "Archive unresolved operation?": "Архивировать незавершённую операцию?",

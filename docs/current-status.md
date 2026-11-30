@@ -154,3 +154,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Finder request budget and Undo provenance audit
 - Scan time budget now includes view/options and selection stages; selected-item counts are bounded before URL enumeration. Coordinate AppleScript uses a single elapsed budget across preflight, writes and verification rather than a write-only timer. It rejects incomplete URL maps and unsupported view metrics before compilation; decoder and journal item counts are bounded. Temporarily missing/unverified Finder objects no longer quarantine an otherwise valid Undo. These are cooperative checks between events, not a hard interruption of an in-progress AppleEvent. Added source regressions; no execution.
+
+### Profile and settings lifecycle audit
+- Profile removal verifies the exact catalog bytes within the mutation, not only the selected entry. Deferred topology restoration is revisited after a Finder transaction drains. Coordinate authorization rejects unrelated modal windows. General settings validate all selections before updating and restore the prior shortcut if registration of the new one fails. Rejected geometry/name mutations no longer schedule a save that would erase their error. Added source regression for stale catalog removal. No tests run.

@@ -145,6 +145,14 @@ enum DesktopZonesSelfTest {
                 require(false, "stale profile catalog confirmation rejected")
             } catch {}
             let profile = try profiles.automatic(for: topology)!
+            let capturedCatalog = try profiles.captureBaseline()
+            try profiles.save(name: "Other", topology: topology, zones: loaded.zones, automatic: false)
+            do {
+                try profiles.remove(id: profile.id, expected: profile, expectedCatalog: capturedCatalog)
+                require(false, "stale catalog cannot remove a profile even when the profile itself is unchanged")
+            } catch {}
+            let remainingProfiles = try profiles.matching(topology)
+            require(remainingProfiles.contains(profile) && remainingProfiles.count == 2, "stale removal preserves both profiles")
             require(profile.zones.count == 1, "profile contains only topology zones")
             try loaded.restoreProfile(profile, topology: topology)
             try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: false)

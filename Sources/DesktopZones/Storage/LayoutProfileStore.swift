@@ -138,8 +138,9 @@ final class LayoutProfileStore {
         return catalog.profiles.first { $0.topology == topology && catalog.automaticIDs.contains($0.id) }
     }
 
-    func remove(id: UUID, expected: NamedLayoutProfile? = nil) throws {
+    func remove(id: UUID, expected: NamedLayoutProfile? = nil, expectedCatalog: Baseline? = nil) throws {
         let baseline = try stateBytes()
+        if let expectedCatalog, baseline != expectedCatalog.bytes { throw LayoutProfileError.invalid }
         let original = try decodeCatalog(baseline)
         var catalog = original
         if let expected, catalog.profiles.first(where: { $0.id == id }) != expected { throw LayoutProfileError.invalid }
