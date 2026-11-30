@@ -20,6 +20,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private var captureGroupsItem: NSMenuItem?
     private var restoreGroupsItem: NSMenuItem?
     private var applyRulesItem: NSMenuItem?
+    private var autoRulesItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
@@ -201,6 +202,11 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             rules.isEnabled = false
             submenu.addItem(rules)
             applyRulesItem = rules
+            let auto = NSMenuItem(title: "Automatic Organization (This Session)", action: #selector(AppDelegate.toggleAutoOrganization), keyEquivalent: "")
+            auto.target = target
+            auto.isEnabled = false
+            submenu.addItem(auto)
+            autoRulesItem = auto
             captureGroupsItem = capture
             restoreGroupsItem = restore
             submenu.insertItem(.separator(), at: 1)
@@ -240,6 +246,13 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         editItem.state = mode == .editing ? .on : .off
         lockItem.isEnabled = mode != .locked
         lockItem.state = mode == .locked ? .on : .off
+    }
+
+    func update(autoOrganization: Bool, available: Bool, error: String?) {
+        autoRulesItem?.state = autoOrganization ? .on : .off
+        autoRulesItem?.isEnabled = autoOrganization || available
+        autoRulesItem?.toolTip = error
+        autoRulesItem?.title = error == nil ? "Automatic Organization (This Session)" : "Automatic Organization (Stopped — Retry)"
     }
 
     func update(savedGroups: Bool, enabled: Bool) {

@@ -50,3 +50,8 @@ All changes are uncompiled and unverified on macOS. No CI or runners were invoke
 - Rule planner for extension/folder/extensionless matching with global exact-name exclusions, deterministic first match, existing membership preservation and overlap/clearance/capacity checks. Unknown or excluded files are not moved.
 - Explicit Apply Organization Rules menu action with preview, revalidation, and existing coordinate-only executor/undo. Background automation remains pending.
 - Added source-only tests for matching, exclusions and ineligible files.
+
+## Eighth source pass — not built or tested
+- Session-only opt-in automatic organization using a debounced directory event watcher; no polling and no startup scan. Disabled on errors, paused during editing, modal dialogs, Quick Hide, sleep and multiple displays. Events during pause are deliberately dropped; manual Apply remains available.
+- Recheck current zone geometry and display eligibility before applying arrangement plans or saving memberships. Prevent reentrant manual organization operations.
+- Native permission and Finder integration remain unverified. Automatic mode can rearrange existing target-zone icons as stated in its opt-in prompt.

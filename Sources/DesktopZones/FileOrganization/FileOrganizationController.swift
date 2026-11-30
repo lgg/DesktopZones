@@ -8,6 +8,8 @@ final class FileOrganizationController {
     private let persistentGroups = PersistentMembershipStore()
     private var reportWindows: [NSWindow] = []
     private var resizeReflowSession: ResizeReflowSession?
+    private var performingOperation = false
+    var currentZones: (() -> [Zone]?)?
 
     var onStateChanged: (() -> Void)?
     var onBeginResizeReflow: (() -> Void)?
@@ -20,6 +22,7 @@ final class FileOrganizationController {
     var groupsByType: Bool { settings.groupByType }
     var hasSavedGroups: Bool { persistentGroups.hasSavedGroups }
     var canUndo: Bool { settings.isEnabled && executor.canUndo }
+    var isBusy: Bool { performingOperation || resizeReflowSession != nil }
     var hasPendingResizeReflow: Bool { resizeReflowSession != nil }
 
     func toggleEnabled() {
@@ -71,6 +74,7 @@ final class FileOrganizationController {
             alert.addButton(withTitle: "Arrange Icons")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
+            try ensureCurrent(zones)
             let result = try executor.apply(preview)
             showReport(title: "Zone Arrangement Result", text: result.report)
             onStateChanged?()
@@ -87,7 +91,10 @@ final class FileOrganizationController {
             alert.addButton(withTitle: "Save Groups")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            let saved = try persistentGroups.capture(snapshot)
+            try ensureCurrent(zones)
+            let latest = try requireEnabledScan(zones: zones)
+            guard latest == snapshot else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
+            let saved = try persistentGroups.capture(latest)
             showReport(title: "Saved Groups", text: "Saved \(saved) file identities. No files or icons moved.")
             onStateChanged?()
         }
@@ -116,6 +123,7 @@ final class FileOrganizationController {
             guard refreshedPreview == preview else {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
             }
+            try ensureCurrent(zones)
             let result = try executor.apply(refreshedPreview)
             showReport(title: "Restored Groups", text: result.report)
             onStateChanged?()
@@ -146,9 +154,32 @@ final class FileOrganizationController {
             guard refreshed == preview else {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
             }
+            try ensureCurrent(zones)
             let result = try executor.apply(refreshed)
             showReport(title: "Organization Rules", text: result.report)
             onStateChanged?()
+        }
+    }
+
+    /// Called only by the explicitly enabled event watcher. It never prompts,
+    /// never retries failures, and moves only icon coordinates.
+    func autoOrganize(zones: [Zone]) throws {
+        guard settings.isEnabled, !isBusy else { return }
+        performingOperation = true
+        defer { performingOperation = false; onStateChanged?() }
+        let snapshot = try requireEnabledScan(zones: zones)
+        let preview = try OrganizationRules.preview(snapshot: snapshot, zones: zones,
+            eligible: { (try? persistentGroups.identity(for: $0.name)) != nil },
+            groupByType: settings.groupByType)
+        guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
+        guard preview.moves.contains(where: { $0.originalPosition != $0.targetPosition }) else { return }
+        try ensureCurrent(zones)
+        _ = try executor.apply(preview)
+    }
+
+    private func ensureCurrent(_ zones: [Zone]) throws {
+        guard settings.isEnabled, let actual = currentZones?(), actual == zones else {
+            throw PersistentMembershipError.conflict(["Display configuration or zone layout changed."])
         }
     }
 
@@ -213,6 +244,7 @@ final class FileOrganizationController {
                 onBeginResizeReflow?()
                 return
             }
+            try ensureCurrent(zones)
             let result = try executor.apply(preview)
             resizeReflowSession = nil
             showReport(title: "Resize Reflow Result", text: result.report)
@@ -232,6 +264,9 @@ final class FileOrganizationController {
             alert.addButton(withTitle: "Restore Positions")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard settings.isEnabled, currentZones?() != nil else {
+                throw PersistentMembershipError.conflict(["Display configuration changed."])
+            }
             let result = try executor.undo()
             showReport(title: "Zone Arrangement Undo", text: result.report)
         }
@@ -243,6 +278,9 @@ final class FileOrganizationController {
     }
 
     private func perform(_ operation: () throws -> Void) {
+        guard !performingOperation else { return }
+        performingOperation = true
+        defer { performingOperation = false }
         do {
             try operation()
         } catch {

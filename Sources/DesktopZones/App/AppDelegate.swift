@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var fileOrganizationController: FileOrganizationController?
     private var singleInstanceGuard: SingleInstanceGuard?
     private var quickHide: QuickHideController?
+    private let desktopWatcher = DesktopDirectoryWatcher()
+    private var autoSortError: String?
     private let loginItemManager = LoginItemManager()
     private lazy var loginItemAvailable = Bundle.main.object(
         forInfoDictionaryKey: "DesktopZonesDisableLaunchAtLogin"
@@ -94,11 +96,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.appearancePanelController = appearancePanelController
         self.fileOrganizationController = fileOrganizationController
 
+        fileOrganizationController?.currentZones = { [weak self] in self?.currentOrganizationZones() }
+        desktopWatcher.onChange = { [weak self] in self?.handleDesktopDirectoryChange() }
+        desktopWatcher.onInvalidated = { [weak self] in
+            self?.autoSortError = "Desktop folder changed or became inaccessible."
+            self?.refreshMenuState()
+        }
         observeLifecycle()
         refreshMenuState()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        desktopWatcher.stop()
         quickHide?.stop()
         overlayCoordinator?.saveNow()
         removeObservers()
@@ -111,10 +120,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Finder coordinates are not yet normalized across displays. Do not write a
     // potentially incorrect layout while more than one display is connected.
+    private func currentOrganizationZones() -> [Zone]? {
+        guard NSScreen.screens.count == 1, let screen = DisplayIdentity.primary,
+              let id = DisplayIdentity.id(for: screen), let store else { return nil }
+        return store.zones(on: id)
+    }
+
     private func organizationZones(showAlert: Bool = true) -> [Zone]? {
         quickHide?.restore()
-        guard NSScreen.screens.count == 1, let screen = DisplayIdentity.primary,
-              let id = DisplayIdentity.id(for: screen), let store else {
+        guard let zones = currentOrganizationZones() else {
             if showAlert {
                 let alert = NSAlert()
                 alert.messageText = "Finder organization requires one connected display for now."
@@ -123,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return nil
         }
-        return store.zones(on: id)
+        return zones
     }
 
     @objc func toggleQuickHide() {
@@ -215,6 +229,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleFileOrganization() {
         fileOrganizationController?.toggleEnabled()
+        if fileOrganizationController?.isEnabled != true { desktopWatcher.stop() }
+        refreshMenuState()
+    }
+
+    @objc func toggleAutoOrganization() {
+        if desktopWatcher.running {
+            desktopWatcher.stop()
+            autoSortError = nil
+            refreshMenuState()
+            return
+        }
+        guard fileOrganizationController?.isEnabled == true,
+              let zones = currentOrganizationZones(),
+              zones.contains(where: { !($0.extensionRules ?? []).isEmpty }),
+              let directory = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return }
+        let alert = NSAlert()
+        alert.messageText = "Enable automatic icon organization for this session?"
+        alert.informativeText = "When Desktop folder entries change, matching outside icons and existing members of their target zones may be rearranged. Files never move. Keep Finder Stacks off and Sort By set to None. Automation pauses during editing, sleep, Quick Hide and multiple displays; on an error it disables itself."
+        alert.addButton(withTitle: "Enable")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        autoSortError = nil
+        if !desktopWatcher.start(url: directory) {
+            autoSortError = "Could not watch the Desktop folder."
+            let error = NSAlert()
+            error.messageText = autoSortError ?? "Could not start."
+            error.runModal()
+        }
+        refreshMenuState()
+    }
+
+    private func handleDesktopDirectoryChange() {
+        guard desktopWatcher.running, let controller = fileOrganizationController,
+              controller.isEnabled, !controller.isBusy,
+              overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
+              quickHide?.isHidden != true, NSApp.modalWindow == nil,
+              let zones = currentOrganizationZones() else { return }
+        do { try controller.autoOrganize(zones: zones) }
+        catch {
+            desktopWatcher.stop()
+            autoSortError = error.localizedDescription
+            NSLog("Desktop Zones auto organization stopped: %@", error.localizedDescription)
+            refreshMenuState()
+        }
     }
 
     @objc func previewZoneMembership() {
@@ -356,6 +414,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarManager?.update(
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable
         )
+        menuBarManager?.update(autoOrganization: desktopWatcher.running,
+            available: fileOrganizationController?.isEnabled == true && NSScreen.screens.count == 1,
+            error: autoSortError)
         menuBarManager?.update(savedGroups: fileOrganizationController?.hasSavedGroups ?? false,
             enabled: fileOrganizationController?.isEnabled == true && NSScreen.screens.count == 1)
         menuBarManager?.update(
