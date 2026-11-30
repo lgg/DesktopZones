@@ -75,3 +75,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify short native drags ending before baseline return do not save groups; longer drags remain responsive, and a second gesture, key, permission loss, or Space change discards the first scan. Check resize preview/rescan cancellation preserves the captured session. Verify no overlapping AppleScript reads after cancellation.
 
 - Verify cancellation during initial/preflight/postflight reads for Arrange, Undo and Recovery; ensure state is unchanged before journal publication, and pending recovery is retained after publication. Check CLI acceptance exit status and Automation permissions. Measure the remaining synchronous write-script interval separately.
+
+- During a slow read choose Cancel Finder Operation; verify the menu shows waiting until the read exits, competing commands remain disabled, and no new write begins. Cancel after journal publication and during postflight; recovery/archive must become available only after the operation drains. Confirm Russian labels and VoiceOver behavior.

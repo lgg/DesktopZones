@@ -473,6 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Finder integration: " + (fileOrganizationController?.isEnabled == true ? "enabled" : "disabled"),
             "Multi-display Finder: " + (multiDisplayFinderEnabled ? "experimental enabled" : "disabled"),
             "Pending recovery: " + (fileOrganizationController?.hasPendingRecovery == true ? "yes" : "no"),
+            "Finder operation: " + (fileOrganizationController?.isCancellationPending == true ? "cancelling (waiting for read)" :
+                (fileOrganizationController?.isPerformingOperation == true ? "active" : "idle")),
             "Layout writes blocked: " + (store?.writesBlocked == true ? "yes" : "no"),
             "Layout save error: " + (store?.lastPersistenceError == nil ? "none" : "present"),
             "Native drag tracking: " + (dragObserver.enabled ? "enabled" : "disabled"),
@@ -726,6 +728,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return topology.screens.count == 1 || multiDisplayFinderEnabled
     }
 
+    @objc func cancelFinderOperation() {
+        guard fileOrganizationController?.isPerformingOperation == true else { return }
+        desktopWatcher.cancelPending()
+        dragObserver.cancelPending()
+        fileOrganizationController?.cancelCurrentOperation()
+        refreshMenuState()
+    }
+
     @objc func archiveInterruptedOperation() {
         cancelDeferredOrganization()
         fileOrganizationController?.archiveInterruptedOperation()
@@ -929,7 +939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             loginItemState: loginItemAvailable ? loginItemManager.state : .unavailable
         )
         menuBarManager?.update(recoveryPending: fileOrganizationController?.hasPendingRecovery == true,
-            enabled: recoveryAvailable)
+            enabled: recoveryAvailable, operationActive: fileOrganizationController?.isPerformingOperation == true)
         menuBarManager?.update(nativeDragTracking: dragObserver.enabled, available: canTrackNativeDrag)
         menuBarManager?.update(multiDisplayFinder: multiDisplayFinderEnabled)
         menuBarManager?.update(autoOrganization: desktopWatcher.running,
@@ -947,6 +957,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             canUndoFileOrganization: fileOrganizationController?.canUndo ?? false,
             hasPendingResizeReflow: fileOrganizationController?.hasPendingResizeReflow ?? false
         )
+        menuBarManager?.updateOperationState(active: fileOrganizationController?.isPerformingOperation == true,
+            cancelling: fileOrganizationController?.isCancellationPending == true)
     }
 
     private func scheduleOverlayRefresh(after delay: TimeInterval) {

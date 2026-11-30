@@ -28,6 +28,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private var recoveryItem: NSMenuItem?
     private var archiveRecoveryItem: NSMenuItem?
     private var dragTrackingItem: NSMenuItem?
+    private var cancelOperationItem: NSMenuItem?
     var onMenuWillOpen: (() -> Void)?
 
     init(target: AnyObject, fileOrganizationAvailable: Bool = false) {
@@ -238,6 +239,12 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             multi.target = target
             submenu.addItem(multi)
             multiFinderItem = multi
+            let cancel = NSMenuItem(title: L10n.text("Cancel Finder Operation"), action: #selector(AppDelegate.cancelFinderOperation), keyEquivalent: "")
+            cancel.target = target
+            cancel.isEnabled = false
+            cancel.isHidden = true
+            submenu.addItem(cancel)
+            cancelOperationItem = cancel
             let recovery = NSMenuItem(title: L10n.text("Recover Interrupted Arrangement…"), action: #selector(AppDelegate.recoverInterruptedOperation), keyEquivalent: "")
             recovery.target = target
             recovery.isEnabled = false
@@ -300,10 +307,30 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         dragTrackingItem?.isEnabled = nativeDragTracking || available
     }
 
-    func update(recoveryPending: Bool, enabled: Bool) {
-        recoveryItem?.isEnabled = recoveryPending && enabled
+    func update(recoveryPending: Bool, enabled: Bool, operationActive: Bool) {
+        recoveryItem?.isEnabled = recoveryPending && enabled && !operationActive
         recoveryItem?.state = recoveryPending ? .on : .off
-        archiveRecoveryItem?.isEnabled = recoveryPending
+        archiveRecoveryItem?.isEnabled = recoveryPending && !operationActive
+    }
+
+    func updateOperationState(active: Bool, cancelling: Bool) {
+        cancelOperationItem?.isHidden = !active
+        cancelOperationItem?.isEnabled = active && !cancelling
+        cancelOperationItem?.title = cancelling
+            ? L10n.text("Waiting for Finder to Finish Reading…")
+            : L10n.text("Cancel Finder Operation")
+        cancelOperationItem?.toolTip = L10n.text("Cancellation discards the result; an already sent AppleEvent must finish. A published recovery journal is preserved.")
+        fileOrganizationToggleItem?.isEnabled = !active
+        if active {
+            typeGroupingItem?.isEnabled = false
+            fileMembershipItem?.isEnabled = false
+            resizeReflowItem?.isEnabled = false
+            arrangeFilesItem?.isEnabled = false
+            undoFileArrangementItem?.isEnabled = false
+            captureGroupsItem?.isEnabled = false
+            restoreGroupsItem?.isEnabled = false
+            applyRulesItem?.isEnabled = false
+        }
     }
 
     func update(multiDisplayFinder: Bool) { multiFinderItem?.state = multiDisplayFinder ? .on : .off }

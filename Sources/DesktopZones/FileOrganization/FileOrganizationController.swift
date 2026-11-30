@@ -54,7 +54,16 @@ final class FileOrganizationController {
     var canUndo: Bool { settings.isEnabled && executor.canUndo }
     var isBusy: Bool { performingOperation || resizeReflowSession != nil }
     var isPerformingOperation: Bool { performingOperation }
+    var isCancellationPending: Bool {
+        performingOperation && operationGeneration != nil && operationGeneration != contextGeneration
+    }
     var hasPendingResizeReflow: Bool { resizeReflowSession != nil }
+
+    func cancelCurrentOperation() {
+        guard performingOperation, operationGeneration != nil, !isCancellationPending else { return }
+        invalidateOperationContext()
+        onStateChanged?()
+    }
 
     func toggleEnabled() {
         guard !performingOperation else { return }
@@ -338,6 +347,7 @@ final class FileOrganizationController {
         defer { performingOperation = false; operationTopology = nil; operationGeneration = nil; onStateChanged?() }
         let groupBaseline = try persistentGroups.captureBaseline()
         let (preview, expected) = try await rulePlan(zones: zones, baseline: groupBaseline)
+        try checkOperationContext()
         guard stillAllowed() else { throw CancellationError() }
         guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
         guard preview.moves.contains(where: { $0.originalPosition != $0.targetPosition }) else { return }
@@ -571,7 +581,13 @@ final class FileOrganizationController {
             } catch is CancellationError {
                 // A stale read is discarded. No coordinate operation starts.
             } catch {
-                if operationGeneration == contextGeneration { NSAlert(error: error).runModal() }
+                // A cancelled read can leave a published journal, especially
+                // during postflight. Surface that fact when the session is
+                // still visible; otherwise the Recovery menu remains the entry.
+                if operationGeneration == contextGeneration ||
+                    (executor.hasPendingRecovery && currentTopology?() != nil && NSApp.modalWindow == nil) {
+                    NSAlert(error: error).runModal()
+                }
             }
         }
     }

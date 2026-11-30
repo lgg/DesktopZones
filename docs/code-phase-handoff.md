@@ -33,3 +33,5 @@ Most UI planning scans now run on a serial background queue with lifecycle-gener
 Native drag baseline and completion and resize reflow planning now use the same serial asynchronous reader. Fast drags may be intentionally unrecorded if the selection baseline does not arrive before release. Transactional pre/postflight and coordinate writes are still synchronous; do not claim end-to-end nonblocking operation.
 
 All Finder snapshot reads in UI planning, native drag, transactional pre/postflight, Undo/Recovery and CLI acceptance now use the single serial asynchronous reader. Coordinate scripts still compile/execute synchronously to keep final authorization adjacent to mutation; the full write path is not yet nonblocking. Journal verification remains mandatory after awaited reads; Swift 6/native API and timing checks remain deferred.
+
+An explicit cancellation menu and operation-state diagnostics are implemented. Cancellation is cooperative; no new work is accepted until the active reader drains, and an existing journal is preserved. The coordinate-write script remains synchronous.

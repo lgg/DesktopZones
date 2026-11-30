@@ -133,3 +133,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Transactional read migration
 - Arrangement, Undo and recovery now await the serial reader for their initial, preflight and final snapshots. A stale context cannot archive an Undo or publish a journal before revalidation; prior Undo bytes are captured before the first awaited arrangement preflight. Coordinate-script compilation/execution remains synchronous on the main actor, with immediate authorization checks and no read worker active, to avoid inserting a suspension between permission validation and mutation. Interrupted or cancelled work after journal publication keeps recovery evidence. CLI acceptance and source-only tests updated to await operations. No compilation or runtime test has been performed.
+
+### Operation cancellation UI
+- An explicit menu command invalidates the active Finder operation while keeping the single-flight slot until the outstanding read returns. Menu state distinguishes cancelling from idle, blocks competing operations and disables recovery/archive until the current operation has drained. Diagnostics show the operation state. A published journal remains recoverable even if a cancellation follows coordinate mutation; cancellation is not a hard interruption of an AppleEvent. Native UI behavior is not yet validated.
