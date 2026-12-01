@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct PendingFinderTransaction: Codable, Equatable, Sendable {
     let version: Int
@@ -8,6 +9,12 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
     // Optional for compatibility with existing version-1 journals. New
     // transactions retain the predecessor's exact serialized representation.
     var previousUndoBytes: Data? = nil
+    // Bind the new Undo endpoint to the exact bytes prepared before the
+    // journal was published, even for the first arrangement. A digest
+    // avoids duplicating another potentially large document in the journal.
+    var committedUndoDigest: Data? = nil
+
+    static func digest(_ bytes: Data) -> Data { Data(SHA256.hash(data: bytes)) }
 
     var isValid: Bool {
         guard version == 1, ["ARRANGE", "UNDO"].contains(action),
@@ -16,6 +23,10 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
             guard let previousUndo, previousUndoBytes.count <= 64 * 1024 * 1024,
                   let decoded = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: previousUndoBytes),
                   decoded == previousUndo else { return false }
+        }
+        if let committedUndoDigest {
+            guard action == "ARRANGE", committedUndoDigest.count == 32,
+                  (previousUndo == nil) == (previousUndoBytes == nil) else { return false }
         }
         if action == "UNDO", let previousUndo {
             return previousUndo.items == originalUndoItems && compatibleUndoTopology(previousUndo) &&
@@ -47,8 +58,13 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         guard let bytes else { return true }
         guard let active = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes),
               acceptsActiveUndo(active) else { return false }
+        if let committedUndoDigest {
+            if active == previousUndo, bytes == previousUndoBytes { return true }
+            return action == "ARRANGE" && active == document && Self.digest(bytes) == committedUndoDigest
+        }
         guard let previousUndoBytes else { return true }
         if active == previousUndo, bytes == previousUndoBytes { return true }
+        // Compatibility with journals created before the commit digest.
         if action == "ARRANGE", active == document,
            let committed = try? document.encodedForStorage(), bytes == committed { return true }
         return false

@@ -105,3 +105,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Trigger automatic rules, then create/replace an entry before the async read completes; the old authorization must be rejected. Restart the watcher and retarget a synthetic Desktop symlink; old stamps must be invalid. Check that normal Finder metadata writes do not trigger rearrangement. Tests remain unexecuted.
 
 - Verify legacy login bootstrap/bootout with a staged app and no active SMAppService registration. During a slow operation the menu should stay responsive and show Updating; another toggle is ignored. Verify failed bootstrap retains diagnostic plist, and external plist edits are not removed. Check explicit Quit and normal logout independently.
+
+- Verify first-arrangement recovery after Undo publication but before journal retirement; only the originally prepared Undo bytes are accepted. A same-content reformat must be rejected, including when there was no prior Undo. Check older journals without a commit digest remain readable.

@@ -277,6 +277,17 @@ enum DesktopZonesSelfTest {
         require(transaction.isValid, "valid recovery journal")
         require(transaction.acceptsActiveUndo(nil), "recovery permits missing active undo")
         require(transaction.acceptsActiveUndo(transaction.document), "recovery permits own active undo")
+        var firstExactTransaction = transaction
+        let firstCommittedBytes = try transaction.document.encodedForStorage()
+        firstExactTransaction.committedUndoDigest = PendingFinderTransaction.digest(firstCommittedBytes)
+        require(firstExactTransaction.isValid && firstExactTransaction.acceptsActiveUndoBytes(firstCommittedBytes),
+            "first arrangement accepts exact committed endpoint")
+        var independentlyRewritten = firstCommittedBytes
+        independentlyRewritten.append(Data("\n ".utf8))
+        require(!firstExactTransaction.acceptsActiveUndoBytes(independentlyRewritten),
+            "first arrangement rejects same-content rewritten Undo")
+        firstExactTransaction.committedUndoDigest = Data([0])
+        require(!firstExactTransaction.isValid, "invalid commit digest length rejected")
         let unrelatedUndo = FileArrangementUndoDocument(version: 1, createdAt: "other",
             items: [FileArrangementUndoItem(name: "original.txt", originalPosition: [50, 50],
                 targetPosition: [90, 90], identity: identity)])

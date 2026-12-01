@@ -178,3 +178,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Login item operation lifecycle
 - Legacy launchctl bootstrap/bootout now waits outside the main actor. A single in-progress flag blocks duplicate menu actions and shows a disabled updating state. Explicit Quit is refused during the update rather than abandoning its uncertain result. Bootstrap requires the expected application bundle, the legacy fallback condition, and exact plist bytes before and after the system operation. Failed/uncertain operations retain the plist. ServiceManagement calls still use the public main-app API. No native launchctl invocation or build/test execution.
+
+### Exact committed Undo endpoint
+- New Arrange journals record a SHA-256 digest of the actual serialized Undo bytes prepared before publication, including first arrangements without any predecessor. The executor publishes those same bytes after verification. Recovery checks the decoded document and exact digest, rather than relying on re-encoding JSON using a potentially different SDK. Older journals retain their prior compatibility behavior. Added first-arrangement same-content rewrite and malformed digest regression sources; no execution.

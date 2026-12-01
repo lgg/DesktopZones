@@ -352,8 +352,10 @@ final class FileArrangementExecutor {
             version: FileArrangementUndoDocument.currentVersion,
             createdAt: ISO8601DateFormatter().string(from: Date()),
             items: items, topology: topology, groupChange: groupChange, iconMetrics: verified.metrics)
+        let preparedUndo = try document.encodedForStorage()
         let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE", document: document,
-            previousUndo: previousUndo, previousUndoBytes: previousUndo == nil ? nil : expectedUndoBytes)
+            previousUndo: previousUndo, previousUndoBytes: previousUndo == nil ? nil : expectedUndoBytes,
+            committedUndoDigest: PendingFinderTransaction.digest(preparedUndo))
         try validateContext()
         try requireUndoBytes(expectedUndoBytes)
         if let groupChange { try groupStore.requireTransitionSource(groupChange) }
@@ -373,7 +375,7 @@ final class FileArrangementExecutor {
             if let groupChange { try groupStore.applyTransition(groupChange) }
             try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            let committedUndo = try saveUndo(document, expected: expectedUndoBytes)
+            let committedUndo = try saveUndo(document, expected: expectedUndoBytes, exactBytes: preparedUndo)
             if let groupChange { try groupStore.requireTransitionSource(groupChange.reversed) }
             try requireUndoBytes(committedUndo)
             try archivePending(expected: journal)
