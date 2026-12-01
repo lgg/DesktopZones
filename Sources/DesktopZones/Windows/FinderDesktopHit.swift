@@ -45,6 +45,7 @@ enum FinderDesktopHit {
         var ancestor: AXUIElement? = hit
         var desktop = false
         var ordinaryWindow = false
+        var reachedBoundary = false
         var iconElement: AXUIElement?
         var visited: [AXUIElement] = []
         for _ in 0..<12 {
@@ -63,22 +64,29 @@ enum FinderDesktopHit {
             if iconElement == nil && ["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role) {
                 iconElement = element
             }
-            if role == "AXDesktop" || (role == "AXWindow" && subrole == "AXDesktop") { desktop = true; break }
-            if role == "AXWindow" || role == "AXDialog" || role == "AXSheet" {
-                // Unknown Finder windows require the independent exact desktop
-                // layer check; standard windows, dialogs and sheets never qualify.
-                if role != "AXWindow" || subrole == "AXStandardWindow" || subrole == "AXDialog" {
-                    ordinaryWindow = true
-                }
+            switch QuickHidePolicy.ancestryBoundary(role: role, subrole: subrole) {
+            case .desktop:
+                desktop = true
+                reachedBoundary = true
+            case .ordinaryWindow:
+                ordinaryWindow = true
+                reachedBoundary = true
+            case .requiresLayerEvidence:
+                reachedBoundary = true
+            case .continueTraversal:
                 break
             }
+            if reachedBoundary { break }
+            // A failed parent lookup can conceal an icon or ordinary window
+            // ancestor. Never substitute window-layer evidence for a failed
+            // or truncated ancestry walk.
             guard let parent = attribute(element, kAXParentAttribute as CFString),
-                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
             let parentElement = parent as! AXUIElement
             guard !CFEqual(parentElement, element) else { return nil }
             ancestor = parentElement
         }
-        guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+        guard reachedBoundary, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
         let verifiedLayer = !desktop && !ordinaryWindow && confirmsDesktopLayer(point: point, finderPID: pid)
         var title: String?
         // Read a label only for drag provenance, never for Quick Hide. Do

@@ -109,8 +109,14 @@ final class DesktopDirectoryWatcher {
 
     @discardableResult
     func start(url: URL) -> Bool {
-        guard source == nil else { return true }
         guard url.isFileURL else { return false }
+        if source != nil {
+            // An existing descriptor is not authorization for a different
+            // requested path, nor for a replaced/retargeted Desktop directory.
+            guard requestedURL == url.standardizedFileURL else { return false }
+            do { _ = try readCurrent(); return true }
+            catch { invalidate(); return false }
+        }
         let resolved = url.resolvingSymlinksInPath().standardizedFileURL
         let fd = open(resolved.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { return false }

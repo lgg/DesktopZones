@@ -2,6 +2,24 @@ import Foundation
 import CoreGraphics
 
 enum QuickHidePolicy {
+    enum AncestryBoundary: Equatable {
+        case desktop, ordinaryWindow, requiresLayerEvidence, continueTraversal
+    }
+
+    /// An AX query error or exhausted traversal is not a boundary. Only an
+    /// explicitly observed application or window can terminate a fallback.
+    static func ancestryBoundary(role: String, subrole: String?) -> AncestryBoundary {
+        if role == "AXDesktop" || (role == "AXWindow" && subrole == "AXDesktop") {
+            return .desktop
+        }
+        if role == "AXDialog" || role == "AXSheet" { return .ordinaryWindow }
+        if role == "AXWindow" {
+            return subrole == nil || subrole == "AXUnknown" ? .requiresLayerEvidence : .ordinaryWindow
+        }
+        if role == "AXApplication" { return .requiresLayerEvidence }
+        return .continueTraversal
+    }
+
     // The AX desktop role/subrole is required: generic Finder windows and
     // unidentified backgrounds must not trigger the gesture.
     static func acceptsDesktopHit(role: String, hasDesktopAncestor: Bool, subrole: String? = nil,

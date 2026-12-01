@@ -104,6 +104,15 @@ private func sample(includeAX: Bool) -> Sample {
                     if AXUIElementCopyAttributeValue(hit, attribute as CFString, &result) == .success,
                        let role = result as? String { lines.append("  \(attribute): \(role)") }
                 }
+                // Read-only capability check, not an assertion that a setter
+                // is safe or that it controls the desktop rather than the app.
+                if finders.contains(pid) {
+                    for attribute in ["AXHidden", "AXMinimized"] {
+                        var settable = DarwinBoolean(false)
+                        let status = AXUIElementIsAttributeSettable(hit, attribute as CFString, &settable)
+                        lines.append("  \(attribute) settable: \(status == .success ? String(settable.boolValue) : "unavailable")")
+                    }
+                }
             } else { lines.append("AX owner unavailable") }
         } else { lines.append("AX hit unavailable") }
     }

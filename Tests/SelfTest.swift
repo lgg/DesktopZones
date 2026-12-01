@@ -32,6 +32,16 @@ enum DesktopZonesSelfTest {
             "active Finder operation must drain before graceful termination")
         require(TerminationSafetyPolicy.decision(modal: false, updatingLogin: false, activeFinder: false) == .checkLayout,
             "idle quit verifies layout persistence")
+        require(QuickHidePolicy.ancestryBoundary(role: "AXWindow", subrole: "AXFloatingWindow") == .ordinaryWindow,
+            "known non-desktop window subrole cannot use layer fallback")
+        require(QuickHidePolicy.ancestryBoundary(role: "AXWindow", subrole: nil) == .requiresLayerEvidence,
+            "unknown window requires independent layer evidence")
+        require(QuickHidePolicy.ancestryBoundary(role: "AXApplication", subrole: nil) == .requiresLayerEvidence,
+            "explicit application root permits independent layer check")
+        require(QuickHidePolicy.ancestryBoundary(role: "AXLayoutArea", subrole: nil) == .continueTraversal,
+            "layout area is not a completed ancestry walk")
+        require(QuickHidePolicy.ancestryBoundary(role: "AXDesktop", subrole: nil) == .desktop,
+            "desktop is an explicit ancestry boundary")
         require(QuickHidePolicy.acceptsClick(count: 2, modified: false), "plain double click")
         require(QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: true, subrole: "AXDesktop"), "explicit desktop subrole")
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: false, subrole: "AXStandardWindow"), "ordinary window")
@@ -1413,6 +1423,9 @@ enum DesktopZonesSelfTest {
             defer { watcher.stop() }
             guard let stamp = watcher.stamp else { require(false, "watcher stamp available"); return }
             require(watcher.matches(stamp), "unchanged directory matches triggering stamp")
+            require(watcher.start(url: link), "idempotent start for unchanged watched path")
+            require(!watcher.start(url: secondDirectory), "active watch cannot authorize a different requested directory")
+            require(watcher.matches(stamp), "rejected different path preserves original watch")
             try Data("new".utf8).write(to: firstDirectory.appendingPathComponent("new.txt"))
             require(!watcher.matches(stamp), "new directory entry invalidates old authorization before event delivery")
             watcher.stop()
@@ -1421,7 +1434,8 @@ enum DesktopZonesSelfTest {
             require(fresh != stamp, "restarted watcher rejects old stamp")
             try FileManager.default.removeItem(at: link)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: secondDirectory)
-            require(!watcher.matches(fresh) && !watcher.running, "retargeted original Desktop path invalidates watch")
+            require(!watcher.start(url: link) && !watcher.running, "repeated start detects retargeted original Desktop path")
+            require(!watcher.matches(fresh), "invalidated watch rejects old stamp")
         }
     }
 
