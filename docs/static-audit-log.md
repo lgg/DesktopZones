@@ -94,3 +94,9 @@ scripts/verify-release.sh
 ## Next steps
 
 Regenerate inventory and perform independent full passes 2 and 3, prioritizing concurrency/recovery and upstream/API/regression concerns respectively; reset the clean streak whenever material defects are found or production changes made. Continue until two consecutive clean full passes, minimum three full passes. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
+
+## Pass 2 — in progress (non-clean), 2026-12-01
+
+Pinned starting revision: ce43073ff745ae14a5700531acc66480690dbfed. Fresh recursive tree: 64 tracked files, not truncated, no workflow files. Inventory is the full Pass 1 list plus `docs/static-audit-log.md`; no other path changes. Priority: lifecycle cancellation, transaction recovery, persistent state and cross-component interactions. No pass credit until every component has been reviewed independently.
+
+- Found a queued automatic-organization authorization gap: `cancelPending` cancelled debounce work but did not invalidate a previously captured `Stamp` once the callback had already scheduled its Task. When a manual/modal action or lifecycle change ended with the same geometry and entry set, stale authorization could survive. Bind stamps to the existing debounce/cancellation generation; add a source regression that cancels without changing the directory, and retain the independent entry-change check. No CI/build/test.

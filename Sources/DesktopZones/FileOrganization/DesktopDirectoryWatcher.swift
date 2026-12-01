@@ -71,11 +71,15 @@ final class DesktopDirectoryWatcher {
     struct Stamp: Equatable, Sendable {
         fileprivate let generation: Int
         fileprivate let revision: UInt64
+        // Cancellation must also revoke an event already handed to a Task,
+        // even if the directory contents and watcher instance are unchanged.
+        fileprivate let authorizationGeneration: Int
     }
 
     var stamp: Stamp? {
         guard running, baseline != nil else { return nil }
-        return Stamp(generation: generation, revision: entryRevision)
+        return Stamp(generation: generation, revision: entryRevision,
+            authorizationGeneration: debounceGeneration)
     }
 
     /// Revalidate the original Desktop path rather than only the directory

@@ -1429,8 +1429,13 @@ enum DesktopZonesSelfTest {
             require(watcher.start(url: link), "idempotent start for unchanged watched path")
             require(!watcher.start(url: secondDirectory), "active watch cannot authorize a different requested directory")
             require(watcher.matches(stamp), "rejected different path preserves original watch")
+            watcher.cancelPending()
+            require(!watcher.matches(stamp), "cancellation revokes a previously dispatched directory stamp")
+            guard let renewed = watcher.stamp else { require(false, "new stamp after cancellation"); return }
+            require(renewed != stamp && watcher.matches(renewed),
+                "cancellation does not stop the watcher or change its entry baseline")
             try Data("new".utf8).write(to: firstDirectory.appendingPathComponent("new.txt"))
-            require(!watcher.matches(stamp), "new directory entry invalidates old authorization before event delivery")
+            require(!watcher.matches(renewed), "new directory entry invalidates old authorization before event delivery")
             watcher.stop()
             require(watcher.start(url: link), "restart watcher")
             guard let fresh = watcher.stamp else { require(false, "fresh stamp available"); return }
