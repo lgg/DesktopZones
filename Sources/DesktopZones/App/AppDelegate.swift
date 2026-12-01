@@ -888,6 +888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleTypeGrouping() {
+        guard canStartManualCommand else { return }
         fileOrganizationController?.toggleTypeGrouping()
     }
 
@@ -999,6 +1000,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleResizeReflow() {
+        guard canStartManualCommand else { return }
         if fileOrganizationController?.hasPendingResizeReflow == true {
             fileOrganizationController?.cancelResizeReflow()
             return
@@ -1229,7 +1231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarManager?.updateOperationState(active: fileOrganizationController?.isPerformingOperation == true,
             cancelling: fileOrganizationController?.isCancellationPending == true,
             manualAllowed: canStartManualCommand, mode: overlayCoordinator?.mode ?? .locked,
-            quickHidden: quickHide?.isHidden == true)
+            quickHidden: quickHide?.isHidden == true,
+            hasPendingResizeReflow: fileOrganizationController?.hasPendingResizeReflow == true)
     }
 
     private func scheduleOverlayRefresh(after delay: TimeInterval) {

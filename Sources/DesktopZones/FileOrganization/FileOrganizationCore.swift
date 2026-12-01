@@ -406,14 +406,15 @@ final class FinderMembershipService {
             try
                 set desktopItem to item itemName of desktop
                 set itemPosition to desktop position of desktopItem
+                set folderItem to class of desktopItem is folder
                 set extensionText to ""
-                try
+                -- A failed property read is not an extensionless file.
+                -- The outer handler records the failure and planning refuses
+                -- incomplete scans. Folders do not need an extension read.
+                if not folderItem then
                     set rawExtension to name extension of desktopItem
                     if rawExtension is not missing value then set extensionText to rawExtension as text
-                on error errorMessage number errorNumber
-                    if errorNumber is -1712 or errorNumber is -1743 then error errorMessage number errorNumber
-                end try
-                set folderItem to class of desktopItem is folder
+                end if
                 set itemURL to ""
                 try
                     set rawURL to URL of desktopItem

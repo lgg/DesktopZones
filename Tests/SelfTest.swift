@@ -1257,6 +1257,19 @@ enum DesktopZonesSelfTest {
         require(compatibleSnapshot.supportsGeometryCapture, "valid complete manual view supports geometry capture")
         compatibleSnapshot.iconMetrics = nil
         require(!compatibleSnapshot.supportsGeometryCapture, "missing metrics cannot authorize geometry capture")
+        // The script's per-item fallback must report an extension-property
+        // failure instead of silently turning an unknown type into <none>.
+        let failedExtensionRow = list([name, NSAppleEventDescriptor(int32: -1728),
+            NSAppleEventDescriptor(string: "name extension unavailable")])
+        let failedExtensionScan = list([NSAppleEventDescriptor(int32: 1), list([]),
+            list([failedExtensionRow]), metricsDescriptor])
+        let extensionFailure = try FinderMembershipService.decode(failedExtensionScan, desktop: desktop)
+        var incomplete = FinderMembershipService.assign(items: extensionFailure.items,
+            finderItemCount: extensionFailure.totalCount, failures: extensionFailure.failures, zones: [])
+        incomplete.iconMetrics = .baseline
+        require(!incomplete.isComplete && FileArrangementPlanner.plan(incomplete).moves.isEmpty &&
+            !FileArrangementPlanner.plan(incomplete).warnings.isEmpty,
+            "unknown file extension cannot authorize a plan as an extensionless file")
         let malformedScan = list([NSAppleEventDescriptor(int32: 0), name, list([])])
         do { _ = try FinderMembershipService.decode(malformedScan); require(false, "non-list scan rows rejected") }
         catch {}

@@ -321,11 +321,15 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func updateOperationState(active: Bool, cancelling: Bool, manualAllowed: Bool,
-                              mode: LayoutMode, quickHidden: Bool) {
+                              mode: LayoutMode, quickHidden: Bool, hasPendingResizeReflow: Bool) {
         panelsItem.isEnabled = manualAllowed && mode == .locked
         quickItem.isEnabled = quickHidden || (manualAllowed && mode == .locked)
         editItem.isEnabled = manualAllowed && mode != .editing
-        lockItem.isEnabled = manualAllowed && mode != .locked
+        // A cancelled or failed reflow can leave the layout locked while
+        // preserving its captured session. Offer a direct retry when idle.
+        lockItem.isEnabled = manualAllowed && (mode != .locked || hasPendingResizeReflow)
+        lockItem.title = mode == .locked && hasPendingResizeReflow
+            ? L10n.text("Reflow Icons") : L10n.text("Lock Layout")
         multiFinderItem?.isEnabled = manualAllowed
         cancelOperationItem?.isHidden = !active
         cancelOperationItem?.isEnabled = active && !cancelling
