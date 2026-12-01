@@ -278,10 +278,9 @@ struct ResizeReflowSession: Equatable, Sendable {
         iconMetrics: FinderIconMetrics? = nil
     ) throws -> FileMembershipSnapshot {
         let geometries = zones.map(FileZoneGeometry.init)
-        guard LayoutValidation.valid(zones), failures.isEmpty, observedItems.count == finderItemCount,
-              Set(geometries.map(\.id)).count == geometries.count,
-              Set(observedItems.map(\.name)).count == observedItems.count,
-              observedItems.allSatisfy(\.hasValidPosition) else {
+        let observation = FileMembershipSnapshot(finderItemCount: finderItemCount, memberships: [],
+            outsideItems: observedItems, failures: failures, iconMetrics: iconMetrics)
+        guard LayoutValidation.valid(zones), observation.isComplete else {
             throw FileOrganizationError.invalidResizeReflow(["Duplicate or malformed Finder entries"])
         }
         let geometryByID = Dictionary(uniqueKeysWithValues: geometries.map { ($0.id, $0) })
@@ -299,6 +298,15 @@ struct ResizeReflowSession: Equatable, Sendable {
             for captured in membership.items {
                 guard let observed = observedByName[captured.name] else {
                     issues.append("\(captured.name) is missing or unreadable")
+                    continue
+                }
+                // Positions may change while editing, but a virtual item,
+                // URL/provenance or metadata replacement is not the captured object.
+                guard captured.isDirectDesktopItem, observed.isDirectDesktopItem,
+                      captured.finderURL == observed.finderURL,
+                      captured.isFolder == observed.isFolder,
+                      captured.nameExtension == observed.nameExtension else {
+                    issues.append("\(captured.name) changed Finder object metadata")
                     continue
                 }
                 items.append(observed)

@@ -26,3 +26,12 @@ enum TerminationSafetyPolicy {
         return .checkLayout
     }
 }
+
+/// Opening a modal or changing the organization context while another
+/// Finder operation is active can invalidate a published transaction.
+/// Explicit Cancel/restore actions have their own, separate admission.
+enum ManualCommandPolicy {
+    static func canStart(visible: Bool, dropQueued: Bool, modal: Bool, finderActive: Bool) -> Bool {
+        visible && !dropQueued && !modal && !finderActive
+    }
+}

@@ -320,14 +320,20 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         archiveRecoveryItem?.isEnabled = recoveryPending && !operationActive
     }
 
-    func updateOperationState(active: Bool, cancelling: Bool) {
+    func updateOperationState(active: Bool, cancelling: Bool, manualAllowed: Bool,
+                              mode: LayoutMode, quickHidden: Bool) {
+        panelsItem.isEnabled = manualAllowed && mode == .locked
+        quickItem.isEnabled = quickHidden || (manualAllowed && mode == .locked)
+        editItem.isEnabled = manualAllowed && mode != .editing
+        lockItem.isEnabled = manualAllowed && mode != .locked
+        multiFinderItem?.isEnabled = manualAllowed
         cancelOperationItem?.isHidden = !active
         cancelOperationItem?.isEnabled = active && !cancelling
         cancelOperationItem?.title = cancelling
             ? L10n.text("Waiting for Finder to Finish Reading…")
             : L10n.text("Cancel Finder Operation")
         cancelOperationItem?.toolTip = L10n.text("Cancellation discards the result; an already sent AppleEvent must finish. A published recovery journal is preserved.")
-        fileOrganizationToggleItem?.isEnabled = !active
+        fileOrganizationToggleItem?.isEnabled = manualAllowed
         if active {
             typeGroupingItem?.isEnabled = false
             fileMembershipItem?.isEnabled = false

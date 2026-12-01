@@ -24,6 +24,17 @@ enum DesktopZonesSelfTest {
         require(!visibility.set(.systemSleep, active: true), "additional blocker doesn't show")
         require(!visibility.set(.systemSleep, active: false) && !visibility.visible, "wake does not unlock session")
         require(visibility.set(.inactiveSession, active: false) && visibility.visible, "last blocker cleared")
+        for visible in [false, true] {
+            for drop in [false, true] {
+                for modal in [false, true] {
+                    for active in [false, true] {
+                        require(ManualCommandPolicy.canStart(visible: visible, dropQueued: drop, modal: modal,
+                            finderActive: active) == (visible && !drop && !modal && !active),
+                            "manual command admission rejects every conflicting context")
+                    }
+                }
+            }
+        }
         require(TerminationSafetyPolicy.decision(modal: true, updatingLogin: false, activeFinder: false) == .waitForModal,
             "system Quit cannot bypass a modal operation")
         require(TerminationSafetyPolicy.decision(modal: false, updatingLogin: true, activeFinder: true) == .waitForLogin,
@@ -2460,6 +2471,33 @@ enum DesktopZonesSelfTest {
             missingWasRejected = true
         }
         require(missingWasRejected, "Resize Reflow rejects a missing captured member")
+        let first = observedMembers[0]
+        let remainder = Array(observedMembers.dropFirst())
+        let incompatible = [
+            FinderDesktopEntry(name: first.name, position: first.position, isDirectDesktopItem: false),
+            FinderDesktopEntry(name: first.name, position: first.position, isFolder: true),
+            FinderDesktopEntry(name: first.name, position: first.position, nameExtension: "pdf"),
+            FinderDesktopEntry(name: first.name, position: first.position, finderURL: "file:///tmp/other")
+        ]
+        for replacement in incompatible {
+            do {
+                _ = try session.retarget(zones: [resizedZone], observedItems: [replacement] + remainder,
+                    finderItemCount: 6, failures: [])
+                require(false, "Resize Reflow rejects changed captured Finder metadata")
+            } catch FileOrganizationError.invalidResizeReflow { }
+        }
+        let ambiguous = FinderDesktopEntry(name: first.name.uppercased(), position: [900, 700])
+        do {
+            _ = try session.retarget(zones: [resizedZone], observedItems: observedMembers + [ambiguous],
+                finderItemCount: 7, failures: [])
+            require(false, "Resize Reflow rejects folded-name aliases before planning")
+        } catch FileOrganizationError.invalidResizeReflow { }
+        do {
+            _ = try session.retarget(zones: [resizedZone], observedItems: observedMembers,
+                finderItemCount: 6, failures: [], iconMetrics: FinderIconMetrics(iconSize: 0,
+                    textSize: 12, labelsBelow: true, showsInfo: false, freeArrangement: true))
+            require(false, "Resize Reflow rejects invalid observed metrics")
+        } catch FileOrganizationError.invalidResizeReflow { }
 
         var deletedZoneWasRejected = false
         do {

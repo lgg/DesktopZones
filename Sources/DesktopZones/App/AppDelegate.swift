@@ -184,9 +184,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         removeObservers()
     }
 
+    private var canStartManualCommand: Bool {
+        ManualCommandPolicy.canStart(visible: visibility.visible, dropQueued: dropQueued,
+            modal: NSApp.modalWindow != nil, finderActive: fileOrganizationController?.isPerformingOperation == true)
+    }
+
     @objc func togglePanelsHidden() {
-        guard let coordinator = overlayCoordinator else { return }
-        cancelDeferredOrganization()
+        guard canStartManualCommand, let coordinator = overlayCoordinator, coordinator.mode == .locked else { return }
+        // The visibility callback invalidates background work after an accepted change.
         coordinator.setPanelsHidden(!coordinator.panelsHidden)
     }
 
@@ -201,7 +206,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleMultiDisplayFinder() {
+        guard canStartManualCommand else { return }
         cancelDeferredOrganization()
+        let generation = dropGeneration
         if multiDisplayFinderEnabled {
             multiDisplayFinderEnabled = false
         } else {
@@ -210,14 +217,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = L10n.text("Coordinate mapping has not yet been verified on real multi-monitor hardware. The app changes icon positions only, verifies results and keeps undo snapshots. Keep Stacks off and Sort By None. This option resets when you quit.")
             alert.addButton(withTitle: L10n.text("Enable for This Session"))
             alert.addButton(withTitle: L10n.text("Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard alert.runModal() == .alertFirstButtonReturn, canStartManualCommand,
+                  dropGeneration == generation else { return }
             multiDisplayFinderEnabled = true
         }
         refreshMenuState()
     }
 
     private func organizationZones(showAlert: Bool = true) -> [Zone]? {
-        guard !dropQueued, fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return nil }
+        guard canStartManualCommand else { return nil }
         cancelDeferredOrganization()
         quickHide?.restore()
         guard let zones = currentOrganizationZones() else {
@@ -236,6 +244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleQuickHide() {
         guard let quickHide else { return }
+        // A rejected hotkey/menu invocation must not open a modal while
+        // another Finder transaction is draining. Restoration stays available.
+        guard quickHide.isHidden || canStartManualCommand else { return }
         if !quickHide.toggle() {
             let alert = NSAlert()
             alert.messageText = L10n.text("Quick Hide unavailable")
@@ -256,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleQuickHideHotKey() {
+        guard canStartManualCommand else { return }
         if quickHotKey.enabled {
             quickHotKey.stop()
             general.shortcutEnabled = false
@@ -272,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleQuickHideGesture() {
+        guard canStartManualCommand else { return }
         let requested = quickHide?.gestureEnabled != true
         quickHide?.toggleGesture()
         if requested, quickHide?.gestureEnabled != true {
@@ -283,13 +296,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func editLayout() {
-        guard !dropQueued, fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
+        guard canStartManualCommand else { return }
         quickHide?.restore()
         overlayCoordinator?.setMode(.editing)
     }
 
     @objc func lockLayout() {
-        guard !dropQueued, fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
+        guard canStartManualCommand else { return }
         overlayCoordinator?.setMode(.locked)
         if fileOrganizationController?.hasPendingResizeReflow != true { handleTopologyChange() }
         guard fileOrganizationController?.hasPendingResizeReflow == true,
@@ -298,9 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var canStartAddZone: Bool {
-        visibility.visible && !dropQueued && NSApp.modalWindow == nil &&
-            fileOrganizationController?.isPerformingOperation != true &&
-            fileOrganizationController?.hasPendingRecovery != true
+        canStartManualCommand && fileOrganizationController?.hasPendingRecovery != true
     }
 
     @objc func addZone() {
@@ -316,7 +327,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func resetLayout() {
-        guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true else { return }
+        guard canStartManualCommand, fileOrganizationController?.isBusy != true,
+              fileOrganizationController?.hasPendingRecovery != true else { return }
         quickHide?.restore()
         let alert = NSAlert()
         let layoutBaseline = store?.zones
@@ -339,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func saveLayoutProfile() {
-        guard let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
+        guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
         let profileBaseline: LayoutProfileStore.Baseline
         do { profileBaseline = try profiles.captureBaseline() }
@@ -367,9 +379,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func restoreLayoutProfile() {
-        quickHide?.restore()
-        guard let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
+        guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
+        quickHide?.restore()
         do {
             let layoutBaseline = store.zones
             let profileBaseline = try profiles.captureBaseline()
@@ -450,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func exportLayout() {
+        guard canStartManualCommand else { return }
         guard let store else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
@@ -460,7 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func importLayout() {
-        guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true else { return }
+        guard canStartManualCommand, fileOrganizationController?.isBusy != true,
+              fileOrganizationController?.hasPendingRecovery != true else { return }
         quickHide?.restore()
         guard let store else { return }
         let panel = NSOpenPanel()
@@ -549,7 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showDiagnostics() {
-        guard NSApp.modalWindow == nil, fileOrganizationController?.isPerformingOperation != true, !dropQueued else { return }
+        guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
         let topology = DisplayIdentity.topology
@@ -634,7 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showGeneralSettings() {
-        guard !dropQueued, fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
+        guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
         let alert = NSAlert()
@@ -717,6 +731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleFileOrganization() {
+        guard canStartManualCommand else { return }
         fileOrganizationController?.toggleEnabled()
         if fileOrganizationController?.isEnabled != true { desktopWatcher.stop(); dragObserver.stop() }
         refreshMenuState()
@@ -809,7 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshMenuState()
             return
         }
-        guard fileOrganizationController?.isEnabled == true, fileOrganizationController?.isBusy == false,
+        guard canStartManualCommand, fileOrganizationController?.isEnabled == true, fileOrganizationController?.isBusy == false,
               fileOrganizationController?.hasPendingRecovery == false, NSScreen.screens.count == 1,
               let zones = currentOrganizationZones(),
               zones.contains(where: { !($0.extensionRules ?? []).isEmpty }),
@@ -993,13 +1008,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleLaunchAtLogin() {
-        guard loginItemAvailable, !loginItemManager.isUpdating,
-              !dropQueued, fileOrganizationController?.isPerformingOperation != true,
-              NSApp.modalWindow == nil else { return }
+        guard loginItemAvailable, !loginItemManager.isUpdating, canStartManualCommand else { return }
         Task { @MainActor [weak self] in
-            guard let self, !self.loginItemManager.isUpdating,
-                  self.fileOrganizationController?.isPerformingOperation != true,
-                  NSApp.modalWindow == nil else { return }
+            guard let self, !self.loginItemManager.isUpdating, self.canStartManualCommand else { return }
             do {
                 try await self.loginItemManager.performMenuAction {
                     self.refreshMenuState()
@@ -1216,7 +1227,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hasPendingResizeReflow: fileOrganizationController?.hasPendingResizeReflow ?? false
         )
         menuBarManager?.updateOperationState(active: fileOrganizationController?.isPerformingOperation == true,
-            cancelling: fileOrganizationController?.isCancellationPending == true)
+            cancelling: fileOrganizationController?.isCancellationPending == true,
+            manualAllowed: canStartManualCommand, mode: overlayCoordinator?.mode ?? .locked,
+            quickHidden: quickHide?.isHidden == true)
     }
 
     private func scheduleOverlayRefresh(after delay: TimeInterval) {
@@ -1370,7 +1383,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             throw FileOrganizationError.invalidResizeReflow(["Original Finder geometry is unverified."])
         }
         let session = try ResizeReflowSession(snapshot: captured)
+        let identityStore = PersistentMembershipStore()
+        let expected = try PersistentMembershipStore.identities(
+            names: session.memberships.flatMap(\.items).map(\.name), identify: identityStore.identity(for:))
         let observed = try await service.scanAsync(zones: [])
+        try PersistentMembershipStore.verify(expected, identify: identityStore.identity(for:))
         guard observed.supportsGeometryCapture, observed.iconMetrics == captured.iconMetrics else {
             throw FileOrganizationError.invalidResizeReflow(["Finder geometry changed or became unverified between scans."])
         }
