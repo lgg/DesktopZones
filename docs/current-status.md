@@ -231,3 +231,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Native transition provenance and topology audit
 - Conditional Native Hide requests now carry the exact topology, Finder PID and expiry in addition to the preference and journal. A preparation conflict before any hide request cannot authorize restoration of another process's hide. The model still cannot prove ownership of identical external writes or act as a real adapter. Quick Hide cover accessibility now reports actual restoration rather than success for a retired cover. Auto-profile restoration and Quick Hide refuse stale display presentations. Synthetic regression sources added, unexecuted.
+
+### Common AppKit termination audit
+- All normal AppKit quit requests now share the same protection for modal dialogs, in-flight login updates and active Finder operations. Queued work and edit gestures are invalidated before the unsaved-layout confirmation. The termination callback no longer retries a save after explicit Quit Without Saving; scheduled saves are cancelled. Force quit/power loss are not intercepted; journal recovery remains necessary. Added pure decision regressions, unexecuted.

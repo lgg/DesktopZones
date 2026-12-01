@@ -85,3 +85,6 @@ Coordinate-mutating acceptance commands now verify the exact migrated read-only 
 
 ### Transition provenance follow-up
 Bound conditional hide/restore requests to environment and expiry; blocked restore before hide issuance. Retired cover accessibility and auto-profile display guards tightened. No native adapter, compilation or execution.
+
+### Graceful termination follow-up
+Moved quit safety into the common AppKit termination delegate; cancelled queued actions and prevented retrying explicitly discarded saves. Added source regressions and acceptance cases. No build or test execution.

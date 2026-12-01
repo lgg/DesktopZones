@@ -379,9 +379,13 @@ final class LayoutStore {
         scheduleSave()
     }
 
-    func flushSave() {
+    func discardScheduledSave() {
         saveTimer?.invalidate()
         saveTimer = nil
+    }
+
+    func flushSave() {
+        discardScheduledSave()
         save()
     }
 

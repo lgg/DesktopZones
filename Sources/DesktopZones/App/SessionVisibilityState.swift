@@ -12,3 +12,17 @@ struct SessionVisibilityState: Equatable, Sendable {
         return before != visible
     }
 }
+
+
+/// Pure decision for every AppKit quit request. In-flight Finder/launchctl
+/// calls are not assumed cancellable merely because termination was requested.
+enum TerminationSafetyPolicy {
+    enum Decision: Equatable { case waitForModal, waitForLogin, cancelFinderAndWait, checkLayout }
+
+    static func decision(modal: Bool, updatingLogin: Bool, activeFinder: Bool) -> Decision {
+        if modal { return .waitForModal }
+        if updatingLogin { return .waitForLogin }
+        if activeFinder { return .cancelFinderAndWait }
+        return .checkLayout
+    }
+}

@@ -129,3 +129,6 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 ### Acceptance command context
 - After explicit validation approval, verify arrange/undo acceptance commands refuse legacy-unmigrated layouts, external layout edits (including same-content rewrites), changed display geometry and disabled Finder integration. Read-only scan/plan must not write the layout. Reports remain at the documented path but use private regular-file replacement; a symlink or independent edit must not be overwritten. These are acceptance scenarios, not executed results.
+
+### Graceful termination acceptance
+- Verify menu Quit, Cmd-Q/system Quit and logout/shutdown requests during an active Finder read, login service mutation, modal confirmation and unsaved-layout failure. An active operation must not be reported finished merely because quit was requested; after the read drains, a new normal quit may proceed. Choosing Quit Without Saving must not retry a write during termination. Force quit and power loss remain journal-recovery cases. No execution yet.

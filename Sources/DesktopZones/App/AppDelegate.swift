@@ -35,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var delayedRefresh: DispatchWorkItem?
     private var refreshGeneration = 0
     private var visibility = SessionVisibilityState()
+    private var terminationApproved = false
+    private var discardUnsavedLayoutOnExit = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let instanceGuard = SingleInstanceGuard.acquire(
@@ -172,7 +174,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragObserver.stop()
         quickHotKey.stop()
         quickHide?.stop()
-        overlayCoordinator?.saveNow()
+        // The termination delegate already flushed the layout. Never retry
+        // a save after the user explicitly chose Quit Without Saving.
+        if discardUnsavedLayoutOnExit { store?.discardScheduledSave() }
+        else if !terminationApproved { overlayCoordinator?.saveNow() }
         removeObservers()
     }
 
@@ -936,18 +941,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func quitApplication() {
-        guard NSApp.modalWindow == nil else { return }
-        if loginItemManager.isUpdating {
+        NSApp.terminate(nil)
+    }
+
+    /// The common AppKit exit path also covers system/application Quit,
+    /// not just the status menu action.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if terminationApproved { return .terminateNow }
+        let decision = TerminationSafetyPolicy.decision(
+            modal: NSApp.modalWindow != nil, updatingLogin: loginItemManager.isUpdating,
+            activeFinder: fileOrganizationController?.isPerformingOperation == true)
+        switch decision {
+        case .waitForModal: return .terminateCancel
+        case .waitForLogin:
             let alert = NSAlert()
             alert.messageText = L10n.text("Launch at Login is being updated.")
             alert.informativeText = L10n.text("Quit after the system finishes the login item operation.")
             alert.runModal()
-            return
-        }
-        if fileOrganizationController?.isPerformingOperation == true {
+            return .terminateCancel
+        case .cancelFinderAndWait:
             cancelFinderOperation()
-            return
+            return .terminateCancel
+        case .checkLayout: break
         }
+        // Cancel queued drops and automatic organization before opening any
+        // unsaved-layout confirmation. Do not replay old work if quit is cancelled.
+        cancelDeferredOrganization()
+        overlayCoordinator?.cancelEditInteractions()
         store?.flushSave()
         if store?.hasUnsavedChanges == true {
             let alert = NSAlert()
@@ -955,9 +975,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = store?.lastPersistenceError ?? L10n.text("The current layout differs from the persisted layout.")
             alert.addButton(withTitle: L10n.text("Keep Desktop Zones Open"))
             alert.addButton(withTitle: L10n.text("Quit Without Saving"))
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            discardUnsavedLayoutOnExit = true
+            store?.discardScheduledSave()
         }
-        NSApp.terminate(nil)
+        terminationApproved = true
+        return .terminateNow
     }
 
     private func observeLifecycle() {

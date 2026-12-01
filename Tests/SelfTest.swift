@@ -23,6 +23,14 @@ enum DesktopZonesSelfTest {
         require(!visibility.set(.systemSleep, active: true), "additional blocker doesn't show")
         require(!visibility.set(.systemSleep, active: false) && !visibility.visible, "wake does not unlock session")
         require(visibility.set(.inactiveSession, active: false) && visibility.visible, "last blocker cleared")
+        require(TerminationSafetyPolicy.decision(modal: true, updatingLogin: false, activeFinder: false) == .waitForModal,
+            "system Quit cannot bypass a modal operation")
+        require(TerminationSafetyPolicy.decision(modal: false, updatingLogin: true, activeFinder: true) == .waitForLogin,
+            "in-flight login service mutation prevents termination")
+        require(TerminationSafetyPolicy.decision(modal: false, updatingLogin: false, activeFinder: true) == .cancelFinderAndWait,
+            "active Finder operation must drain before graceful termination")
+        require(TerminationSafetyPolicy.decision(modal: false, updatingLogin: false, activeFinder: false) == .checkLayout,
+            "idle quit verifies layout persistence")
         require(QuickHidePolicy.acceptsClick(count: 2, modified: false), "plain double click")
         require(QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: true, subrole: "AXDesktop"), "explicit desktop subrole")
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXWindow", hasDesktopAncestor: false, subrole: "AXStandardWindow"), "ordinary window")
