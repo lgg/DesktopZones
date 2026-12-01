@@ -260,3 +260,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 - Stale confirmation tests use valid records, exact byte differences and an isolated access fixture rather than malformed records and arbitrary errors. Neither test nor build has been executed.
 
 - Retain the weak AppKit delegate's owner across the complete run loop in optimized builds. The minimum three full static passes is now satisfied; two consecutive clean full passes are still required. See the [audit ledger](static-audit-log.md).
+
+### Final static audit pass 4 (non-clean)
+- Stopping automatic organization no longer cancels unrelated manual Finder operations. Only active automatic work is invalidated, with the watcher stamp independently revoked. Recovery evidence remains intact; added frozen manual regression scenarios. Four full static passes have found defects; no clean pass is credited. See [audit ledger](static-audit-log.md).

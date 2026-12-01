@@ -1,10 +1,10 @@
 # Final static audit ledger — 2026-12-01
 
-Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 385d1d335b53ce4997ac80237b70499c4f206409.
+Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: d8b5f91e9d885793d215b13cf77902829fbb5567.
 
 ## Acceptance counters
 
-- Complete final repository-wide audits: 3 (all non-clean).
+- Complete final repository-wide audits: 4 (all non-clean).
 - Consecutive clean full audits: 0.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
 - No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for both source commits below. The branch contains no workflow files.
@@ -93,7 +93,7 @@ scripts/verify-release.sh
 
 ## Next steps
 
-The minimum of three repository-wide passes is reached, but all found material defects. Regenerate inventory for pass 4 and repeat until two consecutive clean full passes; reset the clean streak whenever material defects are found or production changes made. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
+The minimum of three repository-wide passes is reached, but all found material defects. Regenerate inventory for pass 5 and repeat until two consecutive clean full passes; reset the clean streak whenever material defects are found or production changes made. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
 
 ## Pass 2 — completed (non-clean), 2026-12-01
 
@@ -117,8 +117,10 @@ Pinned starting revision: 497858a12ef61209056cc8be5c9203f085aefc43. Recursive tr
 
 Reviewed all tracked components, including the inherited application entrypoint, AppKit ownership and event monitors, display/window/appearance paths, geometry and Finder planning/transactions, directory and drag observation, persistence, profiles and login service, menus/localization, regression source, packaging scripts and docs. Re-read the published patches and relevant call sites, checked the exact-byte confirmation fixture against executor entry guards, and reviewed the test script source list. Final inspected source revision: `385d1d335b53ce4997ac80237b70499c4f206409`. This pass is non-clean; the minimum pass count is satisfied, but no clean pass is credited. Native SDK and runtime verification remain frozen.
 
-## Pass 4 — in progress (non-clean), 2026-12-01
+## Pass 4 — completed (non-clean), 2026-12-01
 
 Pinned starting revision: `dc1dc5a1bbc3e41903073f8e4c0f94b49fdf463f`. Fresh recursive tree: 64 tracked files, untruncated, no workflow files; identical paths to pass 3. Cross-component review of all production Swift files focused on state transitions, cancellation, ownership, guarded mutation and callback boundaries. Cross-checked 36 AppDelegate selectors, 194 localization entries, all 25 named self-test entry points, and the 23 production paths in the self-test source list. These are source inspections, not executed tests or SDK validation.
 
 - Found another cancellation-scope defect: manually switching off the Desktop watcher during an unrelated explicit Arrange/Undo/recovery invalidated the entire operation context, potentially interrupting an already-journaled transaction. Stop the watcher and invalidate only an active automatic operation; the watcher's stamp also independently revokes automatic authorization. The directory-invalidation callback remains conservative because a genuine Desktop path change may invalidate other work. Added a native acceptance scenario; no execution.
+
+Reviewed all tracked components from the fresh inventory, including window/view lifecycle, entrypoint, persistence, transaction and coordinate guards, drag and watcher scheduling, localization/menu bindings, package/resources, native probe, packaging, self-test source and historical/current documentation. Cross-checked the newly published cancellation patch against `autoOrganize`'s defer, the single-operation guard, watcher stamp validation, and all operation-generation assignments. Final inspected source revision: `d8b5f91e9d885793d215b13cf77902829fbb5567`. This pass remains non-clean. The clean streak is zero; next pass must start from a fresh inventory. No native build, test, experiment or workflow execution.
