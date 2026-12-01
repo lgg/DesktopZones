@@ -255,6 +255,8 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 ### Final static audit pass 2 (non-clean)
 - Invalidate already-dispatched auto-organization authorization on cancellation, not only pending debounce work. Require verified and unchanged Finder geometry in resize matrix acceptance and a successful Original plan; block partial plans. Reject Add Zone commands before they cancel an unrelated active transaction. Source assertions added, not executed. See the [audit ledger](static-audit-log.md) for counts and pinned revisions.
 
-### Final audit pass 3 — interim
+### Final static audit pass 3 (non-clean)
 - Reject stale cached wallpaper for opaque collapsed-zone covers at render time; keep ordinary cached glass behavior unchanged. No native hide mechanism added.
 - Stale confirmation tests use valid records, exact byte differences and an isolated access fixture rather than malformed records and arbitrary errors. Neither test nor build has been executed.
+
+- Retain the weak AppKit delegate's owner across the complete run loop in optimized builds. The minimum three full static passes is now satisfied; two consecutive clean full passes are still required. See the [audit ledger](static-audit-log.md).

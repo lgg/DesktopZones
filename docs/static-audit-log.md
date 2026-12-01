@@ -1,10 +1,10 @@
 # Final static audit ledger — 2026-12-01
 
-Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: e888ea0a7af4008ae7da8704cb2261a651cf4490.
+Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 385d1d335b53ce4997ac80237b70499c4f206409.
 
 ## Acceptance counters
 
-- Complete final repository-wide audits: 2 (both non-clean).
+- Complete final repository-wide audits: 3 (all non-clean).
 - Consecutive clean full audits: 0.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
 - No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for both source commits below. The branch contains no workflow files.
@@ -93,7 +93,7 @@ scripts/verify-release.sh
 
 ## Next steps
 
-Regenerate inventory and perform independent full passes 2 and 3, prioritizing concurrency/recovery and upstream/API/regression concerns respectively; reset the clean streak whenever material defects are found or production changes made. Continue until two consecutive clean full passes, minimum three full passes. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
+The minimum of three repository-wide passes is reached, but all found material defects. Regenerate inventory for pass 4 and repeat until two consecutive clean full passes; reset the clean streak whenever material defects are found or production changes made. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
 
 ## Pass 2 — completed (non-clean), 2026-12-01
 
@@ -106,7 +106,7 @@ Pinned starting revision: ce43073ff745ae14a5700531acc66480690dbfed. Fresh recurs
 
 Next: independent Pass 3, prioritize cross-file/API and upstream regressions, then repeat whole-repository passes until two consecutive clean passes. The native-hide hardware blocker is unchanged.
 
-## Pass 3 — in progress (non-clean), 2026-12-01
+## Pass 3 — completed (non-clean), 2026-12-01
 
 Pinned starting revision: 497858a12ef61209056cc8be5c9203f085aefc43. Recursive tree inventory: 64 tracked files, untruncated, no workflow files; same paths as pass 2. Focus: cross-file invariants, API/build inputs, regression fidelity, display lifecycle and upstream behavior. No builds or tests executed.
 
@@ -114,3 +114,5 @@ Pinned starting revision: 497858a12ef61209056cc8be5c9203f085aefc43. Recursive tr
 - Strengthened stale recovery/Undo confirmation regressions. Previous tests used malformed JSON and accepted arbitrary errors, so they could pass without exercising the intended exact-byte confirmation rejection. Use valid byte-distinct records, separate journal and Undo conflicts, inject non-live access, and assert no Finder/identity access and preservation of records.
 
 - Entrypoint lifetime: AppKit's `NSApplication.delegate` is weak ([Apple API](https://developer.apple.com/documentation/appkit/nsapplication/delegate)); a local delegate with no strong use after assignment is not an explicit ARC lifetime guarantee for the run loop. Keep it alive using `withExtendedLifetime` across `application.run()`. Covers inherited startup and ownership of the lock, windows, monitors and menu in optimized builds. Native startup validation still required.
+
+Reviewed all tracked components, including the inherited application entrypoint, AppKit ownership and event monitors, display/window/appearance paths, geometry and Finder planning/transactions, directory and drag observation, persistence, profiles and login service, menus/localization, regression source, packaging scripts and docs. Re-read the published patches and relevant call sites, checked the exact-byte confirmation fixture against executor entry guards, and reviewed the test script source list. Final inspected source revision: `385d1d335b53ce4997ac80237b70499c4f206409`. This pass is non-clean; the minimum pass count is satisfied, but no clean pass is credited. Native SDK and runtime verification remain frozen.
