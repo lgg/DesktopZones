@@ -81,6 +81,25 @@ enum ManagedStateFile {
         guard try read(url) == bytes else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    /// Move an exact app-owned endpoint to a fresh sibling archive. The
+    /// postcondition covers both the preserved bytes and source absence.
+    /// This is not a filesystem CAS against a non-cooperating process.
+    static func archive(_ url: URL, to destination: URL, expected: Data,
+                        fileManager: FileManager = .default) throws {
+        guard url.isFileURL, destination.isFileURL,
+              url.standardizedFileURL.deletingLastPathComponent() == destination.standardizedFileURL.deletingLastPathComponent(),
+              url.standardizedFileURL != destination.standardizedFileURL,
+              !existsOrUncertain(destination), try read(url) == expected else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try fileManager.moveItem(at: url, to: destination)
+        // Do not discard the archive if verification fails: it may contain
+        // an independent edit and is needed for manual reconciliation.
+        guard try read(destination) == expected, !existsOrUncertain(url) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
     private static func stage(_ bytes: Data, beside url: URL) throws -> URL {
         let temp = url.deletingLastPathComponent().appendingPathComponent(".state-\(UUID().uuidString).tmp")
         let fd = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))

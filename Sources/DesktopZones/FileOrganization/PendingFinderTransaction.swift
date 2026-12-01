@@ -70,6 +70,15 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
         return false
     }
 
+    /// A committed ARRANGE can decode to the same document as its predecessor
+    /// (for example a repeated operation in the same timestamp second).
+    /// New journals distinguish the two exact serialized endpoints.
+    func isActivePredecessor(_ bytes: Data) -> Bool {
+        guard isValid, let previousUndo else { return false }
+        if let previousUndoBytes { return bytes == previousUndoBytes }
+        return (try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes)) == previousUndo
+    }
+
     private func compatibleUndoTopology(_ undo: FileArrangementUndoDocument) -> Bool {
         undo.topology == document.topology || (undo.topology == nil && document.topology?.screens.count == 1)
     }

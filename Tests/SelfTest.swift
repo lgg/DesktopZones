@@ -1017,6 +1017,31 @@ enum DesktopZonesSelfTest {
             let recoveredPredecessor = try ManagedStateFile.read(undoURL)
             require(recoveredPredecessor == predecessorBytes && !executor.hasPendingRecovery && executor.canUndo,
                 "recovery restores exact predecessor bytes, including formatting")
+
+            // Simulate interruption after committing a new Undo whose decoded
+            // document equals its predecessor, but whose exact bytes differ.
+            let equalDocument = FileArrangementUndoDocument(version: 1, createdAt: "same-second",
+                items: [FileArrangementUndoItem(name: name, originalPosition: point,
+                    targetPosition: point, identity: identity)], groupChange: transition, iconMetrics: .baseline)
+            let committedBytes = try equalDocument.encodedForStorage()
+            var priorExact = committedBytes
+            priorExact.append(Data("\n ".utf8))
+            let interrupted = PendingFinderTransaction(version: 1, action: "ARRANGE", document: equalDocument,
+                previousUndo: equalDocument, previousUndoBytes: priorExact,
+                committedUndoDigest: PendingFinderTransaction.digest(committedBytes))
+            require(interrupted.isValid && interrupted.acceptsActiveUndoBytes(committedBytes) &&
+                !interrupted.isActivePredecessor(committedBytes) && interrupted.isActivePredecessor(priorExact),
+                "equal decoded Undo endpoints retain distinct byte identities")
+            try ManagedStateFile.replace(committedBytes, at: undoURL, expected: predecessorBytes)
+            try ManagedStateFile.createExclusive(bytes, at: groupsURL)
+            let pendingURL = undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
+            let interruptedBytes = try JSONEncoder().encode(interrupted)
+            try ManagedStateFile.createExclusive(interruptedBytes, at: pendingURL)
+            _ = try await executor.recoverPending(expected: interruptedBytes, expectedUndo: committedBytes)
+            let equalRestored = try ManagedStateFile.read(undoURL)
+            let equalGroups = try ManagedStateFile.read(groupsURL)
+            require(equalRestored == priorExact && equalGroups == nil && !executor.hasPendingRecovery,
+                "recovery restores exact predecessor even when committed document is semantically equal")
         }
     }
 
@@ -1142,6 +1167,19 @@ enum DesktopZonesSelfTest {
             require(ManagedStateFile.existsOrUncertain(dangling), "dangling journal is not absent")
             do { _ = try ManagedStateFile.read(dangling); require(false, "managed state refuses symlink") }
             catch {}
+            let archive = url.deletingLastPathComponent().appendingPathComponent("archive.json")
+            do { try ManagedStateFile.archive(url, to: archive, expected: first); require(false, "stale archive refused") }
+            catch {}
+            try ManagedStateFile.createExclusive(first, at: archive)
+            do { try ManagedStateFile.archive(url, to: archive, expected: second); require(false, "archive cannot replace existing destination") }
+            catch {}
+            let preservedArchive = try ManagedStateFile.read(archive)
+            let preservedSource = try ManagedStateFile.read(url)
+            require(preservedArchive == first && preservedSource == second, "archive collision preserves both files")
+            let freshArchive = url.deletingLastPathComponent().appendingPathComponent("fresh-archive.json")
+            try ManagedStateFile.archive(url, to: freshArchive, expected: second)
+            let archived = try ManagedStateFile.read(freshArchive)
+            require(archived == second && !ManagedStateFile.existsOrUncertain(url), "archive preserves exact bytes and source absence")
             let executor = FileArrangementExecutor(undoURL: url)
             let pending = url.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
             try FileManager.default.createSymbolicLink(at: pending, withDestinationURL: dangling)

@@ -254,9 +254,6 @@ struct NativeHideJournalStore {
               pending.intent.recoveryDecision(observed: readCurrent()) == .noWriteNeeded else {
             throw CocoaError(.fileWriteUnknown)
         }
-        try FileManager.default.moveItem(at: url, to: archive)
-        guard try ManagedStateFile.read(archive) == pending.bytes, !hasPending else {
-            throw CocoaError(.fileWriteUnknown)
-        }
+        try ManagedStateFile.archive(url, to: archive, expected: pending.bytes)
     }
 }

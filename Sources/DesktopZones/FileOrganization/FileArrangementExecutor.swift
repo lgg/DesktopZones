@@ -160,10 +160,7 @@ final class FileArrangementExecutor {
             throw PersistentMembershipError.conflict(["The pending journal changed; it was not archived."])
         }
         let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
-        try fileManager.moveItem(at: pendingURL, to: archive)
-        guard try ManagedStateFile.read(archive) == expected, !hasPendingRecovery else {
-            throw PersistentMembershipError.conflict(["Could not verify journal archival. Review recovery files before continuing."])
-        }
+        try ManagedStateFile.archive(pendingURL, to: archive, expected: expected, fileManager: fileManager)
     }
 
     func undoStateForArchive() throws -> Data? { try ManagedStateFile.read(undoURL) }
@@ -256,25 +253,20 @@ final class FileArrangementExecutor {
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         // Restore the preceding Undo, never silently accept an unrelated one.
-        let active = try expectedUndo.map { try JSONDecoder().decode(FileArrangementUndoDocument.self, from: $0) }
-        var finalUndo = active
         var finalUndoBytes = expectedUndo
         if transaction.action == "ARRANGE" {
-            if let bytes = expectedUndo, active != transaction.previousUndo {
+            if let bytes = expectedUndo, !transaction.isActivePredecessor(bytes) {
                 _ = try quarantineUndoSnapshot(expected: bytes)
-                finalUndo = nil
                 finalUndoBytes = nil
             }
-            if finalUndo == nil, let previous = transaction.previousUndo {
+            if finalUndoBytes == nil, let previous = transaction.previousUndo {
                 finalUndoBytes = try saveUndo(previous, exactBytes: transaction.previousUndoBytes)
-                finalUndo = previous
             }
-        } else if finalUndo == nil {
+        } else if finalUndoBytes == nil {
             let previous = transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
                 createdAt: transaction.document.createdAt, items: transaction.originalUndoItems,
                 topology: transaction.document.topology, iconMetrics: transaction.document.iconMetrics)
             finalUndoBytes = try saveUndo(previous, exactBytes: transaction.previousUndoBytes)
-            finalUndo = previous
         }
         try requireUndoBytes(finalUndoBytes)
         try checkedTopology(transaction.document.topology)
@@ -542,10 +534,7 @@ final class FileArrangementExecutor {
         let archiveURL = undoURL.deletingLastPathComponent().appendingPathComponent(
             "file-organization-undo.stale-\(formatter.string(from: Date()))-\(UUID().uuidString).json"
         )
-        try fileManager.moveItem(at: undoURL, to: archiveURL)
-        guard try ManagedStateFile.read(archiveURL) == expected else {
-            throw PersistentMembershipError.conflict(["Could not verify archived Undo."])
-        }
+        try ManagedStateFile.archive(undoURL, to: archiveURL, expected: expected, fileManager: fileManager)
         try requireUndoBytes(nil)
         return archiveURL
     }

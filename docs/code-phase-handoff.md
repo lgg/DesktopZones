@@ -67,3 +67,6 @@ Both baseline and completion now use bounded grouped reads; completion does not 
 
 ### Gesture expiry and ancestry follow-up
 Added icon-ancestry exclusion for empty desktop gestures, AX cycle detection, a bounded lost-release timer and single-button checks for native drag. Denied Automation stops tracking on baseline capture. No native run; final full audits and true Quick Hide remain open.
+
+### Exact recovery follow-up
+Fixed recovery of byte-distinct but semantically equal Undo endpoints, unified checked archival, and validated both group-transition endpoints. Added interruption and archival regression sources. No build/test execution; native validation and full final audits remain open.
