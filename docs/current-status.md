@@ -1,6 +1,6 @@
 # Current fork status — local build and self-tests passed
 
-The branch `develop/macos-fences` is an unreleased development branch. Owner-provided terminal output confirms that at revision 12595a8904be499b51ffb2854299b351c106b6a2 on arm64 macOS 26.6.2 (25G83) / Swift 6.3.3 all six AppleScript compilation checks and the full self-test passed, the production build linked successfully in 24.66 seconds, and build-app.sh completed local ad-hoc signing and bundle verification. No application launch or native interaction has yet been reported. GitHub Actions, release and merge remain frozen. No checklist item below claims runtime verification.
+The branch `develop/macos-fences` is an unreleased development branch. Owner-provided terminal output confirms that at revision 12595a8904be499b51ffb2854299b351c106b6a2 on arm64 macOS 26.6.2 (25G83) / Swift 6.3.3 all six AppleScript compilation checks and the full self-test passed, the production build linked successfully in 24.66 seconds, and build-app.sh completed local ad-hoc signing and bundle verification. Owner subsequently confirmed launch and menu-based visual Quick Hide/restore; enabled global double-click failed to hide. A targeted gesture correction and diagnostics are committed at 07e8f3d; compilation and native confirmation of that revision are pending. Zone movement report still needs edit-mode confirmation. GitHub Actions, release and merge remain frozen. No checklist item below claims runtime verification.
 
 | Area | Source status | Remaining acceptance |
 |---|---|---|
@@ -13,7 +13,7 @@ The branch `develop/macos-fences` is an unreleased development branch. Owner-pro
 | Profiles | Named exact-topology profiles, optional session auto restore | Real docking and screen lifecycle |
 | Persistence | Atomic layout/backup, external-change guard, protected state paths, validated import, identity-bound recovery journal | Interrupted process tests, concurrent edits and migration |
 | General preferences / localization | Settings and Russian UI; some reports/dynamic text English | Layout/accessibility and remaining translations |
-| Tests | Source assertions added to existing self-test harness | Local full self-test PASS at 12595a8; production build PASS; no coverage claim |
+| Tests | Source assertions added to existing self-test harness | Local full self-test and production build PASS at 12595a8; rerun required after gesture correction; no coverage claim |
 
 ## Latest static audit
 
