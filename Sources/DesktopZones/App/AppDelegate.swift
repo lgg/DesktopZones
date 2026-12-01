@@ -648,7 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             } else { nativeJournalStatus = "none" }
         } catch { nativeJournalStatus = "invalid or unreadable; retained" }
-        let lines = [
+        var lines: [String] = [
             "Desktop Zones diagnostic summary (no file names, paths or display UUIDs)",
             "macOS: " + ProcessInfo.processInfo.operatingSystemVersionString,
             "Displays: " + String(screens.count),
@@ -674,8 +674,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Layout save error: " + (store?.lastPersistenceError == nil ? "none" : "present"),
             "Native drag tracking: " + (dragObserver.enabled ? "enabled" : "disabled"),
             "Automatic organization: " + (desktopWatcher.running ? "enabled" : "disabled")
-        ] + screens.enumerated().map { index, screen in
-            "Display \(index + 1): \(Int(screen.width)) × \(Int(screen.height)) @ \(screen.scale)x, origin (\(Int(screen.x)), \(Int(screen.y)))"
+        ]
+        for (index, screen) in screens.enumerated() {
+            let displayNumber = index + 1
+            let width = Int(screen.width)
+            let height = Int(screen.height)
+            let originX = Int(screen.x)
+            let originY = Int(screen.y)
+            let dimensions = "\(width) × \(height)"
+            let origin = "(\(originX), \(originY))"
+            lines.append("Display \(displayNumber): \(dimensions) @ \(screen.scale)x, origin \(origin)")
         }
         let summary = lines.joined(separator: "\n")
         let alert = NSAlert()
@@ -1414,9 +1422,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 let executor = FileArrangementExecutor()
                 executor.topologyProvider = { DisplayIdentity.topology == baseline ? baseline : nil }
-                let validateWriteContext: @MainActor () throws -> Void = {
-                    guard visibility.visible, dropGeneration == generation,
-                          settings.isEnabled, !nativeHideJournal.hasPending, DisplayIdentity.topology == baseline,
+                let validateWriteContext: @MainActor () throws -> Void = { [self] in
+                    guard self.visibility.visible, self.dropGeneration == generation,
+                          settings.isEnabled, !self.nativeHideJournal.hasPending, DisplayIdentity.topology == baseline,
                           store.confirmInspectionBaseline() else {
                         throw PersistentMembershipError.conflict(["Acceptance layout, display configuration or Finder integration changed."])
                     }

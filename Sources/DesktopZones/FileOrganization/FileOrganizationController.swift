@@ -357,17 +357,18 @@ final class FileOrganizationController {
             try PersistentMembershipStore.verify(expectedDrop, identify: persistentGroups.identity(for:))
             let identities = expectedDrop
             let groupBaseline = try persistentGroups.captureBaseline()
+            @MainActor
             func plan() async throws -> FileArrangementPreview {
                 for (name, identity) in identities {
-                    guard try persistentGroups.identity(for: name) == identity else {
+                    guard try self.persistentGroups.identity(for: name) == identity else {
                         throw PersistentMembershipError.conflict(["Dragged item changed: \(name)"])
                     }
                 }
-                let snapshot = try await requireEnabledScanAsync(zones: zones)
+                let snapshot = try await self.requireEnabledScanAsync(zones: zones)
                 return try OrganizationRules.dropPreview(snapshot: snapshot, zones: zones,
                     names: names, targetID: targetID,
-                    eligible: { $0.isDirectDesktopItem && (try? persistentGroups.identity(for: $0.name)) != nil },
-                    groupByType: settings.groupByType)
+                    eligible: { $0.isDirectDesktopItem && (try? self.persistentGroups.identity(for: $0.name)) != nil },
+                    groupByType: self.settings.groupByType)
             }
             let preview = try await plan()
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }

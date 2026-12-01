@@ -1,6 +1,6 @@
 # Native validation checklist (frozen)
 
-**Do not run before explicit owner approval.** All checks are unexecuted.
+**Local compilation and self-tests are owner-authorized; native behavior experiments require separate approval.** Self-tests passed at d950947 on arm64 macOS 26.6.2 / Swift 6.3.3; full app build failed and requires rerun after corrections. Native manual checks remain unexecuted.
 
 ## Build and static review gate
 - [ ] Review entire changed Swift tree against Swift 6.1 and actual macOS SDK; AppKit, Carbon, AX, CoreGraphics and AppleScript API signatures and actor isolation.

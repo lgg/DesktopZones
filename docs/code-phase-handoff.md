@@ -1,6 +1,6 @@
 # Code-phase handoff — 2026-11-30
 
-> Historical implementation checkpoints follow. For the current audit counters and remaining acceptance gates, use [the final static audit ledger](static-audit-log.md) and [current status](current-status.md). Twelve completed repository-wide static component reviews are recorded; passes 11 and 12 are consecutive clean reviews at the unchanged source checkpoint. The historical static component-review streak was 2/2; a real SDK compile error reopened the gate (current 0/2). Local self-test compilation was attempted and failed; the compatibility correction needs a rerun. Hardware evidence and successful tests remain outstanding.
+> Historical implementation checkpoints follow. For the current audit counters and remaining acceptance gates, use [the final static audit ledger](static-audit-log.md) and [current status](current-status.md). Twelve completed repository-wide static component reviews are recorded; passes 11 and 12 are consecutive clean reviews at the unchanged source checkpoint. The historical static component-review streak was 2/2; a real SDK compile error reopened the gate (current 0/2). Local self-tests and all six AppleScript compilation checks passed at d950947. Full app compilation exposed additional Swift errors; source corrections await a rebuild. Hardware evidence remains outstanding.
 
 Owner-directed local compilation and tests have started; CI, runners, releases and merge to main remain prohibited. This is not a release or completion certificate.
 
