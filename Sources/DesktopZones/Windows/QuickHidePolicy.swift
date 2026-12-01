@@ -31,9 +31,20 @@ enum QuickHidePolicy {
 
     static func acceptsDesktopLayerFallback(role: String, hasOrdinaryWindowAncestor: Bool,
                                             verifiedFinderDesktopLayer: Bool,
-                                            hasIconAncestor: Bool = false) -> Bool {
-        verifiedFinderDesktopLayer && !hasOrdinaryWindowAncestor && !hasIconAncestor &&
-        ["AXLayoutArea", "AXScrollArea"].contains(role)
+                                            hasIconAncestor: Bool = false,
+                                            subrole: String? = nil) -> Bool {
+        guard verifiedFinderDesktopLayer, !hasOrdinaryWindowAncestor, !hasIconAncestor else { return false }
+        if role == "AXWindow" {
+            return ancestryBoundary(role: role, subrole: subrole) == .requiresLayerEvidence
+        }
+        return ["AXLayoutArea", "AXScrollArea"].contains(role)
+    }
+
+    /// The global monitor is asynchronous: the live mask may already reflect
+    /// the next left-button transition. Track the delivered event sequence,
+    /// but reject any currently held non-left buttons and non-left events.
+    static func acceptsGlobalLeftEvent(buttonNumber: Int, liveButtons: Int, modified: Bool) -> Bool {
+        buttonNumber == 0 && !modified && (liveButtons & ~1) == 0
     }
 
     static func snapshotScale(totalPixels: Double, budget: Double = 32_000_000) -> Double? {

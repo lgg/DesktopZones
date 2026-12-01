@@ -654,6 +654,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Displays: " + String(screens.count),
             "Accessibility: " + (AXIsProcessTrusted() ? "granted" : "not granted"),
             "Quick Hide gesture: " + (quickHide?.gestureEnabled == true ? "enabled" : "disabled"),
+            "Quick Hide last second press: " + (quickHide?.lastSecondDown ?? "unavailable"),
+            "Quick Hide last second release: " + (quickHide?.lastSecondUp ?? "unavailable"),
             "Native hide backend: not enabled (diagnostic only)",
             "WindowManager hide preference (any host / current host / effective): " +
                 [nativeHide.anyHost.rawValue, nativeHide.currentHost.rawValue, nativeHide.effective.rawValue].joined(separator: " / "),

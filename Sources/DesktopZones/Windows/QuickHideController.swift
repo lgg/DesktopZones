@@ -18,6 +18,8 @@ final class QuickHideController {
         case unavailable, displayChanged, wallpaperUnavailable, rasterBudget
     }
     private(set) var lastFailure: Failure?
+    private(set) var lastSecondDown = "not observed"
+    private(set) var lastSecondUp = "not observed"
     var fallback: QuickHideFallback = .refuse
     var onGestureUnavailable: (() -> Void)?
     var canHide: (() -> Bool)?
@@ -211,8 +213,14 @@ final class QuickHideController {
             cancelGestures()
             return
         }
-        guard canHide?() == true,
-              QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) else {
+        let secondDown = event.type == .leftMouseDown && event.clickCount == 2
+        let secondUp = event.type == .leftMouseUp && event.clickCount == 2
+        let allowed = canHide?() == true
+        let fresh = QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime)
+        guard allowed, fresh else {
+            let reason = allowed ? "stale event" : "hide context unavailable"
+            if secondDown { lastSecondDown = reason }
+            if secondUp { lastSecondUp = reason }
             gesture.reset(); return
         }
         if event.type == .keyDown || event.type == .rightMouseDown || event.type == .otherMouseDown || event.type == .flagsChanged {
@@ -221,21 +229,57 @@ final class QuickHideController {
         }
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         let modified = !event.modifierFlags.intersection(modifiers).isEmpty
-        guard let point = event.cgEvent?.location else { gesture.reset(); return }
+        guard let point = event.cgEvent?.location else {
+            if secondDown { lastSecondDown = "no event location" }
+            if secondUp { lastSecondUp = "no event location" }
+            gesture.reset(); return
+        }
+        // The global monitor delivers queued events. pressedMouseButtons is
+        // a current device snapshot, not the state at event.timestamp.
+        // Never require its left bit to match an intermediate down/up event.
         switch event.type {
         case .leftMouseDown:
-            let empty = !modified && NSEvent.pressedMouseButtons == 1 && (event.clickCount == 1 || event.clickCount == 2) &&
-                FinderDesktopHit.at(point)?.isEmptyDesktop == true
+            let inputAllowed = QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: event.buttonNumber,
+                liveButtons: NSEvent.pressedMouseButtons, modified: modified)
+            let hit = inputAllowed && (event.clickCount == 1 || event.clickCount == 2)
+                ? FinderDesktopHit.at(point) : nil
+            let empty = inputAllowed && hit?.isEmptyDesktop == true
             gesture.down(count: event.clickCount, point: point, eligible: empty,
                 timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
+            if secondDown {
+                lastSecondDown = !inputAllowed ? "modified or other button" :
+                    (empty ? (gesture.hasPendingPress ? "accepted" : "first click missing or out of sequence") :
+                        Self.hitDiagnostic(hit))
+            }
         case .leftMouseDragged:
             gesture.reset()
         case .leftMouseUp:
-            let empty = !modified && NSEvent.pressedMouseButtons == 0 && gesture.hasPendingPress && FinderDesktopHit.at(point)?.isEmptyDesktop == true
-            if gesture.up(count: event.clickCount, point: point, eligible: empty, timestamp: event.timestamp),
-               NSEvent.pressedMouseButtons == 0 { _ = toggle() }
+            let inputAllowed = QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: event.buttonNumber,
+                liveButtons: NSEvent.pressedMouseButtons, modified: modified)
+            let pending = gesture.hasPendingPress
+            let hit = inputAllowed && pending ? FinderDesktopHit.at(point) : nil
+            let empty = inputAllowed && pending && hit?.isEmptyDesktop == true
+            let complete = gesture.up(count: event.clickCount, point: point, eligible: empty, timestamp: event.timestamp)
+            if secondUp {
+                lastSecondUp = !inputAllowed ? "modified or other button" :
+                    (!pending ? "no accepted press" : (!empty ? Self.hitDiagnostic(hit) :
+                        (complete ? "accepted" : "sequence rejected")))
+            }
+            if complete {
+                // Still require every button released at the actual hide.
+                if NSEvent.pressedMouseButtons == 0 {
+                    lastSecondUp = toggle() ? "desktop hidden" : "hide refused: " + (lastFailure?.rawValue ?? "unknown")
+                } else { lastSecondUp = "button held at hide" }
+            }
         default: gesture.reset()
         }
+    }
+
+    private static func hitDiagnostic(_ hit: FinderDesktopHit.Result?) -> String {
+        guard let hit else { return "Finder AX hit unavailable" }
+        return "AX hit rejected: " + hit.role + "/" + (hit.subrole ?? "none") +
+            ", desktop=" + String(hit.desktopAncestor) + ", layer=" + String(hit.verifiedDesktopLayer) +
+            ", window=" + String(hit.ordinaryWindowAncestor) + ", icon=" + String(hit.hasIconAncestor)
     }
 
 }

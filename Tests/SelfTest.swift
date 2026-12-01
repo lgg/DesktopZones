@@ -87,6 +87,44 @@ enum DesktopZonesSelfTest {
         require(QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXLayoutArea", hasOrdinaryWindowAncestor: false, verifiedFinderDesktopLayer: true), "verified desktop layer fallback")
         require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXImage", hasOrdinaryWindowAncestor: false, verifiedFinderDesktopLayer: true), "fallback rejects icons")
         require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXLayoutArea", hasOrdinaryWindowAncestor: true, verifiedFinderDesktopLayer: true), "fallback rejects ordinary windows")
+        for subrole in [nil, "AXUnknown"] as [String?] {
+            require(QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXWindow", hasOrdinaryWindowAncestor: false,
+                verifiedFinderDesktopLayer: true, subrole: subrole), "ambiguous AXWindow requires verified desktop-icon layer")
+            require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXWindow", hasOrdinaryWindowAncestor: false,
+                verifiedFinderDesktopLayer: false, subrole: subrole), "ambiguous AXWindow without desktop evidence refused")
+            require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXWindow", hasOrdinaryWindowAncestor: false,
+                verifiedFinderDesktopLayer: true, hasIconAncestor: true, subrole: subrole), "AXWindow icon ancestry refused")
+        }
+        require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXWindow", hasOrdinaryWindowAncestor: false,
+            verifiedFinderDesktopLayer: true, subrole: "AXStandardWindow"), "known Finder window cannot use layer fallback")
+        require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXApplication", hasOrdinaryWindowAncestor: false,
+            verifiedFinderDesktopLayer: true), "application-wide hit cannot hide")
+        for mask in [0, 1] {
+            require(QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: mask, modified: false),
+                "queued left event accepts either live left-button state")
+            require(!QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: mask, modified: true),
+                "modified queued click refused")
+            require(!QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 1, liveButtons: mask, modified: false),
+                "non-left event refused")
+        }
+        for mask in [2, 3, 4, 5, 6, 7] {
+            require(!QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: mask, modified: false),
+                "other held buttons refuse global gesture")
+        }
+        var queuedClick = DesktopDoubleClickState()
+        let queuedPoint = CGPoint(x: 10, y: 10)
+        queuedClick.down(count: 1, point: queuedPoint,
+            eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: 0, modified: false),
+            timestamp: 1, maximumInterval: 0.5)
+        require(!queuedClick.up(count: 1, point: queuedPoint,
+            eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: 1, modified: false),
+            timestamp: 1.05), "first queued release is not a double click")
+        queuedClick.down(count: 2, point: queuedPoint,
+            eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: 0, modified: false),
+            timestamp: 1.2, maximumInterval: 0.5)
+        require(queuedClick.up(count: 2, point: queuedPoint,
+            eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: 0, modified: false),
+            timestamp: 1.25), "queued double-click sequence accepted despite live left-bit mismatch")
         require(QuickHidePolicy.snapshotScale(totalPixels: 128_000_000) == 0.5, "multi-display cover downsampling")
         require(QuickHidePolicy.snapshotScale(totalPixels: 0) == nil, "invalid pixel budget input")
         let mixedRasters = [CGSize(width: 7680, height: 4320), CGSize(width: 5120, height: 2880)]

@@ -17,7 +17,7 @@ enum FinderDesktopHit {
             !ordinaryWindowAncestor && (QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktopAncestor,
                 subrole: subrole, hasIconAncestor: hasIconAncestor) ||
             QuickHidePolicy.acceptsDesktopLayerFallback(role: role, hasOrdinaryWindowAncestor: ordinaryWindowAncestor,
-                verifiedFinderDesktopLayer: verifiedDesktopLayer, hasIconAncestor: hasIconAncestor))
+                verifiedFinderDesktopLayer: verifiedDesktopLayer, hasIconAncestor: hasIconAncestor, subrole: subrole))
         }
         var isDesktopIcon: Bool {
             !ordinaryWindowAncestor && (desktopAncestor || verifiedDesktopLayer) &&
