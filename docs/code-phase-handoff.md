@@ -64,3 +64,6 @@ Require supported live geometry for group/resize capture, rescan resize members 
 
 ### Native release scan follow-up
 Both baseline and completion now use bounded grouped reads; completion does not query selection. Known transient scan failures abandon only the affected gesture. Source-only compilation assertions added, but no builds/tests/AppleEvents were executed. Native hardware timing, permissions, and final audits remain open.
+
+### Gesture expiry and ancestry follow-up
+Added icon-ancestry exclusion for empty desktop gestures, AX cycle detection, a bounded lost-release timer and single-button checks for native drag. Denied Automation stops tracking on baseline capture. No native run; final full audits and true Quick Hide remain open.

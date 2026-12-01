@@ -686,6 +686,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopWatcher.cancelPending()
         do { return try await fileOrganizationController?.beginNativeDrag(zones: zones) }
         catch is CancellationError { return nil }
+        catch let error as FileOrganizationError {
+            if case .finder(_, let number) = error, number == -1743 {
+                // Automation was denied or revoked. Stop prompting through
+                // subsequent gestures; the user may re-enable explicitly.
+                dragObserver.stop()
+                refreshMenuState()
+            }
+            NSLog("Desktop Zones native drag baseline unavailable: %@", error.localizedDescription)
+            return nil
+        }
         catch {
             NSLog("Desktop Zones native drag baseline unavailable: %@", error.localizedDescription)
             return nil

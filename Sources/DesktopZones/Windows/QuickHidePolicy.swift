@@ -4,14 +4,17 @@ import CoreGraphics
 enum QuickHidePolicy {
     // The AX desktop role/subrole is required: generic Finder windows and
     // unidentified backgrounds must not trigger the gesture.
-    static func acceptsDesktopHit(role: String, hasDesktopAncestor: Bool, subrole: String? = nil) -> Bool {
+    static func acceptsDesktopHit(role: String, hasDesktopAncestor: Bool, subrole: String? = nil,
+                                  hasIconAncestor: Bool = false) -> Bool {
+        guard !hasIconAncestor else { return false }
         if role == "AXDesktop" || (role == "AXWindow" && subrole == "AXDesktop") { return true }
         return hasDesktopAncestor && ["AXLayoutArea", "AXScrollArea"].contains(role)
     }
 
     static func acceptsDesktopLayerFallback(role: String, hasOrdinaryWindowAncestor: Bool,
-                                            verifiedFinderDesktopLayer: Bool) -> Bool {
-        verifiedFinderDesktopLayer && !hasOrdinaryWindowAncestor &&
+                                            verifiedFinderDesktopLayer: Bool,
+                                            hasIconAncestor: Bool = false) -> Bool {
+        verifiedFinderDesktopLayer && !hasOrdinaryWindowAncestor && !hasIconAncestor &&
         ["AXLayoutArea", "AXScrollArea"].contains(role)
     }
 

@@ -102,6 +102,11 @@ enum DesktopZonesSelfTest {
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXLayoutArea", hasDesktopAncestor: false), "ordinary Finder window rejected")
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXImage", hasDesktopAncestor: true), "icon rejected")
         require(!QuickHidePolicy.acceptsDesktopHit(role: "AXGroup", hasDesktopAncestor: true), "ambiguous group rejected")
+        require(!QuickHidePolicy.acceptsDesktopHit(role: "AXLayoutArea", hasDesktopAncestor: true, hasIconAncestor: true),
+            "layout area beneath an icon cannot trigger Quick Hide")
+        require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXScrollArea", hasOrdinaryWindowAncestor: false,
+            verifiedFinderDesktopLayer: true, hasIconAncestor: true),
+            "verified layer cannot override icon ancestry")
         try withTemporaryLayout { url in
             let large = CGSize(width: 1440, height: 900)
             let small = CGSize(width: 800, height: 600)

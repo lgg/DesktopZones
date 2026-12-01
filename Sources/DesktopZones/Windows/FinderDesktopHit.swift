@@ -14,9 +14,10 @@ enum FinderDesktopHit {
         let hasIconAncestor: Bool
         let iconTitle: String?
         var isEmptyDesktop: Bool {
-            !ordinaryWindowAncestor && (QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktopAncestor, subrole: subrole) ||
+            !ordinaryWindowAncestor && (QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktopAncestor,
+                subrole: subrole, hasIconAncestor: hasIconAncestor) ||
             QuickHidePolicy.acceptsDesktopLayerFallback(role: role, hasOrdinaryWindowAncestor: ordinaryWindowAncestor,
-                verifiedFinderDesktopLayer: verifiedDesktopLayer))
+                verifiedFinderDesktopLayer: verifiedDesktopLayer, hasIconAncestor: hasIconAncestor))
         }
         var isDesktopIcon: Bool {
             !ordinaryWindowAncestor && (desktopAncestor || verifiedDesktopLayer) &&
@@ -45,9 +46,13 @@ enum FinderDesktopHit {
         var desktop = false
         var ordinaryWindow = false
         var iconElement: AXUIElement?
+        var visited: [AXUIElement] = []
         for _ in 0..<12 {
             guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             guard let element = ancestor else { break }
+            // Reject multi-element cycles, not only direct self-parenting.
+            guard !visited.contains(where: { CFEqual($0, element) }) else { return nil }
+            visited.append(element)
             _ = AXUIElementSetMessagingTimeout(element, 0.08)
             // Reuse the initial role query for the hit itself.
             var ancestorPID: pid_t = 0

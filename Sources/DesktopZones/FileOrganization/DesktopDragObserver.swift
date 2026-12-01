@@ -16,6 +16,7 @@ final class DesktopDragObserver {
     private var baseline: NativeDragBaseline?
     private var sourceName: String?
     private var pending: DispatchWorkItem?
+    private var pressExpiry: DispatchWorkItem?
     private var captureTask: Task<Void, Never>?
     private var completionTask: Task<Void, Never>?
     private var generation = 0
@@ -95,6 +96,8 @@ final class DesktopDragObserver {
     }
 
     private func reset() {
+        pressExpiry?.cancel()
+        pressExpiry = nil
         captureTask?.cancel()
         captureTask = nil
         startPoint = nil
@@ -140,13 +143,26 @@ final class DesktopDragObserver {
         case .leftMouseDown:
             // Establish the original hit before Finder can move the drag
             // image. Finder focus itself is checked at the drag threshold.
-            guard event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
+            guard NSEvent.pressedMouseButtons == 1,
+                  event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
             guard let hit = FinderDesktopHit.at(point, includeIconTitle: true), hit.isDesktopIcon else { return }
             sourceFinderPID = hit.finderPID
             sourceAccessibilityTitle = hit.iconTitle
             guard event.timestamp.isFinite else { return }
             startPoint = point
             startTimestamp = event.timestamp
+            // A missing mouse-up must not retain an old baseline or leave
+            // deferred profile restoration waiting indefinitely.
+            let token = generation
+            let expiry = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == token, self.startTimestamp != nil else { return }
+                    self.cancelPending()
+                }
+            }
+            pressExpiry = expiry
+            let remaining = max(0, 60 - (ProcessInfo.processInfo.systemUptime - event.timestamp))
+            DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: expiry)
         case .leftMouseDragged:
             guard let startPoint, !checkedSource,
                   hypot(point.x - startPoint.x, point.y - startPoint.y) >= 8 else { return }
@@ -182,6 +198,7 @@ final class DesktopDragObserver {
                 if pending == nil { onGestureEnded?() }
             }
             guard let baseline, let sourceName, let startPoint,
+                  NSEvent.pressedMouseButtons == 0,
                   event.modifierFlags.intersection([.option, .control]).isEmpty,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID,
                   let hit = FinderDesktopHit.at(point), hit.finderPID == baseline.finderPID,

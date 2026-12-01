@@ -210,3 +210,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Native drag release scan and transient failure handling
 - Native drag completion now uses the same bounded grouped read as baseline capture without requiring selection to persist after release. Explicit list-shape checks precede column conversion. Finder timeouts and known selection/view/content/budget changes discard only the current gesture without disabling tracking or retrying old work. Permission failures and malformed responses remain non-transient. Source tests compile both script variants during later authorized testing and assert fallback limits and error policy; nothing executed.
+
+### Gesture ancestry and missing-release audit
+- Empty desktop classification now rejects nested icon content even when its own AX role is a layout/scroll area, including the window-layer fallback. AX traversal rejects multi-element cycles. Native drag tracks a single bounded press expiry, clears stale state when a mouse-up is lost, and refuses multi-button presses/releases. A denied Finder Automation baseline stops tracking until explicit re-enable rather than repeatedly attempting permission-denied requests. Added pure Quick Hide ancestry regressions. Real monitor delivery/AX behavior remains unverified; no execution.
