@@ -300,12 +300,15 @@ struct NativeHideTransitionSession {
         let journalBytes: Data
         let topology: LayoutTopology
         let finderPID: Int32
+        let issuedAt: TimeInterval
         let expiresAt: TimeInterval
+        let id: UUID
 
         func matches(_ observation: NativeHideTransitionObservation, journal: Data?, now: TimeInterval) -> Bool {
             observation.isValid && observation.topology == topology && observation.finderPID == finderPID &&
                 observation.preferences == expected && journal == journalBytes &&
-                now.isFinite && now >= 0 && now <= expiresAt
+                now.isFinite && now >= issuedAt && now <= expiresAt &&
+                (anyHostValue != .hidden || observation.all(.visible))
         }
     }
 
@@ -315,7 +318,9 @@ struct NativeHideTransitionSession {
     private(set) var phase: Phase = .prepared
     private var deadline: TimeInterval?
     private var lastTime: TimeInterval
-    private var issuedHide = false
+    private var hideDispatched = false
+    private var pendingDispatch: WriteRequest?
+    private var environmentInvalidated = false
 
     init?(pending: NativeHideJournalStore.Pending, initial: NativeHideTransitionObservation,
           now: TimeInterval) {
@@ -350,6 +355,29 @@ struct NativeHideTransitionSession {
     mutating func requireRecovery() {
         phase = .recoveryRequired
         deadline = nil
+        pendingDispatch = nil
+    }
+
+    /// The future adapter must serialize this session on a single owner and
+    /// consume the current request immediately before its write. A returned
+    /// request alone is not permission to write or evidence of dispatch.
+    /// This is a one-shot in-process gate, not a system-level CAS.
+    mutating func consumeForDispatch(_ request: WriteRequest, observed: NativeHideTransitionObservation,
+                                      journalBytes: Data?, now: TimeInterval) -> Bool {
+        guard pendingDispatch == request,
+              phase == .awaitingHide || phase == .awaitingRestore else { return false }
+        guard matchesEnvironment(observed, journalBytes: journalBytes) else {
+            environmentInvalidated = true
+            requireRecovery()
+            return false
+        }
+        guard request.matches(observed, journal: journalBytes, now: now), acceptTime(now) else {
+            requireRecovery()
+            return false
+        }
+        pendingDispatch = nil
+        if phase == .awaitingHide { hideDispatched = true }
+        return true
     }
 
     /// The initial preference and independently visible desktop must still
@@ -365,10 +393,11 @@ struct NativeHideTransitionSession {
             return nil
         }
         guard let deadline else { requireRecovery(); return nil }
-        issuedHide = true
         phase = .awaitingHide
-        return WriteRequest(expected: pending.intent.original, anyHostValue: .hidden, journalBytes: pending.bytes,
-            topology: topology, finderPID: finderPID, expiresAt: deadline)
+        let request = WriteRequest(expected: pending.intent.original, anyHostValue: .hidden, journalBytes: pending.bytes,
+            topology: topology, finderPID: finderPID, issuedAt: now, expiresAt: deadline, id: UUID())
+        pendingDispatch = request
+        return request
     }
 
     /// Only known endpoint values (or effective-value propagation lag) may
@@ -386,9 +415,20 @@ struct NativeHideTransitionSession {
     @discardableResult
     mutating func observe(_ observed: NativeHideTransitionObservation, journalBytes: Data?,
                           now: TimeInterval) -> Phase {
-        guard phase != .recoveryRequired else { return phase }
-        guard matchesEnvironment(observed, journalBytes: journalBytes), acceptTime(now) else {
+        guard matchesEnvironment(observed, journalBytes: journalBytes) else {
+            environmentInvalidated = true
             requireRecovery()
+            return phase
+        }
+        guard phase != .recoveryRequired else { return phase }
+        guard acceptTime(now) else {
+            requireRecovery()
+            return phase
+        }
+        if let request = pendingDispatch {
+            // An endpoint reached before the adapter consumes the request
+            // may be an independent change. Never claim it as our result.
+            if !request.matches(observed, journal: journalBytes, now: now) { requireRecovery() }
             return phase
         }
         switch phase {
@@ -404,6 +444,7 @@ struct NativeHideTransitionSession {
                 self.deadline = nil
             } else if phase == .awaitingRestore, observed.preferences == pending.intent.original, observed.all(.visible) {
                 phase = .restored
+                hideDispatched = false
                 self.deadline = nil
             }
         case .hidden:
@@ -423,21 +464,28 @@ struct NativeHideTransitionSession {
     mutating func authorizeRestore(confirmed: Bool, observed: NativeHideTransitionObservation,
                                    journalBytes: Data?, now: TimeInterval,
                                    timeout: TimeInterval = 5) -> WriteRequest? {
-        // A conflict during preparation does not establish even provisional
-        // ownership. Do not restore a hide performed independently before
-        // this session issued a hide request.
-        guard confirmed, issuedHide, [.hidden, .awaitingHide, .recoveryRequired].contains(phase) else { return nil }
-        guard matchesEnvironment(observed, journalBytes: journalBytes),
-              observed.preferences == pending.intent.expectedHidden,
+        // A prepared but unconsumed request establishes no ownership.
+        // A completed restore or invalidated environment also cannot be
+        // used to overwrite a subsequent independent hide.
+        guard confirmed, hideDispatched, !environmentInvalidated,
+              [.hidden, .awaitingHide, .recoveryRequired].contains(phase) else { return nil }
+        guard matchesEnvironment(observed, journalBytes: journalBytes) else {
+            environmentInvalidated = true
+            requireRecovery()
+            return nil
+        }
+        guard observed.preferences == pending.intent.expectedHidden,
               setDeadline(now: now, timeout: timeout) else {
             requireRecovery()
             return nil
         }
         guard let deadline else { requireRecovery(); return nil }
         phase = .awaitingRestore
-        return WriteRequest(expected: pending.intent.expectedHidden,
+        let request = WriteRequest(expected: pending.intent.expectedHidden,
             anyHostValue: pending.intent.original.anyHost, journalBytes: pending.bytes,
-            topology: topology, finderPID: finderPID, expiresAt: deadline)
+            topology: topology, finderPID: finderPID, issuedAt: now, expiresAt: deadline, id: UUID())
+        pendingDispatch = request
+        return request
     }
 
     /// The journal store must still check exact bytes and the original

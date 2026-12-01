@@ -91,3 +91,6 @@ Moved quit safety into the common AppKit termination delegate; cancelled queued 
 
 ### Stable identity follow-up
 Excluded hard-link ambiguity at the shared identity boundary and strengthened collection/verification. Finder alias files remain eligible as regular single-link files; native behavior not tested. No build/test execution.
+
+### Native hide dispatch boundary follow-up
+Added a one-shot request consumption gate, bounded timestamp/visibility revalidation and permanent invalidation on observed environment changes. No real preference writer; tests remain source-only and full acceptance remains open.

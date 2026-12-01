@@ -237,3 +237,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Stable identity ambiguity audit
 - A regular file with multiple hard links can have independently positioned Finder icons but shares the v1 volume/inode identity. Identity reads now fail closed for multi-link regular files (including links outside Desktop), while directories retain their normal link-count semantics and ordinary Finder alias files remain eligible. The link state is rechecked after metadata reads. Identity collection/verification rejects unsafe or folded-name-ambiguous keys, invalid identities and duplicate identities at the shared boundary. Added pure source regressions; real Finder aliases and hard-link transitions still require native verification.
+
+### Native hide one-shot dispatch audit
+- Distinguished conditional request issuance from consumption at the future write boundary. Requests are unique, expire, require the exact journal and current environment, and hide requests require all displays still visible. A never-consumed request, completed restoration or invalidated environment cannot authorize a subsequent restore of an independent hide. Added synthetic regression sources for replay, clock bounds and ownership transitions. No live adapter or native execution.

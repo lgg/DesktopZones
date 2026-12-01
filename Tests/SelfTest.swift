@@ -1530,6 +1530,8 @@ enum DesktopZonesSelfTest {
             require(request?.expected == original && request?.anyHostValue == .hidden && request?.journalBytes == bytes,
                 "write request binds exact original and journal")
             require(request?.matches(visible, journal: bytes, now: 10) == true &&
+                request?.matches(visible, journal: bytes, now: 9) == false &&
+                request?.matches(observed(original, .visible, .unknown), journal: bytes, now: 10) == false &&
                 request?.matches(visible, journal: bytes, now: 16) == false &&
                 request?.matches(observed(original, .visible, .visible, pid: 124), journal: bytes, now: 10) == false,
                 "conditional write request expires and binds Finder environment")
@@ -1539,6 +1541,19 @@ enum DesktopZonesSelfTest {
                 "external hide before issuance cannot be restored by this session")
             require(session.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 10) == nil,
                 "hide request is not repeated")
+            guard let request else { require(false, "hide request available"); return }
+            require(session.consumeForDispatch(request, observed: visible, journalBytes: bytes, now: 10),
+                "current request can be consumed before adapter write")
+            require(!session.consumeForDispatch(request, observed: visible, journalBytes: bytes, now: 10),
+                "a consumed request cannot be dispatched twice")
+            guard var unconsumed = NativeHideTransitionSession(pending: pending, initial: visible, now: 10) else { return }
+            guard let unused = unconsumed.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 10) else {
+                require(false, "unconsumed fixture request"); return
+            }
+            require(unconsumed.observe(hidden, journalBytes: bytes, now: 11) == .recoveryRequired &&
+                !unconsumed.consumeForDispatch(unused, observed: visible, journalBytes: bytes, now: 11) &&
+                unconsumed.authorizeRestore(confirmed: true, observed: hidden, journalBytes: bytes, now: 11) == nil,
+                "external hide before dispatch is not a session-owned hide")
             let propagation = observed(.init(anyHost: .hidden, currentHost: .absent, effective: originalValue), .visible, .visible)
             require(session.observe(propagation, journalBytes: bytes, now: 11) == .awaitingHide,
                 "preference propagation alone is not hidden evidence")
@@ -1552,6 +1567,11 @@ enum DesktopZonesSelfTest {
             let restore = session.authorizeRestore(confirmed: true, observed: hidden, journalBytes: bytes, now: 14)
             require(restore?.expected == intent.expectedHidden && restore?.anyHostValue == originalValue,
                 "restore preserves absent versus explicit false")
+            guard let restore else { require(false, "restore request available"); return }
+            require(session.consumeForDispatch(restore, observed: hidden, journalBytes: bytes, now: 14),
+                "restoration request consumed before write")
+            require(!session.consumeForDispatch(request, observed: visible, journalBytes: bytes, now: 14),
+                "old hide request cannot be reused during restore")
             require(session.observe(observed(original, .visible, .hidden), journalBytes: bytes, now: 15) == .awaitingRestore,
                 "original preference without all displays visible cannot retire")
             require(!session.canRetire(observed: visible, journalBytes: bytes, now: 15),
@@ -1559,11 +1579,19 @@ enum DesktopZonesSelfTest {
             require(session.observe(visible, journalBytes: bytes, now: 16) == .restored &&
                 session.canRetire(observed: visible, journalBytes: bytes, now: 16),
                 "verified restoration authorizes retirement check")
+            var restoredThenExternal = session
+            require(restoredThenExternal.observe(hidden, journalBytes: bytes, now: 17) == .recoveryRequired &&
+                restoredThenExternal.authorizeRestore(confirmed: true, observed: hidden, journalBytes: bytes, now: 17) == nil,
+                "completed restore cannot authorize overwriting a new independent hide")
             require(!session.canRetire(observed: visible, journalBytes: Data(), now: 16),
                 "changed journal blocks retirement")
 
             guard var timedOut = NativeHideTransitionSession(pending: pending, initial: visible, now: 20) else { return }
-            _ = timedOut.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 20, timeout: 1)
+            guard let timeoutRequest = timedOut.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 20, timeout: 1) else {
+                require(false, "timeout fixture request"); return
+            }
+            require(timedOut.consumeForDispatch(timeoutRequest, observed: visible, journalBytes: bytes, now: 20),
+                "timeout fixture dispatched")
             require(timedOut.observe(partial, journalBytes: bytes, now: 22) == .recoveryRequired,
                 "timed out partial hide requires recovery")
             require(timedOut.authorizeRestore(confirmed: true, observed: partial, journalBytes: bytes, now: 22)?.anyHostValue == originalValue,
@@ -1574,15 +1602,25 @@ enum DesktopZonesSelfTest {
                 "external host override prevents restore request")
 
             guard var restarted = NativeHideTransitionSession(pending: pending, initial: visible, now: 30) else { return }
-            _ = restarted.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 30)
+            guard let restartRequest = restarted.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 30) else {
+                require(false, "restart fixture request"); return
+            }
+            require(restarted.consumeForDispatch(restartRequest, observed: visible, journalBytes: bytes, now: 30),
+                "restart fixture dispatched")
             require(restarted.observe(observed(intent.expectedHidden, .hidden, .hidden, pid: 124),
                 journalBytes: bytes, now: 31) == .recoveryRequired,
                 "Finder restart invalidates session ownership")
             require(restarted.authorizeRestore(confirmed: true, observed: observed(intent.expectedHidden, .hidden, .hidden, pid: 124),
                 journalBytes: bytes, now: 31) == nil, "changed environment requires separate manual recovery")
+            require(restarted.authorizeRestore(confirmed: true, observed: hidden, journalBytes: bytes, now: 32) == nil,
+                "invalidated environment cannot revive old session authorization")
 
             guard var reveal = NativeHideTransitionSession(pending: pending, initial: visible, now: 40) else { return }
-            _ = reveal.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 40)
+            guard let revealRequest = reveal.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 40) else {
+                require(false, "reveal fixture request"); return
+            }
+            require(reveal.consumeForDispatch(revealRequest, observed: visible, journalBytes: bytes, now: 40),
+                "reveal fixture dispatched")
             _ = reveal.observe(hidden, journalBytes: bytes, now: 41)
             require(reveal.observe(partial, journalBytes: bytes, now: 42) == .recoveryRequired,
                 "Show Desktop-like reveal invalidates verified hidden status")
