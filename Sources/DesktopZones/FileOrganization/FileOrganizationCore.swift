@@ -168,9 +168,14 @@ struct FileMembershipSnapshot: Equatable, Sendable {
             (iconMetrics?.isValid ?? true)
     }
 
+    var supportsGeometryCapture: Bool {
+        isComplete && iconMetrics?.supportsCoordinateWrites == true
+    }
+
     var report: String {
         var sections = [
             "READ-ONLY FINDER SNAPSHOT",
+            "Geometry usable for organization: \(supportsGeometryCapture ? "yes (not native-validated)" : "no / unknown; membership may be stale")",
             "Finder Desktop items: \(finderItemCount)",
             "Positions read: \(memberships.reduce(0) { $0 + $1.items.count } + outsideItems.count)",
             "Failures: \(failures.count)",

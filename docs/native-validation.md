@@ -115,3 +115,6 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 ### Native drag bulk read acceptance
 - Verify the grouped selection query's actual return shape and exact name/URL order on empty, ordinary and virtual/mounted-volume Desktops, with multiple selected files and folders, hidden extensions, mixed Unicode names and iCloud entries. Compare to the existing per-item scan. Measure drag baseline capture and completion latency at 10/100/256 items, and verify unsupported responses use only the bounded read-only fallback; timeout, permission, and changed-content failures must not retry. Fast gestures with no completed baseline must still leave saved groups unchanged. Do not treat the external grouped-query experiment as validation of our script.
+
+### Capture and resize geometry acceptance
+- With Stacks/sorting enabled, group capture and resize capture must refuse rather than preserve stale coordinates. Change the Desktop selection/positions during the confirmation dialog; resize must rescan and refuse stale membership. Collapse a populated group, move another icon outside, and save expanded groups; verify concealed assignments remain unchanged and only explicitly observed expanded memberships update. Test virtual icons in collapsed panels. Source regressions remain unexecuted.

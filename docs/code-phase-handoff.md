@@ -58,3 +58,6 @@ The live scan now combines AppleScript arrangement and read-only DesktopViewSett
 
 ### Native drag latency follow-up
 Added a grouped Finder property read in the selection scan, strict ordered name/URL checks and a bounded per-item fallback for unsupported results. The actual return shape, permission and timing behavior need native confirmation. Non-drag scans are unchanged; no compilation/test execution. Quick Hide native backend remains blocked; full final audits remain open.
+
+### Group and resize capture follow-up
+Require supported live geometry for group/resize capture, rescan resize members after confirmation, and avoid inferring new or removed memberships from collapsed-panel contents. Read-only reports flag uncertain geometry. Tests added, not run; full audits and native acceptance remain open.

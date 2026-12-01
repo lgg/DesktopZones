@@ -533,6 +533,25 @@ enum DesktopZonesSelfTest {
         require(remembered.members.isEmpty, "native drag outside removes visible assignment")
         let disconnectedRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: observed) { _ in identity }
         require(disconnectedRetained == saved, "disconnected group assignment retained")
+        let collapsedOutside = FileMembershipSnapshot(finderItemCount: 1,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: collapsedSavedZone), items: [])],
+            outsideItems: [renamed], failures: [])
+        let collapsedRetained = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: collapsedOutside) { _ in identity }
+        require(collapsedRetained == saved, "capture preserves prior collapsed assignment when item is outside")
+        let insideCollapsed = FileMembershipSnapshot(finderItemCount: 1,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: collapsedSavedZone), items: [item])],
+            outsideItems: [], failures: [])
+        let emptyGroups = PersistentZoneDocument(version: 1, members: [])
+        let collapsedNew = try PersistentMembershipStore.mergeVisible(previous: emptyGroups, snapshot: insideCollapsed) { _ in identity }
+        require(collapsedNew == emptyGroups, "capture does not create assignments from concealed icons")
+        let virtualCollapsed = FileMembershipSnapshot(finderItemCount: 1,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: collapsedSavedZone), items: [
+                FinderDesktopEntry(name: "Mounted volume", position: item.position, isDirectDesktopItem: false)
+            ])], outsideItems: [], failures: [])
+        let skippedVirtual = try PersistentMembershipStore.mergeVisible(previous: saved, snapshot: virtualCollapsed) { _ in
+            throw PersistentMembershipError.invalidDocument
+        }
+        require(skippedVirtual == saved, "concealed virtual items do not erase or block saved groups")
         try withTemporaryLayout { url in
             let groups = PersistentMembershipStore(url: url, desktop: nil)
             let baseline = try groups.captureBaseline()
@@ -1085,6 +1104,12 @@ enum DesktopZonesSelfTest {
             "unknown evidence cannot authorize coordinate writes")
         let unsupported = FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: [], iconMetrics: sorted)
         require(!FileArrangementPlanner.plan(unsupported).warnings.isEmpty, "sorted Finder blocks coordinate planning")
+        require(!unsupported.supportsGeometryCapture, "sorted Finder blocks persistent group and resize capture")
+        var compatibleSnapshot = unsupported
+        compatibleSnapshot.iconMetrics = .baseline
+        require(compatibleSnapshot.supportsGeometryCapture, "valid complete manual view supports geometry capture")
+        compatibleSnapshot.iconMetrics = nil
+        require(!compatibleSnapshot.supportsGeometryCapture, "missing metrics cannot authorize geometry capture")
         let malformedScan = list([NSAppleEventDescriptor(int32: 0), name, list([])])
         do { _ = try FinderMembershipService.decode(malformedScan); require(false, "non-list scan rows rejected") }
         catch {}

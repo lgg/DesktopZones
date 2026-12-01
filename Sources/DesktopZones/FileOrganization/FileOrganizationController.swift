@@ -171,7 +171,7 @@ final class FileOrganizationController {
         let snapshot = try await requireEnabledScanAsync(zones: zones, includeSelection: true)
         guard try FinderMembershipService.runningFinderPID() == finderPID else { return nil }
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
-        guard snapshot.iconMetrics?.supportsCoordinateWrites == true,
+        guard snapshot.supportsGeometryCapture,
               let selected = snapshot.selectedNames, !selected.isEmpty else { return nil }
         var identities: [String: DesktopFileIdentity] = [:]
         for item in snapshot.allItems where item.isDirectDesktopItem {
@@ -213,19 +213,27 @@ final class FileOrganizationController {
         performAsync { [self] in
             let baseline = try persistentGroups.captureBaseline()
             let snapshot = try await requireEnabledScanAsync(zones: zones)
+            guard snapshot.supportsGeometryCapture else {
+                throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
+            }
             let expected = try persistentGroups.captureIdentities(snapshot)
-            let count = snapshot.memberships.reduce(0) { $0 + $1.items.count }
+            let count = snapshot.memberships.filter { !$0.zone.isCollapsed }.reduce(0) { $0 + $1.items.count }
             let alert = NSAlert()
             alert.messageText = "Save \(count) current group memberships?"
-            alert.informativeText = L10n.text("Update visible group assignments while retaining unavailable members and disconnected zones. Files and icon coordinates are unchanged.")
+            alert.informativeText = L10n.text("Update expanded group assignments while retaining unavailable members and collapsed or disconnected zones. Files and icon coordinates are unchanged.")
             alert.addButton(withTitle: L10n.text("Save Groups"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
             let latest = try await requireEnabledScanAsync(zones: zones)
-            guard latest == snapshot else { throw PersistentMembershipError.conflict(["Desktop contents changed after preview."]) }
+            guard latest == snapshot, latest.supportsGeometryCapture else {
+                throw PersistentMembershipError.conflict(["Desktop contents or Finder geometry changed after preview."])
+            }
             try PersistentMembershipStore.verify(expected, identify: persistentGroups.identity(for:))
             try ensureCurrent(zones)
+            guard FinderDesktopPreferenceEvidence.read() == .compatible else {
+                throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
+            }
             let saved = try persistentGroups.capture(latest, expectedBaseline: baseline, expectedIdentities: expected)
             showReport(title: L10n.text("Saved Groups"), text: "Saved \(saved) file identities. No files or icons moved.")
             onStateChanged?()
@@ -441,6 +449,9 @@ final class FileOrganizationController {
 
         performAsync { [self] in
             let snapshot = try await requireEnabledScanAsync(zones: zones)
+            guard snapshot.supportsGeometryCapture else {
+                throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
+            }
             let session = try ResizeReflowSession(snapshot: snapshot)
             let expected = try PersistentMembershipStore.identities(names: session.memberships.flatMap(\.items).map(\.name), identify: persistentGroups.identity(for:))
             let populatedZones = session.memberships.filter { !$0.items.isEmpty }.count
@@ -451,7 +462,15 @@ final class FileOrganizationController {
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try ensureCurrent(zones)
+            let latest = try await requireEnabledScanAsync(zones: zones)
+            guard latest == snapshot, latest.supportsGeometryCapture else {
+                throw PersistentMembershipError.conflict(["Desktop contents or Finder geometry changed after resize capture preview."])
+            }
             try PersistentMembershipStore.verify(expected, identify: persistentGroups.identity(for:))
+            try ensureCurrent(zones)
+            guard FinderDesktopPreferenceEvidence.read() == .compatible else {
+                throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
+            }
             resizeReflowSession = session
             reflowIdentities = expected
             reflowTopology = operationTopology

@@ -21,7 +21,8 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
-        "Update visible group assignments while retaining unavailable members and disconnected zones. Files and icon coordinates are unchanged.": "Обновить состав видимых групп, сохранив отсутствующие файлы и зоны отключённых мониторов. Файлы и координаты значков не изменятся.",
+        "Update expanded group assignments while retaining unavailable members and collapsed or disconnected zones. Files and icon coordinates are unchanged.": "Обновить состав развёрнутых групп, сохранив отсутствующие файлы, свёрнутые зоны и зоны отключённых мониторов. Файлы и координаты значков не изменятся.",
+        "Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.": "Невозможно сохранить группы по непроверенным координатам Finder. Отключите сортировку и стопки рабочего стола.",
         "Lock the layout and finish any active Finder operation before hiding the desktop.": "Закрепи раскладку и заверши активную операцию Finder перед скрытием рабочего стола.",
         "The display configuration changed or is unavailable. Try again after displays settle.": "Конфигурация мониторов изменилась или недоступна. Повтори попытку после её стабилизации.",
         "The display configuration exceeds the wallpaper snapshot budget.": "Конфигурация мониторов превышает лимит памяти для снимков обоев.",

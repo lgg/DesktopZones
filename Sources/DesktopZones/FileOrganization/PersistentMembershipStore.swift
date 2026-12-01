@@ -261,7 +261,7 @@ final class PersistentMembershipStore {
     /// whose identity controls removal of a prior visible-zone assignment.
     func captureIdentities(_ snapshot: FileMembershipSnapshot) throws -> [String: DesktopFileIdentity] {
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
-        let required = Set(snapshot.memberships.flatMap(\.items).map(\.name))
+        let required = Set(snapshot.memberships.filter { !$0.zone.isCollapsed }.flatMap(\.items).map(\.name))
         var identities: [String: DesktopFileIdentity] = [:]
         for item in snapshot.allItems {
             if item.isDirectDesktopItem, let identity = try? identity(for: item.name) {
@@ -481,12 +481,22 @@ final class PersistentMembershipStore {
             }
         }
         var seen = Set<DesktopFileIdentity>()
+        var removable = Set<DesktopFileIdentity>()
         var assignments: [PersistentZoneMember] = []
         for membership in snapshot.memberships {
             for item in membership.items {
+                // A collapsed panel conceals its contents; its icons cannot
+                // authorize a new assignment or removal from another group.
+                if membership.zone.isCollapsed {
+                    if item.isDirectDesktopItem, let identity = try? identify(item.name) {
+                        guard seen.insert(identity).inserted else { throw PersistentMembershipError.invalidDocument }
+                    }
+                    continue
+                }
                 guard item.isDirectDesktopItem else { throw PersistentMembershipError.unavailable(item.name) }
                 let identity = try identify(item.name)
                 guard seen.insert(identity).inserted else { throw PersistentMembershipError.invalidDocument }
+                removable.insert(identity)
                 assignments.append(PersistentZoneMember(identity: identity, zoneID: membership.zone.id))
             }
         }
@@ -494,15 +504,17 @@ final class PersistentMembershipStore {
         for item in snapshot.outsideItems {
             if item.isDirectDesktopItem, let identity = try? identify(item.name) {
                 guard seen.insert(identity).inserted else { throw PersistentMembershipError.invalidDocument }
+                removable.insert(identity)
             }
         }
-        // A visible outside icon can belong to a saved zone on a disconnected
-        // display. Do not silently erase that assignment during a local drag.
-        let visibleZoneIDs = Set(geometries.map(\.id))
+        // A visible outside icon may belong to a collapsed or disconnected
+        // saved group. Preserve that assignment unless the icon is explicitly
+        // captured in an expanded zone.
+        let visibleZoneIDs = Set(geometries.filter { !$0.isCollapsed }.map(\.id))
         let assignedIDs = Set(assignments.map(\.identity))
         let document = PersistentZoneDocument(version: 1,
             members: previous.members.filter { member in
-                !assignedIDs.contains(member.identity) && (!seen.contains(member.identity) || !visibleZoneIDs.contains(member.zoneID))
+                !assignedIDs.contains(member.identity) && (!removable.contains(member.identity) || !visibleZoneIDs.contains(member.zoneID))
             } + assignments)
         guard valid(document) else { throw PersistentMembershipError.invalidDocument }
         return document
