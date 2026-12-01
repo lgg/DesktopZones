@@ -1,6 +1,6 @@
-# Current fork status — source only
+# Current fork status — local SDK validation started
 
-The branch `develop/macos-fences` is an unreleased development branch. No build, test execution, CI or native manual validation has been authorized. No checklist item below claims runtime verification.
+The branch `develop/macos-fences` is an unreleased development branch. Owner started local self-test compilation on macOS 26.6.2 / Swift 6.3.3; compilation failed before tests ran, and a source correction is pending revalidation. GitHub Actions, release and merge remain frozen. No checklist item below claims runtime verification.
 
 | Area | Source status | Remaining acceptance |
 |---|---|---|
@@ -17,7 +17,7 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 
 ## Latest static audit
 
-The final audit acceptance counters and pinned source checkpoints are maintained in [the static audit ledger](static-audit-log.md). Passes 11 and 12 are consecutive clean repository-wide static component reviews of the same source checkpoint (2/2). Native validation and compilation remain unperformed. Earlier entries below are historical.
+The final audit acceptance counters and pinned source checkpoints are maintained in [the static audit ledger](static-audit-log.md). Passes 11 and 12 were consecutive clean component reviews of the previous source checkpoint. The local SDK diagnostic reopened the gate (0/2 at the corrected revision). Successful compilation and native validation remain outstanding. Earlier entries below are historical.
 - Native drag tracking now captures pre-drop icon positions, file identities, group bytes, mapped zones and display topology. Only changed coordinates can update saved membership; cancellation, directory changes, ambiguous identities and collapsed/overlapping destinations do not rewrite groups. Tracking can use the existing experimental multi-display opt-in, pauses for hidden panels, and blocks background organization while active. Finder baseline reads now use a serialized asynchronous worker with a bounded native-drag path; actual event delivery, coordinate timing and main-thread latency remain unverified.
 - Gesture monitors cancel pending state on keyboard interaction; Quick Hide checks Accessibility revocation before its hidden-state early return. Finder hit classification rejects ordinary Finder windows for both icon and empty-desktop paths.
 - Group capture preserves unavailable assignments and validates the exact prior state across confirmation. Undo/recovery/archive likewise bind confirmation to the exact record bytes. Deferred background organization is canceled on input and lifecycle transitions; discarded events are not replayed.

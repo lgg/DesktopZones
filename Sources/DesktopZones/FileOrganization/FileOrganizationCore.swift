@@ -592,7 +592,9 @@ final class FinderMembershipService {
             (nativeDragCompletion ? Self.scanScriptForDragCompletion : Self.scanScript)
         let script = NSAppleScript(source: source)
         var errorInfo: NSDictionary?
-        guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
+        // Do not decode a descriptor when execution reported an error, even
+        // with SDKs that import executeAndReturnError as nonoptional.
+        guard let descriptor = script?.executeAndReturnError(&errorInfo), errorInfo == nil else {
             let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
             let number = errorInfo?[NSAppleScript.errorNumber] as? Int
             throw FileOrganizationError.finder(message: message, number: number)

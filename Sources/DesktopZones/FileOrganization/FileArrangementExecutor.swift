@@ -730,7 +730,10 @@ final class FileArrangementExecutor {
             guard FinderDesktopPreferenceEvidence.read() == .compatible else {
                 throw PersistentMembershipError.conflict(["Finder desktop sort/Stacks preferences are conflicting or unavailable. Confirm Sort By None and Stacks off."])
             }
-            guard let script, let descriptor = script.executeAndReturnError(&errorInfo) else {
+            // The SDK imports the return as nonoptional even though AppleScript
+            // reports execution failures through its error dictionary.
+            errorInfo = nil
+            guard let descriptor = script?.executeAndReturnError(&errorInfo), errorInfo == nil else {
                 let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
                 let number = errorInfo?[NSAppleScript.errorNumber] as? Int
                 throw FileOrganizationError.finder(message: message, number: number)

@@ -1,8 +1,8 @@
 # Code-phase handoff — 2026-11-30
 
-> Historical implementation checkpoints follow. For the current audit counters and remaining acceptance gates, use [the final static audit ledger](static-audit-log.md) and [current status](current-status.md). Twelve completed repository-wide static component reviews are recorded; passes 11 and 12 are consecutive clean reviews at the unchanged source checkpoint. The static component-review streak is 2/2. Hardware evidence, SDK/compiler validation and actual tests remain outstanding.
+> Historical implementation checkpoints follow. For the current audit counters and remaining acceptance gates, use [the final static audit ledger](static-audit-log.md) and [current status](current-status.md). Twelve completed repository-wide static component reviews are recorded; passes 11 and 12 are consecutive clean reviews at the unchanged source checkpoint. The historical static component-review streak was 2/2; a real SDK compile error reopened the gate (current 0/2). Local self-test compilation was attempted and failed; the compatibility correction needs a rerun. Hardware evidence and successful tests remain outstanding.
 
-CI, runners, builds, tests, releases and merge to main remain prohibited until explicitly approved. This is a source-only checkpoint, not a release or completion certificate.
+Owner-directed local compilation and tests have started; CI, runners, releases and merge to main remain prohibited. This is not a release or completion certificate.
 
 ## Implemented in this session
 - Native Finder drag observation: compare before/after positions, identities, layout/topology and group state; only changed icons alter membership. Cancel or fail closed for interrupted/ambiguous gestures. Experimental multi-display opt-in remains.
@@ -18,7 +18,7 @@ CI, runners, builds, tests, releases and merge to main remain prohibited until e
 5. After owner permission only: compile on supported macOS/Swift targets, execute existing and newly added regression sources; perform the native acceptance checklist. Fix failures, repeat audits and tests, then seek separate release/merge approval.
 
 ## Audit status
-Targeted reviews covered native drag membership, collapsed targets, Quick Hide gesture gating, combined transaction/Undo/recovery, state path protection, display geometry, layout/profile storage, file watcher and instance lifecycle. The static component-review gate is satisfied at the pinned source checkpoint; native acceptance gates are not satisfied. Reopen static review after substantive source changes or newly confirmed material defects. No verified passing tests or zero-defect claim.
+Targeted reviews covered native drag membership, collapsed targets, Quick Hide gesture gating, combined transaction/Undo/recovery, state path protection, display geometry, layout/profile storage, file watcher and instance lifecycle. The static component-review gate was satisfied at the historical source checkpoint and is reopened for the SDK correction; native acceptance gates are not satisfied. Reopen static review after substantive source changes or newly confirmed material defects. No verified passing tests or zero-defect claim.
 
 ## Subsequent source pass
 Rendering/cache, focus lifecycle, Finder URL provenance, managed-file creation and legacy login/installer paths were reviewed and changed. Native hide still has no documented safe mechanism; do not treat these targeted changes as the final three full audits. Verify Finder URL AppleScript support, rendering cache behavior, installation interruption and legacy login service behavior on macOS only when approved.

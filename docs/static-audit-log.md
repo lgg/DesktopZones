@@ -1,13 +1,13 @@
 # Final static audit ledger — 2026-12-01
 
-Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 2930c3522ae16b17a4b2448ae6a52cba66d356da.
+Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Historical source checkpoint for passes 11–12: 2930c3522ae16b17a4b2448ae6a52cba66d356da. Current source includes the SDK compatibility correction below.
 
 ## Acceptance counters
 
 - Completed repository-wide static component reviews: 12 (9 non-clean, 3 clean at their respective source revisions). Passes 11 and 12 are consecutive clean reviews of the same production/test/script revision.
-- Consecutive clean audits at the current source revision: **2 of 2** (passes 11 and 12). The repository-wide static component-review gate is satisfied; no claim of compilation, runtime correctness, or exhaustive independent line-by-line rereads of all unchanged material. Reopen the gate after substantive changes or a newly confirmed material defect.
+- Consecutive clean audits at the current source revision: **0 of 2**. Passes 11 and 12 remain historical clean component reviews; the subsequent real SDK compiler diagnostic reopened the gate. No claim of successful compilation or tests.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
-- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for the Pass 10 source commit and its first audit checkpoint; earlier verification is recorded under the historical passes. The branch contains no workflow files.
+- No Actions dispatch, release, merge or native experiment performed. Owner attempted local self-test compilation; see SDK follow-up below. The Actions runs API returned zero runs for the Pass 10 source commit and its first audit checkpoint; earlier verification is recorded under the historical passes. The branch contains no workflow files.
 
 ## Pass 1 — completed, non-clean
 
@@ -223,3 +223,7 @@ Independent focus: event ownership, external mutations and interruption/recovery
 - No new confirmed material defect; no production, test or script changes. Pass 12 is clean for the static component-review gate. Together with Pass 11, this establishes the required two consecutive clean component reviews at the same source revision. It does not establish zero defects or native compatibility.
 - Native Quick Hide remains explicitly hardware-blocked; no cover is represented as true hiding. The next discriminator is real-Mac evidence per the frozen native-validation plan. No additional speculative native backend is justified by the present evidence.
 - Actions runs at reviewed documentation commit: 0. No build, compiler, test, native experiment, workflow dispatch, release or merge performed. Keep all execution frozen pending explicit owner authorization.
+
+## SDK validation follow-up — 2026-12-01
+
+Owner-reported local self-test compilation on arm64 macOS 26.6.2 (25G83), Apple Swift 6.3.3, failed at FileArrangementExecutor.swift:733: the direct NSAppleScript.executeAndReturnError result is nonoptional in this SDK. Self-tests did not execute. Reviewed all 44 tracked Swift files for NSAppleScript execution call sites; the two production invocations now use optional receiver chaining and explicitly require an empty error pointer (nil dictionary) before decoding. The write path clears the prior compilation error pointer before execution. Existing authorization, journaling and decoding checks are preserved. Recompilation is required; no passing result claimed. Historical clean streak reset. No GitHub Actions run requested.
