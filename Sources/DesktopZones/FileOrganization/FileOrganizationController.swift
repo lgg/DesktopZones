@@ -607,7 +607,8 @@ final class FileOrganizationController {
 
     private func validateScan(_ snapshot: FileMembershipSnapshot) throws -> FileMembershipSnapshot {
         if let topology = currentTopology?(), topology.screens.count > 1 {
-            guard snapshot.allItems.allSatisfy({ FinderCoordinateMapper.accepts(position: $0.position, topology: topology) }) else {
+            guard let frames = FinderCoordinateMapper.validatedFrames(for: topology),
+                  snapshot.allItems.allSatisfy({ frames.accepts(position: $0.position) }) else {
                 throw PersistentMembershipError.conflict(["Finder returned positions outside the connected display geometry."])
             }
         }

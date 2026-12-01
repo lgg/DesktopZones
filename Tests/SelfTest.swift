@@ -153,6 +153,17 @@ enum DesktopZonesSelfTest {
                 "ambiguous topology rejects standalone footprint validation")
             require(!FinderCoordinateMapper.accepts(position: [1200, 800], topology: mirrored),
                 "an unshared region does not make an ambiguous topology safe")
+            require(FinderCoordinateMapper.validatedFrames(for: mirrored) == nil,
+                "bulk validation refuses ambiguous topology")
+            if let frames = FinderCoordinateMapper.validatedFrames(for: otherTopology) {
+                for point in [[-10, -10], [200, 200], [3000, 0], [Int.max, 0], [1]] {
+                    require(frames.accepts(position: point) == FinderCoordinateMapper.accepts(position: point, topology: otherTopology),
+                        "bulk and single anchor validation agree")
+                    require(frames.containsFootprint(position: point, metrics: .baseline) ==
+                        FinderCoordinateMapper.containsFootprint(position: point, metrics: .baseline, topology: otherTopology),
+                        "bulk and single footprint validation agree")
+                }
+            } else { require(false, "valid topology prepares reusable frames") }
             let profiles = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("profiles.json"))
             let emptyCatalog = try profiles.captureBaseline()
             try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
@@ -443,7 +454,17 @@ enum DesktopZonesSelfTest {
         }
         require(unselectedMoved == prior, "an independently moved unselected icon aborts group tracking")
         secondZone.collapsed = true
-        let collapsedDrag = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
+        do {
+            _ = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
+                zones: [defaultZone, secondZone], identities: ids, selectedNames: Set(ids.keys)) {
+                guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }
+                return found
+            }
+            require(false, "stale expanded geometry cannot authorize a collapsed-zone drag")
+        } catch {}
+        let collapsedBefore = dragSnapshot([fileStart, folderStart], [])
+        let collapsedAfter = dragSnapshot([], [fileEnd, folderEnd])
+        let collapsedDrag = try PersistentMembershipStore.mergeDragged(previous: prior, before: collapsedBefore, after: collapsedAfter,
             zones: [defaultZone, secondZone], identities: ids, selectedNames: Set(ids.keys)) {
             guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }
             return found

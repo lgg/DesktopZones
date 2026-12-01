@@ -44,15 +44,35 @@ enum FinderCoordinateMapper {
         return result
     }
 
+    /// Immutable, validated frame set for bulk checking. Validate topology
+    /// once per operation rather than rebuilding the display map for every icon.
+    struct ValidatedFrames {
+        private let frames: [CGRect]
+
+        fileprivate init(_ frames: [CGRect]) { self.frames = frames }
+
+        func accepts(position: [Int]) -> Bool {
+            guard position.count == 2, position.allSatisfy({ Int32(exactly: $0) != nil }) else { return false }
+            let point = CGPoint(x: position[0], y: position[1])
+            return frames.contains { $0.contains(point) }
+        }
+
+        func containsFootprint(position: [Int], metrics: FinderIconMetrics) -> Bool {
+            guard let footprint = metrics.estimatedFootprint(at: position) else { return false }
+            return frames.contains { $0.contains(footprint) }
+        }
+    }
+
+    static func validatedFrames(for topology: LayoutTopology) -> ValidatedFrames? {
+        guard let frames = unambiguousFrames(topology) else { return nil }
+        return ValidatedFrames(Array(frames.values))
+    }
+
     static func containsFootprint(position: [Int], metrics: FinderIconMetrics, topology: LayoutTopology) -> Bool {
-        guard let footprint = metrics.estimatedFootprint(at: position),
-              let frames = unambiguousFrames(topology) else { return false }
-        return frames.values.contains { $0.contains(footprint) }
+        validatedFrames(for: topology)?.containsFootprint(position: position, metrics: metrics) == true
     }
 
     static func accepts(position: [Int], topology: LayoutTopology) -> Bool {
-        guard position.count == 2, let frames = unambiguousFrames(topology) else { return false }
-        let point = CGPoint(x: position[0], y: position[1])
-        return frames.values.contains { $0.contains(point) }
+        validatedFrames(for: topology)?.accepts(position: position) == true
     }
 }

@@ -49,3 +49,6 @@ Native drag can now use exact AX title/label evidence in addition to the icon im
 
 ### Additional coordinate audit
 Unified overlap validation for Finder zone mapping, anchor validation and footprint validation. Fixed inconsistent screen snapshots when constructing live topology. Added three regression assertions; not executed. These targeted fixes do not constitute a clean whole-repository final audit.
+
+### Bulk coordinate validation follow-up
+Reused validated display frames in Finder scan/transaction checks, avoiding repeated topology construction and overlap checks per icon. Corrected the stale collapsed-drag fixture and added bulk/single coordinate equivalence assertions. No build/test execution; native timing and full audit gate remain open.

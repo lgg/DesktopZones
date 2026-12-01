@@ -605,6 +605,8 @@ final class FileArrangementExecutor {
               items.allSatisfy({ $0.originalPosition.count == 2 && $0.targetPosition.count == 2 &&
                   ($0.originalPosition + $0.targetPosition).allSatisfy { Int32(exactly: $0) != nil } }),
               observed.allSatisfy(\.hasValidPosition) else { return ["Invalid or duplicate coordinates."] }
+        let frames = topology.flatMap { FinderCoordinateMapper.validatedFrames(for: $0) }
+        guard topology == nil || frames != nil else { return ["Ambiguous or invalid display configuration."] }
         let byName = Dictionary(uniqueKeysWithValues: observed.map { ($0.name, $0.position) })
         let affected = Set(items.map(\.name))
         let untouched = FinderFootprintIndex(metrics: metrics,
@@ -620,11 +622,11 @@ final class FileArrangementExecutor {
         var issues: [String] = []
         for item in items {
             if byName[item.name] != item.originalPosition { issues.append("Icon changed: " + item.name) }
-            if let topology, !FinderCoordinateMapper.accepts(position: item.targetPosition, topology: topology) {
+            if let frames, !frames.accepts(position: item.targetPosition) {
                 issues.append("Target is outside connected displays: " + item.name)
             }
-            if checkTargetOverlap, let topology,
-               !FinderCoordinateMapper.containsFootprint(position: item.targetPosition, metrics: metrics, topology: topology) {
+            if checkTargetOverlap, let frames,
+               !frames.containsFootprint(position: item.targetPosition, metrics: metrics) {
                 issues.append("Planned icon footprint crosses display boundary: " + item.name)
             }
             if untouched.overlaps(item.targetPosition) {
