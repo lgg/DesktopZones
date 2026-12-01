@@ -1,6 +1,6 @@
-# Current fork status — local SDK validation started
+# Current fork status — local build and self-tests passed
 
-The branch `develop/macos-fences` is an unreleased development branch. Owner compiled and ran the self-test on arm64 macOS 26.6.2 / Swift 6.3.3 at revision d950947: all six AppleScript compilation checks and the full self-test passed. The subsequent release app build failed in AppDelegate and FileOrganizationController; the targeted Swift type-checking, explicit capture and main-actor fixes require local rebuild. GitHub Actions, release and merge remain frozen. No checklist item below claims runtime verification.
+The branch `develop/macos-fences` is an unreleased development branch. Owner-provided terminal output confirms that at revision 12595a8904be499b51ffb2854299b351c106b6a2 on arm64 macOS 26.6.2 (25G83) / Swift 6.3.3 all six AppleScript compilation checks and the full self-test passed, the production build linked successfully in 24.66 seconds, and build-app.sh completed local ad-hoc signing and bundle verification. No application launch or native interaction has yet been reported. GitHub Actions, release and merge remain frozen. No checklist item below claims runtime verification.
 
 | Area | Source status | Remaining acceptance |
 |---|---|---|
@@ -13,11 +13,11 @@ The branch `develop/macos-fences` is an unreleased development branch. Owner com
 | Profiles | Named exact-topology profiles, optional session auto restore | Real docking and screen lifecycle |
 | Persistence | Atomic layout/backup, external-change guard, protected state paths, validated import, identity-bound recovery journal | Interrupted process tests, concurrent edits and migration |
 | General preferences / localization | Settings and Russian UI; some reports/dynamic text English | Layout/accessibility and remaining translations |
-| Tests | Source assertions added to existing self-test harness | Local full self-test PASS at d950947; rerun after app source fixes; no coverage claim |
+| Tests | Source assertions added to existing self-test harness | Local full self-test PASS at 12595a8; production build PASS; no coverage claim |
 
 ## Latest static audit
 
-The final audit acceptance counters and pinned source checkpoints are maintained in [the static audit ledger](static-audit-log.md). Passes 11 and 12 were consecutive clean component reviews of the previous source checkpoint. The local SDK diagnostic reopened the gate (0/2 at the corrected revision). Self-tests passed at d950947; full app compilation and native validation remain outstanding. Earlier entries below are historical.
+The final audit acceptance counters and pinned source checkpoints are maintained in [the static audit ledger](static-audit-log.md). Passes 11 and 12 were consecutive clean component reviews of the previous source checkpoint. The local SDK diagnostic reopened the gate (0/2 at the corrected revision). Self-tests and full app compilation passed at 12595a8; native behavior validation and the independent final audit gate remain outstanding. Earlier entries below are historical.
 - Native drag tracking now captures pre-drop icon positions, file identities, group bytes, mapped zones and display topology. Only changed coordinates can update saved membership; cancellation, directory changes, ambiguous identities and collapsed/overlapping destinations do not rewrite groups. Tracking can use the existing experimental multi-display opt-in, pauses for hidden panels, and blocks background organization while active. Finder baseline reads now use a serialized asynchronous worker with a bounded native-drag path; actual event delivery, coordinate timing and main-thread latency remain unverified.
 - Gesture monitors cancel pending state on keyboard interaction; Quick Hide checks Accessibility revocation before its hidden-state early return. Finder hit classification rejects ordinary Finder windows for both icon and empty-desktop paths.
 - Group capture preserves unavailable assignments and validates the exact prior state across confirmation. Undo/recovery/archive likewise bind confirmation to the exact record bytes. Deferred background organization is canceled on input and lifecycle transitions; discarded events are not replayed.

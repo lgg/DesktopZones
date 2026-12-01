@@ -1,11 +1,11 @@
 # Native validation checklist (frozen)
 
-**Local compilation and self-tests are owner-authorized; native behavior experiments require separate approval.** Self-tests passed at d950947 on arm64 macOS 26.6.2 / Swift 6.3.3; full app build failed and requires rerun after corrections. Native manual checks remain unexecuted.
+**Local compilation and self-tests are owner-authorized; native behavior experiments require separate approval.** Self-tests and production build with ad-hoc signing and bundle verification passed at 12595a8 on arm64 macOS 26.6.2 / Swift 6.3.3. Native manual checks remain unexecuted.
 
 ## Build and static review gate
 - [ ] Review entire changed Swift tree against Swift 6.1 and actual macOS SDK; AppKit, Carbon, AX, CoreGraphics and AppleScript API signatures and actor isolation.
 - [ ] Verify shell test source list and package/bundle configuration. Check source tests and build with the intended macOS runner only after approval.
-- [ ] Run self-tests and build; report actual results, fix errors, repeat only when needed.
+- [x] Run self-tests and build on the first local target: arm64 macOS 26.6.2 / Swift 6.3.3. At 12595a8, all six AppleScript compilation checks, the complete self-test, production linking and signed-bundle verification passed. Repeat for subsequent source changes and other supported targets.
 - [ ] Confirm licensing before packaging or distribution.
 
 ## Real hardware
