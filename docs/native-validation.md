@@ -123,3 +123,6 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 ### Retired-window and display presentation acceptance
 - Disconnect/reconnect/rearrange displays during wallpaper preparation, edit drag, menu/rename modal, and a pending explicit drop. Confirm stale windows/canvases do not move a zone on another display or accept a file drop. Test retained accessibility references to removed collapsed views after recreating a matching zone. On topology mismatch, no layout migration or Finder organization should be authorized until the current presentation is rebuilt. Confirm stale and multi-button collapsed-title gestures cannot expand a zone. These are native acceptance cases, not executed results.
+
+### Conditional native transition acceptance
+- Validate the new transition session using synthetic regression sources first, then establish a reliable independent per-display visibility observer before connecting any preference writer. Do not promote window-layer candidates to verified visibility. Verify bounded hide/restore propagation, partial hide, reveal, Finder restart, topology and journal changes, timeout and explicit recovery of absent/false originals. No native adapter or preference mutation is enabled yet.

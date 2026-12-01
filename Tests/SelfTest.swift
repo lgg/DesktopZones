@@ -16,6 +16,7 @@ enum DesktopZonesSelfTest {
         readGate.release()
         try testNativeHideRecoveryPolicy()
         try testNativeHideEvidenceAndJournal()
+        try testNativeHideTransitionSession()
         try testDirectoryEntrySignatures()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
@@ -1425,6 +1426,89 @@ enum DesktopZonesSelfTest {
             catch {}
             let external = try Data(contentsOf: url)
             require(external == Data("external".utf8), "external native journal preserved")
+        }
+    }
+
+
+    private static func testNativeHideTransitionSession() throws {
+        let topology = LayoutTopology(primaryID: "main", screens: [
+            .init(id: "main", x: 0, y: 0, width: 1440, height: 900, scale: 2),
+            .init(id: "external", x: 1440, y: 0, width: 1920, height: 1080, scale: 1)
+        ])
+        for originalValue in [NativeHidePreferenceValue.absent, .shown] {
+            let original = NativeHidePreferenceSnapshot(anyHost: originalValue, currentHost: .absent, effective: originalValue)
+            guard let intent = NativeHideIntent(original: original) else { require(false, "valid native intent"); return }
+            let bytes = try JSONEncoder().encode(intent)
+            let pending = NativeHideJournalStore.Pending(intent: intent, bytes: bytes)
+            func observed(_ preferences: NativeHidePreferenceSnapshot,
+                          _ first: NativeHideVerifiedVisibility, _ second: NativeHideVerifiedVisibility,
+                          pid: Int32 = 123) -> NativeHideTransitionObservation {
+                .init(preferences: preferences, topology: topology, finderPID: pid,
+                    visibility: ["main": first, "external": second])
+            }
+            let visible = observed(original, .visible, .visible)
+            let hidden = observed(intent.expectedHidden, .hidden, .hidden)
+            let partial = observed(intent.expectedHidden, .hidden, .visible)
+            let unknown = observed(intent.expectedHidden, .hidden, .unknown)
+            guard var session = NativeHideTransitionSession(pending: pending, initial: visible, now: 10) else {
+                require(false, "verified original and journal prepare session"); return
+            }
+            require(NativeHideTransitionSession(pending: pending, initial: observed(original, .visible, .unknown), now: 10) == nil,
+                "unknown initial visibility cannot prepare session")
+            require(session.authorizeHide(confirmed: false, observed: visible, journalBytes: bytes, now: 10) == nil,
+                "hide requires explicit intent")
+            let request = session.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 10)
+            require(request?.expected == original && request?.anyHostValue == .hidden && request?.journalBytes == bytes,
+                "write request binds exact original and journal")
+            require(session.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 10) == nil,
+                "hide request is not repeated")
+            let propagation = observed(.init(anyHost: .hidden, currentHost: .absent, effective: originalValue), .visible, .visible)
+            require(session.observe(propagation, journalBytes: bytes, now: 11) == .awaitingHide,
+                "preference propagation alone is not hidden evidence")
+            require(session.observe(partial, journalBytes: bytes, now: 12) == .awaitingHide &&
+                session.observe(unknown, journalBytes: bytes, now: 13) == .awaitingHide,
+                "partial or unknown display visibility cannot complete hide")
+            require(session.observe(hidden, journalBytes: bytes, now: 14) == .hidden,
+                "all displays independently verified hidden")
+            require(session.authorizeRestore(confirmed: false, observed: hidden, journalBytes: bytes, now: 14) == nil,
+                "restore requires explicit intent")
+            let restore = session.authorizeRestore(confirmed: true, observed: hidden, journalBytes: bytes, now: 14)
+            require(restore?.expected == intent.expectedHidden && restore?.anyHostValue == originalValue,
+                "restore preserves absent versus explicit false")
+            require(session.observe(observed(original, .visible, .hidden), journalBytes: bytes, now: 15) == .awaitingRestore,
+                "original preference without all displays visible cannot retire")
+            require(!session.canRetire(observed: visible, journalBytes: bytes, now: 15),
+                "retirement requires completed restoration")
+            require(session.observe(visible, journalBytes: bytes, now: 16) == .restored &&
+                session.canRetire(observed: visible, journalBytes: bytes, now: 16),
+                "verified restoration authorizes retirement check")
+            require(!session.canRetire(observed: visible, journalBytes: Data(), now: 16),
+                "changed journal blocks retirement")
+
+            guard var timedOut = NativeHideTransitionSession(pending: pending, initial: visible, now: 20) else { return }
+            _ = timedOut.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 20, timeout: 1)
+            require(timedOut.observe(partial, journalBytes: bytes, now: 22) == .recoveryRequired,
+                "timed out partial hide requires recovery")
+            require(timedOut.authorizeRestore(confirmed: true, observed: partial, journalBytes: bytes, now: 22)?.anyHostValue == originalValue,
+                "explicit restore can recover an exact hidden preference even when visibility is partial")
+            timedOut.requireRecovery()
+            let foreign = observed(.init(anyHost: .hidden, currentHost: .shown, effective: .shown), .visible, .visible)
+            require(timedOut.authorizeRestore(confirmed: true, observed: foreign, journalBytes: bytes, now: 23) == nil,
+                "external host override prevents restore request")
+
+            guard var restarted = NativeHideTransitionSession(pending: pending, initial: visible, now: 30) else { return }
+            _ = restarted.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 30)
+            require(restarted.observe(observed(intent.expectedHidden, .hidden, .hidden, pid: 124),
+                journalBytes: bytes, now: 31) == .recoveryRequired,
+                "Finder restart invalidates session ownership")
+            require(restarted.authorizeRestore(confirmed: true, observed: observed(intent.expectedHidden, .hidden, .hidden, pid: 124),
+                journalBytes: bytes, now: 31) == nil, "changed environment requires separate manual recovery")
+
+            guard var reveal = NativeHideTransitionSession(pending: pending, initial: visible, now: 40) else { return }
+            _ = reveal.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 40)
+            _ = reveal.observe(hidden, journalBytes: bytes, now: 41)
+            require(reveal.observe(partial, journalBytes: bytes, now: 42) == .recoveryRequired,
+                "Show Desktop-like reveal invalidates verified hidden status")
         }
     }
 

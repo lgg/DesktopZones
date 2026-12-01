@@ -257,3 +257,177 @@ struct NativeHideJournalStore {
         try ManagedStateFile.archive(url, to: archive, expected: pending.bytes)
     }
 }
+
+
+/// An independent, verified visibility observation supplied by a future
+/// native adapter. Window-list heuristics and the preference value itself
+/// MUST NOT be converted into a verified state.
+enum NativeHideVerifiedVisibility: Equatable, Sendable {
+    case visible, hidden, unknown
+}
+
+struct NativeHideTransitionObservation: Equatable, Sendable {
+    let preferences: NativeHidePreferenceSnapshot
+    let topology: LayoutTopology
+    let finderPID: Int32
+    let visibility: [String: NativeHideVerifiedVisibility]
+
+    var isValid: Bool {
+        finderPID > 0 && FinderCoordinateMapper.validatedFrames(for: topology) != nil &&
+            Set(visibility.keys) == topology.displayIDs
+    }
+
+    func all(_ expected: NativeHideVerifiedVisibility) -> Bool {
+        expected != .unknown && isValid && visibility.values.allSatisfy { $0 == expected }
+    }
+}
+
+/// Source-only transaction state machine. It issues conditional *requests*
+/// to a future adapter, not system preference writes. There is deliberately
+/// no live adapter, timer, watchdog, or integration into QuickHideController.
+/// The caller must persist the journal before creation and revalidate the
+/// returned expected preference and exact journal immediately before a write.
+/// Independent processes can write an identical value: this model is not
+/// proof of exclusive ownership, nor a cross-process compare-and-swap.
+struct NativeHideTransitionSession {
+    enum Phase: Equatable {
+        case prepared, awaitingHide, hidden, awaitingRestore, restored, recoveryRequired
+    }
+
+    struct WriteRequest: Equatable {
+        let expected: NativeHidePreferenceSnapshot
+        let anyHostValue: NativeHidePreferenceValue
+        let journalBytes: Data
+    }
+
+    let pending: NativeHideJournalStore.Pending
+    private let topology: LayoutTopology
+    private let finderPID: Int32
+    private(set) var phase: Phase = .prepared
+    private var deadline: TimeInterval?
+    private var lastTime: TimeInterval
+
+    init?(pending: NativeHideJournalStore.Pending, initial: NativeHideTransitionObservation,
+          now: TimeInterval) {
+        guard now.isFinite, now >= 0, pending.intent.isValid,
+              pending.bytes.count <= 16_384,
+              (try? JSONDecoder().decode(NativeHideIntent.self, from: pending.bytes)) == pending.intent,
+              initial.preferences == pending.intent.original, initial.all(.visible) else { return nil }
+        self.pending = pending
+        topology = initial.topology
+        finderPID = initial.finderPID
+        lastTime = now
+    }
+
+    private func matchesEnvironment(_ observation: NativeHideTransitionObservation, journalBytes: Data?) -> Bool {
+        journalBytes == pending.bytes && observation.isValid &&
+            observation.topology == topology && observation.finderPID == finderPID
+    }
+
+    private mutating func acceptTime(_ now: TimeInterval) -> Bool {
+        guard now.isFinite, now >= lastTime else { return false }
+        lastTime = now
+        return true
+    }
+
+    private mutating func setDeadline(now: TimeInterval, timeout: TimeInterval) -> Bool {
+        guard timeout.isFinite, (0.1...30).contains(timeout), acceptTime(now),
+              (now + timeout).isFinite else { return false }
+        deadline = now + timeout
+        return true
+    }
+
+    mutating func requireRecovery() {
+        phase = .recoveryRequired
+        deadline = nil
+    }
+
+    /// The initial preference and independently visible desktop must still
+    /// match. A request can be issued only once for this phase.
+    mutating func authorizeHide(confirmed: Bool, observed: NativeHideTransitionObservation,
+                                journalBytes: Data?, now: TimeInterval,
+                                timeout: TimeInterval = 5) -> WriteRequest? {
+        guard confirmed, phase == .prepared else { return nil }
+        guard matchesEnvironment(observed, journalBytes: journalBytes),
+              observed.preferences == pending.intent.original, observed.all(.visible),
+              setDeadline(now: now, timeout: timeout) else {
+            requireRecovery()
+            return nil
+        }
+        phase = .awaitingHide
+        return WriteRequest(expected: pending.intent.original, anyHostValue: .hidden, journalBytes: pending.bytes)
+    }
+
+    /// Only known endpoint values (or effective-value propagation lag) may
+    /// be observed during a transition. A host override is never accepted.
+    private func isPlausibleTransition(_ value: NativeHidePreferenceSnapshot) -> Bool {
+        let original = pending.intent.original
+        let hidden = pending.intent.expectedHidden
+        return !value.hasUnsupportedValue && value.currentHost == original.currentHost &&
+            (value.anyHost == original.anyHost || value.anyHost == hidden.anyHost) &&
+            (value.effective == original.effective || value.effective == hidden.effective)
+    }
+
+    /// Advance from fresh observations; never poll indefinitely or retry a
+    /// preference write on timeout. A partially covered desktop is not success.
+    @discardableResult
+    mutating func observe(_ observed: NativeHideTransitionObservation, journalBytes: Data?,
+                          now: TimeInterval) -> Phase {
+        guard phase != .recoveryRequired else { return phase }
+        guard matchesEnvironment(observed, journalBytes: journalBytes), acceptTime(now) else {
+            requireRecovery()
+            return phase
+        }
+        switch phase {
+        case .prepared:
+            if observed.preferences != pending.intent.original || !observed.all(.visible) { requireRecovery() }
+        case .awaitingHide, .awaitingRestore:
+            guard let deadline, now <= deadline, isPlausibleTransition(observed.preferences) else {
+                requireRecovery()
+                return phase
+            }
+            if phase == .awaitingHide, observed.preferences == pending.intent.expectedHidden, observed.all(.hidden) {
+                phase = .hidden
+                self.deadline = nil
+            } else if phase == .awaitingRestore, observed.preferences == pending.intent.original, observed.all(.visible) {
+                phase = .restored
+                self.deadline = nil
+            }
+        case .hidden:
+            // Show Desktop, Stage Manager or an external preference change
+            // can invalidate a previously verified hidden state.
+            if observed.preferences != pending.intent.expectedHidden || !observed.all(.hidden) { requireRecovery() }
+        case .restored:
+            if observed.preferences != pending.intent.original || !observed.all(.visible) { requireRecovery() }
+        case .recoveryRequired: break
+        }
+        return phase
+    }
+
+    /// Restoration requires explicit intent and the exact hidden endpoint.
+    /// A failed hide with partially visible icons can be restored by a new
+    /// explicit action, but never automatically retried or overwritten.
+    mutating func authorizeRestore(confirmed: Bool, observed: NativeHideTransitionObservation,
+                                   journalBytes: Data?, now: TimeInterval,
+                                   timeout: TimeInterval = 5) -> WriteRequest? {
+        guard confirmed, [.hidden, .awaitingHide, .recoveryRequired].contains(phase) else { return nil }
+        guard matchesEnvironment(observed, journalBytes: journalBytes),
+              observed.preferences == pending.intent.expectedHidden,
+              setDeadline(now: now, timeout: timeout) else {
+            requireRecovery()
+            return nil
+        }
+        phase = .awaitingRestore
+        return WriteRequest(expected: pending.intent.expectedHidden,
+            anyHostValue: pending.intent.original.anyHost, journalBytes: pending.bytes)
+    }
+
+    /// The journal store must still check exact bytes and the original
+    /// preference when actually retiring the intent. No preference write
+    /// is authorized by this predicate.
+    mutating func canRetire(observed: NativeHideTransitionObservation, journalBytes: Data?,
+                            now: TimeInterval) -> Bool {
+        guard phase == .restored else { return false }
+        return observe(observed, journalBytes: journalBytes, now: now) == .restored
+    }
+}

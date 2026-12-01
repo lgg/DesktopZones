@@ -73,3 +73,6 @@ Fixed recovery of byte-distinct but semantically equal Undo endpoints, unified c
 
 ### Display and retired-view follow-up
 Used one screen snapshot with final topology verification, prevented Finder organization against an outdated presentation, and bound editor/drop/collapsed actions to their live views. Hardened collapsed-title gesture handling. Native AppKit validation remains outstanding; no build/test execution.
+
+### Native transition state-machine preparation
+A pure journal-bound transition session now models explicit conditional hide and restore requests, deadline/ownership checks and independent all-display verification. It cannot change system settings and is not connected to production. Real visibility evidence, a safe authorized adapter, restart/watchdog policy and native validation remain unresolved. Added synthetic regression sources; unexecuted.
