@@ -1,6 +1,6 @@
 # Code-phase handoff — 2026-11-30
 
-> Historical implementation checkpoints follow. For the current audit counters and remaining acceptance gates, use [the final static audit ledger](static-audit-log.md) and [current status](current-status.md). The minimum three repository-wide static passes has been exceeded; the consecutive-clean criterion and hardware evidence remain outstanding.
+> Historical implementation checkpoints follow. For the current audit counters and remaining acceptance gates, use [the final static audit ledger](static-audit-log.md) and [current status](current-status.md). Nine historical repository-wide component reviews are recorded; the current non-clean Pass 10 is unfinished and the clean streak is zero. Strict full-audit acceptance and hardware evidence remain outstanding.
 
 CI, runners, builds, tests, releases and merge to main remain prohibited until explicitly approved. This is a source-only checkpoint, not a release or completion certificate.
 

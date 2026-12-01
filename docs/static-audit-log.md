@@ -1,13 +1,13 @@
 # Final static audit ledger — 2026-12-01
 
-Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 219f504f929578c1bd0eca6564c4c78d88e8737f.
+Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 6eea6bcd97b0cb2e5865b995bfa0dc6e995fd1e1.
 
 ## Acceptance counters
 
-- Complete final repository-wide audits: 9 (8 non-clean, 1 clean static component review).
-- Consecutive clean full audits: 1 of 2 (source-only component-level audit; no native verification).
+- Historical completed repository-wide component reviews: 9 (8 non-clean, 1 clean at its then-current source revision). Pass 10 is in progress and non-clean; it is not credited as complete.
+- Consecutive clean audits at the current source revision: **0 of 2**. The production change in Pass 10 invalidated the earlier clean streak. Strict full-audit acceptance remains open.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
-- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for both source-changing commits in Pass 8. The branch contains no workflow files.
+- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for the Pass 10 source commit and its first audit checkpoint; earlier verification is recorded under the historical passes. The branch contains no workflow files.
 
 ## Pass 1 — completed, non-clean
 
