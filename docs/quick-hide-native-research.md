@@ -45,3 +45,6 @@ The new NativeHideTransitionSession models a journal-bound prepare/hide/verify/r
 
 ## One-shot dispatch boundary
 The conditional session now separates issuance from consumption of a request. The prospective adapter must serialize one session, consume the exact unique request with a fresh observation immediately before a write, and never write from a copied/stale request. Hide consumption requires every display still independently visible. Requests have lower and upper monotonic time bounds. An external endpoint reached before consumption, a restored session, or an invalidated environment cannot authorize overwriting a subsequent independent hide. Consumption is only authorization, not evidence that a write actually succeeded; this remains a pure model, without a system mutation adapter or cross-process atomicity.
+
+## Manual journal review UI
+A pending native-hide journal now appears in the status menu. The app does not create one in production or write the WindowManager preference. A user can compare the original/current tuples and confirm icons are visible on every display before the exact-original journal is archived. Hidden, conflicting or unreadable records are retained. The UI is manual evidence, not an independent machine visibility detector or automatic recovery backend. Native behavior has not been executed.

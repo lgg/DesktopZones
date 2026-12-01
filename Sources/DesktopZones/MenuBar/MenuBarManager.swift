@@ -9,6 +9,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let panelsItem: NSMenuItem
     private let quickItem: NSMenuItem
     private let gestureItem: NSMenuItem
+    private let nativeHideRecoveryItem: NSMenuItem
     private let hotKeyItem: NSMenuItem
     private let displayMenu = NSMenu(title: L10n.text("Add Zone on Display"))
     private var displaySignature: [(id: String, name: String)] = []
@@ -45,6 +46,8 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         )
         panelsItem = NSMenuItem(title: L10n.text("Hide Zone Panels"), action: #selector(AppDelegate.togglePanelsHidden), keyEquivalent: "")
         quickItem = NSMenuItem(title: L10n.text("Quick Hide Desktop (Experimental)"), action: #selector(AppDelegate.toggleQuickHide), keyEquivalent: "")
+        nativeHideRecoveryItem = NSMenuItem(title: L10n.text("Review Native Hide Journal…"),
+            action: #selector(AppDelegate.reviewNativeHideJournal), keyEquivalent: "")
         gestureItem = NSMenuItem(title: L10n.text("Enable Double-click Quick Hide"), action: #selector(AppDelegate.toggleQuickHideGesture), keyEquivalent: "")
         hotKeyItem = NSMenuItem(title: L10n.text("Enable Quick Hide Shortcut (Control–Option–H)"), action: #selector(AppDelegate.toggleQuickHideHotKey), keyEquivalent: "")
         loginItem = NSMenuItem(
@@ -124,6 +127,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         quickItem.target = target
         gestureItem.target = target
         menu.addItem(quickItem)
+        nativeHideRecoveryItem.target = target
+        nativeHideRecoveryItem.isHidden = true
+        nativeHideRecoveryItem.isEnabled = false
+        menu.addItem(nativeHideRecoveryItem)
         menu.addItem(gestureItem)
         hotKeyItem.target = target
         menu.addItem(hotKeyItem)
@@ -363,6 +370,12 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             item.target = menuTarget
             displayMenu.addItem(item)
         }
+    }
+
+    func update(nativeHideRecoveryPending: Bool, available: Bool) {
+        nativeHideRecoveryItem.isHidden = !nativeHideRecoveryPending
+        nativeHideRecoveryItem.isEnabled = nativeHideRecoveryPending && available
+        nativeHideRecoveryItem.state = nativeHideRecoveryPending ? .mixed : .off
     }
 
     func update(quickHidden: Bool) {

@@ -97,3 +97,6 @@ Added a one-shot request consumption gate, bounded timestamp/visibility revalida
 
 ### Native drag publication follow-up
 Added a final context guard before publishing group data, and tightened selection/provenance comparison. No native run or compilation; whole-project audit gate remains open.
+
+### Manual native-hide recovery follow-up
+Added a localized journal review entry and conservative gating of hide/Finder operations while an unresolved native journal exists. Exact preference restoration plus user confirmation permits archival only; no preference writes. Native backend and independent verification still outstanding; no build/test execution.

@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quickHide: QuickHideController?
     private let quickHotKey = QuickHideHotKey()
     private let general = GeneralSettings()
+    private let nativeHideJournal = NativeHideJournalStore()
     private let desktopWatcher = DesktopDirectoryWatcher()
     private let dragObserver = DesktopDragObserver()
     private var autoSortError: String?
@@ -112,7 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickHide.canHide = { [weak self, weak overlayCoordinator] in
             guard let self else { return false }
             guard let topology = DisplayIdentity.topology, overlayCoordinator?.matchesTopology(topology) == true else { return false }
-            return self.visibility.visible && !self.dropQueued && !self.dragObserver.isTracking && self.fileOrganizationController?.isBusy != true &&
+            return self.visibility.visible && !self.nativeHideJournal.hasPending && !self.dropQueued &&
+                !self.dragObserver.isTracking && self.fileOrganizationController?.isBusy != true &&
                 overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
         quickHide.onVisibilityChanged = { [weak self, weak overlayCoordinator, weak menuBarManager] hidden in
@@ -189,7 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Multi-display coordinates are implemented but deliberately opt-in.
     private func currentOrganizationZones() -> [Zone]? {
-        guard visibility.visible, overlayCoordinator?.isSessionVisible == true,
+        guard visibility.visible, !nativeHideJournal.hasPending, overlayCoordinator?.isSessionVisible == true,
               let topology = DisplayIdentity.topology, overlayCoordinator?.matchesTopology(topology) == true,
               let store, !store.writesBlocked,
               topology.screens.count == 1 || multiDisplayFinderEnabled else { return nil }
@@ -236,7 +238,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.messageText = L10n.text("Quick Hide unavailable")
             switch quickHide.lastFailure {
             case .unavailable:
-                alert.informativeText = L10n.text("Lock the layout and finish any active Finder operation before hiding the desktop.")
+                alert.informativeText = nativeHideJournal.hasPending
+                    ? L10n.text("Review the Native Hide recovery journal before hiding the desktop.")
+                    : L10n.text("Lock the layout and finish any active Finder operation before hiding the desktop.")
             case .displayChanged:
                 alert.informativeText = L10n.text("The display configuration changed or is unavailable. Try again after displays settle.")
             case .rasterBudget:
@@ -475,6 +479,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch { NSAlert(error: error).runModal() }
     }
 
+    /// Manual journal review only. Never write a Finder or WindowManager
+    /// preference from this path, even if the hidden endpoint matches.
+    @objc func reviewNativeHideJournal() {
+        guard visibility.visible, NSApp.modalWindow == nil, !dropQueued,
+              fileOrganizationController?.isPerformingOperation != true else { return }
+        cancelDeferredOrganization()
+        quickHide?.restore()
+        defer { refreshMenuState() }
+        do {
+            guard let pending = try nativeHideJournal.read() else { return }
+            let observed = NativeHidePreferenceSnapshot.readForDiagnostics()
+            let decision = pending.intent.recoveryDecision(observed: observed)
+            let alert = NSAlert()
+            alert.messageText = L10n.text("Native Hide recovery journal")
+            let original = pending.intent.original
+            let values = [original.anyHost.rawValue, original.currentHost.rawValue, original.effective.rawValue].joined(separator: " / ")
+            let current = [observed.anyHost.rawValue, observed.currentHost.rawValue, observed.effective.rawValue].joined(separator: " / ")
+            var details = L10n.text("Recorded and current values (any host / current host / effective):") + "\n" + values + "\n" + current + "\n\n"
+            switch decision {
+            case .noWriteNeeded:
+                details += L10n.text("The original preference matches. Confirm that the desktop icons are visible on every display before archiving the journal. No system settings will change.")
+                alert.informativeText = details
+                alert.addButton(withTitle: L10n.text("Icons Visible — Archive"))
+                alert.addButton(withTitle: L10n.text("Cancel"))
+                guard alert.runModal() == .alertFirstButtonReturn, visibility.visible,
+                      !dropQueued, fileOrganizationController?.isPerformingOperation != true else { return }
+                try nativeHideJournal.retireAfterManualRestoration(pending) {
+                    NativeHidePreferenceSnapshot.readForDiagnostics()
+                }
+            case .explicitRestoreCandidate:
+                details += L10n.text("The hidden preference matches the recorded endpoint. Restore the original preference manually and review again. Matching values do not prove ownership; Desktop Zones will not write this setting.")
+                alert.informativeText = details
+                alert.addButton(withTitle: L10n.text("Close"))
+                alert.runModal()
+            case .conflict:
+                details += L10n.text("The preference differs from both recorded endpoints. The journal will be retained for manual review; no settings will change.")
+                alert.informativeText = details
+                alert.addButton(withTitle: L10n.text("Close"))
+                alert.runModal()
+            }
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = L10n.text("Native Hide journal could not be verified")
+            alert.informativeText = L10n.text("The journal has not been intentionally removed or replaced. Review the saved state manually before continuing.")
+            alert.runModal()
+        }
+    }
+
     @objc func showDiagnostics() {
         guard NSApp.modalWindow == nil, fileOrganizationController?.isPerformingOperation != true, !dropQueued else { return }
         cancelDeferredOrganization()
@@ -483,7 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let screens = topology?.screens ?? []
         let nativeHide = NativeHidePreferenceSnapshot.readForDiagnostics()
         let nativeWindows = NativeHideEvidencePolicy.readForDiagnostics()
-        let nativeJournal = NativeHideJournalStore()
+        let nativeJournal = nativeHideJournal
         let nativeJournalStatus: String
         do {
             if let pending = try nativeJournal.read() {
@@ -807,7 +859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var recoveryAvailable: Bool {
-        guard visibility.visible, overlayCoordinator?.isSessionVisible == true, NSApp.modalWindow == nil,
+        guard visibility.visible, !nativeHideJournal.hasPending, overlayCoordinator?.isSessionVisible == true, NSApp.modalWindow == nil,
               fileOrganizationController?.isEnabled == true, let topology = DisplayIdentity.topology else { return false }
         return topology.screens.count == 1 || multiDisplayFinderEnabled
     }
@@ -1108,6 +1160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true &&
             fileOrganizationController?.canQueueExplicitDrop == true && !dropQueued)
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
+        menuBarManager?.update(nativeHideRecoveryPending: nativeHideJournal.hasPending,
+            available: visibility.visible && !dropQueued && fileOrganizationController?.isPerformingOperation != true)
         menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled, shortcut: general.shortcut.displayName)
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)
         menuBarManager?.update(
@@ -1205,7 +1259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let executor = FileArrangementExecutor()
                 executor.topologyProvider = { DisplayIdentity.topology == baseline ? baseline : nil }
                 let validateWriteContext: @MainActor () throws -> Void = {
-                    guard settings.isEnabled, DisplayIdentity.topology == baseline,
+                    guard settings.isEnabled, !nativeHideJournal.hasPending, DisplayIdentity.topology == baseline,
                           store.confirmInspectionBaseline() else {
                         throw PersistentMembershipError.conflict(["Acceptance layout, display configuration or Finder integration changed."])
                     }

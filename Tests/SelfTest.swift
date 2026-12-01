@@ -1498,6 +1498,15 @@ enum DesktopZonesSelfTest {
             catch {}
             require(journal.hasPending, "journal retained until manual restoration")
             current = original
+            var readCount = 0
+            do {
+                try journal.retireAfterManualRestoration(pending) {
+                    readCount += 1
+                    return readCount == 1 ? original : pending.intent.expectedHidden
+                }
+                require(false, "preference change during review blocks archive")
+            } catch {}
+            require(journal.hasPending, "changed preference retains the original journal")
             try journal.retireAfterManualRestoration(pending) { current }
             require(!journal.hasPending, "verified original allows intent retirement")
             let next = try journal.prepare(original: original) { current }

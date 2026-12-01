@@ -199,8 +199,9 @@ enum NativeHideEvidencePolicy {
 
 /// Storage for an eventual explicitly enabled native backend. At present no
 /// production code publishes an intent or writes a system preference.
-/// Recovery can retire only a byte-identical journal after the original
-/// preference has been independently restored. No automatic restore occurs.
+/// The manual review UI can retire only a byte-identical journal after the
+/// original preference is observed and the user confirms visible icons.
+/// No automatic restore occurs; the journal alone cannot prove visibility.
 struct NativeHideJournalStore {
     let url: URL
 
