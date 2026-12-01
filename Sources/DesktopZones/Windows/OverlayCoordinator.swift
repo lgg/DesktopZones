@@ -98,8 +98,10 @@ final class OverlayCoordinator {
     }
 
     func resetLayout() {
+        // reset() already publishes the replacement synchronously. A
+        // subsequent flush of the unchanged old layout could clear a failed
+        // reset's error before the caller can show it.
         store.reset()
-        store.flushSave()
         render()
     }
 

@@ -245,7 +245,9 @@ struct NativeHideJournalStore {
     }
 
     func retireAfterManualRestoration(_ pending: Pending,
+                                      validateContext: () throws -> Void = {},
                                       readCurrent: () -> NativeHidePreferenceSnapshot) throws {
+        try validateContext()
         guard pending.intent.isValid, try read() == pending,
               pending.intent.recoveryDecision(observed: readCurrent()) == .noWriteNeeded else {
             throw CocoaError(.fileWriteUnknown)
@@ -255,6 +257,7 @@ struct NativeHideJournalStore {
               pending.intent.recoveryDecision(observed: readCurrent()) == .noWriteNeeded else {
             throw CocoaError(.fileWriteUnknown)
         }
+        try validateContext()
         try ManagedStateFile.archive(url, to: archive, expected: pending.bytes)
     }
 }

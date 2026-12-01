@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var delayedRefresh: DispatchWorkItem?
     private var refreshGeneration = 0
     private var visibility = SessionVisibilityState()
+    private var acceptanceInProgress = false
     private var terminationApproved = false
     private var discardUnsavedLayoutOnExit = false
 
@@ -501,13 +502,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var details = L10n.text("Recorded and current values (any host / current host / effective):") + "\n" + values + "\n" + current + "\n\n"
             switch decision {
             case .noWriteNeeded:
+                // The user's visibility confirmation is valid only for the
+                // same displays, Finder instance and uninterrupted session.
+                guard let topology = DisplayIdentity.topology else { return }
+                let finderPID = try FinderMembershipService.runningFinderPID()
+                let generation = dropGeneration
                 details += L10n.text("The original preference matches. Confirm that the desktop icons are visible on every display before archiving the journal. No system settings will change.")
                 alert.informativeText = details
                 alert.addButton(withTitle: L10n.text("Icons Visible — Archive"))
                 alert.addButton(withTitle: L10n.text("Cancel"))
                 guard alert.runModal() == .alertFirstButtonReturn, visibility.visible,
                       !dropQueued, fileOrganizationController?.isPerformingOperation != true else { return }
-                try nativeHideJournal.retireAfterManualRestoration(pending) {
+                try nativeHideJournal.retireAfterManualRestoration(pending, validateContext: {
+                    guard visibility.visible, dropGeneration == generation,
+                          DisplayIdentity.topology == topology,
+                          try FinderMembershipService.runningFinderPID() == finderPID else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                }) {
                     NativeHidePreferenceSnapshot.readForDiagnostics()
                 }
             case .explicitRestoreCandidate:
@@ -1002,6 +1014,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// not just the status menu action.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if terminationApproved { return .terminateNow }
+        if acceptanceInProgress {
+            // The CLI has its own exit status and recovery boundary. Invalidate
+            // authorization but let the active script/read drain and report.
+            cancelDeferredOrganization()
+            return .terminateCancel
+        }
         let decision = TerminationSafetyPolicy.decision(
             modal: NSApp.modalWindow != nil, updatingLogin: loginItemManager.isUpdating,
             activeFinder: fileOrganizationController?.isPerformingOperation == true)
@@ -1250,6 +1268,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return finishAcceptance(command: command, report: "BLOCKED: invalid or changed display geometry", status: 2)
         }
         let viewport = CGSize(width: primary.width, height: primary.height)
+        // The CLI skips normal UI startup, but must not skip the lifecycle
+        // guards used by the UI. A transient Space/session/display change
+        // invalidates authorization even if the original topology returns.
+        acceptanceInProgress = true
+        observeLifecycle()
+        let generation = dropGeneration
 
         Task { @MainActor [self] in
             let report: String
@@ -1261,7 +1285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let executor = FileArrangementExecutor()
                 executor.topologyProvider = { DisplayIdentity.topology == baseline ? baseline : nil }
                 let validateWriteContext: @MainActor () throws -> Void = {
-                    guard settings.isEnabled, !nativeHideJournal.hasPending, DisplayIdentity.topology == baseline,
+                    guard visibility.visible, dropGeneration == generation,
+                          settings.isEnabled, !nativeHideJournal.hasPending, DisplayIdentity.topology == baseline,
                           store.confirmInspectionBaseline() else {
                         throw PersistentMembershipError.conflict(["Acceptance layout, display configuration or Finder integration changed."])
                     }
@@ -1297,8 +1322,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     _ = finishAcceptance(command: command, report: "BLOCKED: unsupported command", status: 2)
                     return
                 }
-                guard DisplayIdentity.topology == baseline else {
-                    throw PersistentMembershipError.conflict(["Display configuration changed during acceptance command."])
+                guard visibility.visible, dropGeneration == generation, DisplayIdentity.topology == baseline else {
+                    throw PersistentMembershipError.conflict(["Display configuration or session changed during acceptance command."])
                 }
                 if writes { try validateWriteContext() }
                 _ = finishAcceptance(command: command, report: report, status: successful ? 0 : 1)
@@ -1318,7 +1343,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exitCode = 1
         }
         let code = exitCode
-        // Acceptance commands never create the normal UI or watchers. A process
+        removeObservers()
+        // Acceptance commands never create the normal UI or directory watchers. A process
         // exit communicates the real status and releases the OS-owned lock.
         DispatchQueue.main.async { Darwin.exit(code) }
         return true

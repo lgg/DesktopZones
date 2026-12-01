@@ -883,7 +883,10 @@ enum DesktopZonesSelfTest {
             store.flushSave()
             let expected = store.zones
             store.reset()
-            store.flushSave()
+            require(store.lastPersistenceError == nil, "reset persists without a subsequent flush")
+            let resetBytes = try Data(contentsOf: url)
+            let resetDocument = try JSONDecoder().decode(LayoutDocument.self, from: resetBytes)
+            require(resetDocument.zones == store.zones, "reset replacement already persisted before caller returns")
             let backups = try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)
             guard let backup = backups.first(where: { $0.lastPathComponent.hasPrefix("layout.before-reset-") }) else {
                 require(false, "reset backup exists")
@@ -1528,6 +1531,15 @@ enum DesktopZonesSelfTest {
                 require(false, "preference change during review blocks archive")
             } catch {}
             require(journal.hasPending, "changed preference retains the original journal")
+            var contextChecks = 0
+            do {
+                try journal.retireAfterManualRestoration(pending, validateContext: {
+                    contextChecks += 1
+                    if contextChecks == 2 { throw CocoaError(.fileWriteUnknown) }
+                }) { current }
+                require(false, "changed confirmation context must prevent retirement")
+            } catch {}
+            require(contextChecks == 2 && journal.hasPending, "context rechecked before native journal archive")
             try journal.retireAfterManualRestoration(pending) { current }
             require(!journal.hasPending, "verified original allows intent retirement")
             let next = try journal.prepare(original: original) { current }
