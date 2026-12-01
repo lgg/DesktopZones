@@ -97,6 +97,11 @@ struct NativeDragEvidence: Sendable {
         let named = accessibilityTitle.flatMap { title in
             snapshot.allItems.first(where: { $0.name == title })
         }
+        // A supplied AX title is positive evidence only if it resolves to
+        // an exact current Finder name. Do not silently downgrade an
+        // unresolved title to coordinate-only evidence (for example after
+        // a rename or when Finder exposes a shortened display name).
+        if accessibilityTitle != nil && named == nil { return nil }
         if let item = matches.first {
             guard item.isDirectDesktopItem, selectedNames.contains(item.name),
                   named.map({ $0.name == item.name }) ?? true else { return nil }

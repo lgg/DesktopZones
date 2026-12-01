@@ -529,6 +529,14 @@ enum DesktopZonesSelfTest {
             accessibilityTitle: fileStart.name) == nil, "label must belong to selected file")
         require(NativeDragEvidence.matchSource(at: start, in: evidenceBefore, selectedNames: Set(ids.keys),
             accessibilityTitle: folderStart.name) == nil, "contradictory image and exact AX title are rejected")
+        require(NativeDragEvidence.matchSource(at: start, in: evidenceBefore, selectedNames: Set(ids.keys),
+            accessibilityTitle: "not-present") == nil, "unresolved AX title cannot fall back to image geometry")
+        require(NativeDragEvidence.matchSource(at: start, in: evidenceBefore, selectedNames: Set(ids.keys),
+            accessibilityTitle: fileStart.name) == fileStart.name, "matching AX title and image geometry identify source")
+        let unresolvedEvidence = NativeDragEvidence(sourceName: fileStart.name, start: start, end: end,
+            accessibilityTitle: "not-present")
+        require(!unresolvedEvidence.matches(before: evidenceBefore, after: evidenceAfter, selectedNames: Set(ids.keys)),
+            "completion cannot publish membership using an unresolved AX title")
         let labelEvidence = NativeDragEvidence(sourceName: fileStart.name, start: labelStart, end: labelEnd,
             accessibilityTitle: fileStart.name)
         require(labelEvidence.matches(before: evidenceBefore, after: evidenceAfter, selectedNames: Set(ids.keys)),
