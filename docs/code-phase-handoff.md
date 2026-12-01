@@ -40,3 +40,6 @@ Added a deterministic zero-coordinate-change transaction fixture using injected 
 
 ### Gesture provenance follow-up
 Pinned native drag to the original Finder PID, canceled drag on other-app activation, restored idle notification after cancellation, and hardened cover gesture timing/ownership. These are source-only corrections. Continue with complete repository audit, native drag event and coordinate validation, and native Quick Hide investigation; no final audit gate has been satisfied.
+
+### Native transition measurement checkpoint
+The read-only native Quick Hide probe now supports a bounded timeline for manually triggered visibility changes after approval. Verify each physical display and Show Desktop independently; malformed window/display evidence and inconsistent preference snapshots are rejected by the source policy. Tests are unexecuted. The native backend remains blocked by actual propagation and recovery validation.

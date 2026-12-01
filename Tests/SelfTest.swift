@@ -1235,6 +1235,10 @@ enum DesktopZonesSelfTest {
         require(hostOverride.preparation == .unsupported, "current-host override blocks preparation")
         let malformed = NativeHidePreferenceSnapshot(anyHost: .unsupported, currentHost: .absent, effective: .shown)
         require(malformed.preparation == .unsupported, "non-boolean preference blocks preparation")
+        let inconsistentHidden = NativeHidePreferenceSnapshot(anyHost: .shown, currentHost: .absent, effective: .hidden)
+        require(inconsistentHidden.preparation == .unsupported, "contradictory hidden effective value is unsupported")
+        let inconsistentHost = NativeHidePreferenceSnapshot(anyHost: .hidden, currentHost: .shown, effective: .hidden)
+        require(inconsistentHost.preparation == .unsupported, "explicit host override must agree with effective value")
         require(NativeHidePreferenceValue.decode(nil) == .absent, "missing preference differs from false")
     }
 
@@ -1260,6 +1264,15 @@ enum DesktopZonesSelfTest {
             "translucent window is inconclusive")
         require(NativeHideEvidencePolicy.classify(display: right, windows: [coverRight]) == .inconclusive,
             "missing Finder window is not hiding evidence")
+        let invalidAlpha = NativeHideWindowEvidence(role: .windowManagerCandidate, frame: right, alpha: 2)
+        require(NativeHideEvidencePolicy.classify(display: right, windows: [invalidAlpha, finderRight]) == .inconclusive,
+            "out-of-range alpha cannot authorize hiding evidence")
+        let nonfinite = NativeHideWindowEvidence(role: .windowManagerCandidate, frame: .infinite, alpha: 1)
+        require(NativeHideEvidencePolicy.classify(display: right, windows: [nonfinite, finderRight]) == .inconclusive,
+            "malformed window geometry is inconclusive")
+        require(NativeHideEvidencePolicy.validDisplayFrames([left, right]), "adjacent distinct displays are valid")
+        require(!NativeHideEvidencePolicy.validDisplayFrames([right, right]), "duplicate display geometry is ambiguous")
+        require(!NativeHideEvidencePolicy.validDisplayFrames([right, right.offsetBy(dx: 100, dy: 100)]), "overlapping displays are ambiguous")
         require(!NativeHideEvidencePolicy.allCovered([.coverCandidate, .revealCandidate]) &&
             !NativeHideEvidencePolicy.allCovered([]), "all connected displays require candidate evidence")
 

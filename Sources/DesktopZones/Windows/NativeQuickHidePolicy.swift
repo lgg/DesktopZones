@@ -37,6 +37,10 @@ struct NativeHidePreferenceSnapshot: Codable, Equatable, Sendable {
 
     var preparation: NativeHidePreparation {
         guard !hasUnsupportedValue else { return .unsupported }
+        // Explicit current-user values must agree with the effective lookup.
+        // An apparent hidden endpoint alone is not reliable provenance.
+        let explicit = currentHost != .absent ? currentHost : anyHost
+        guard explicit == .absent || explicit == effective else { return .unsupported }
         if effective == .hidden { return .alreadyHidden }
         // A host override or inconsistent effective value cannot safely be
         // handled by a single any-host preference mutation.
@@ -101,13 +105,29 @@ enum NativeHideDisplayEvidence: String, Equatable, Sendable {
 }
 
 enum NativeHideEvidencePolicy {
-    static func classify(display: CGRect, windows: [NativeHideWindowEvidence]) -> NativeHideDisplayEvidence {
-        guard display.width.isFinite, display.height.isFinite,
-              display.minX.isFinite, display.minY.isFinite,
-              display.width > 0, display.height > 0 else { return .inconclusive }
-        let visible = windows.filter {
-            $0.alpha.isFinite && $0.alpha > 0 && $0.frame.intersects(display)
+    private static func validFrame(_ frame: CGRect, allowEmpty: Bool = false) -> Bool {
+        !frame.isNull && !frame.isInfinite && frame.minX.isFinite && frame.minY.isFinite &&
+            frame.maxX.isFinite && frame.maxY.isFinite && frame.size.width >= 0 && frame.size.height >= 0 &&
+            (allowEmpty || (frame.width > 0 && frame.height > 0))
+    }
+
+    static func validDisplayFrames(_ frames: [CGRect]) -> Bool {
+        guard !frames.isEmpty, frames.count <= 32,
+              frames.allSatisfy({ validFrame($0) }) else { return false }
+        for (index, frame) in frames.enumerated() {
+            for previous in frames[..<index] {
+                let overlap = frame.intersection(previous)
+                if !overlap.isNull && overlap.width > 0 && overlap.height > 0 { return false }
+            }
         }
+        return true
+    }
+
+    static func classify(display: CGRect, windows: [NativeHideWindowEvidence]) -> NativeHideDisplayEvidence {
+        guard validFrame(display), windows.allSatisfy({
+            validFrame($0.frame, allowEmpty: true) && $0.alpha.isFinite && (0...1).contains($0.alpha)
+        }) else { return .inconclusive }
+        let visible = windows.filter { $0.alpha > 0 && !$0.frame.isEmpty && $0.frame.intersects(display) }
         func covers(_ frame: CGRect) -> Bool {
             abs(frame.minX - display.minX) <= 2 && abs(frame.minY - display.minY) <= 2 &&
                 abs(frame.width - display.width) <= 2 && abs(frame.height - display.height) <= 2
@@ -141,12 +161,17 @@ enum NativeHideEvidencePolicy {
             .filter { !$0.isTerminated }
         guard finders.count == 1, let finder = finders.first,
               let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return nil }
-        let screens = NSScreen.screens
-        let rects = screens.compactMap { screen -> CGRect? in
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
-            return CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
+        func displayIDs(_ screens: [NSScreen]) -> [CGDirectDisplayID]? {
+            let ids = screens.compactMap { screen -> CGDirectDisplayID? in
+                guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+                return CGDirectDisplayID(number.uint32Value)
+            }
+            guard ids.count == screens.count, Set(ids).count == ids.count else { return nil }
+            return ids
         }
-        guard !rects.isEmpty, rects.count == screens.count else { return nil }
+        guard let ids = displayIDs(NSScreen.screens) else { return nil }
+        let rects = ids.map { CGDisplayBounds($0) }
+        guard validDisplayFrames(rects) else { return nil }
         let desktopLayer = Int(CGWindowLevelForKey(.desktopIconWindow))
         var evidence: [NativeHideWindowEvidence] = []
         for row in rows {
@@ -166,10 +191,8 @@ enum NativeHideEvidencePolicy {
             evidence.append(NativeHideWindowEvidence(role: role, frame: frame, alpha: alpha.doubleValue))
         }
         guard NSRunningApplication(processIdentifier: finder.processIdentifier)?.isTerminated == false,
-              NSScreen.screens.compactMap({ screen -> CGRect? in
-                  guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
-                  return CGDisplayBounds(CGDirectDisplayID(number.uint32Value))
-              }) == rects else { return nil }
+              displayIDs(NSScreen.screens) == ids,
+              ids.map({ CGDisplayBounds($0) }) == rects else { return nil }
         return rects.map { classify(display: $0, windows: evidence) }
     }
 }
