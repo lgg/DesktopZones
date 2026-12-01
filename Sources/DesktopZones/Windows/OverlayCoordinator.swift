@@ -400,6 +400,16 @@ final class OverlayCoordinator {
                 images = [:]
             }
             if renderLocked {
+                // Capture current source once per display when collapse
+                // covers are requested. Ordinary glass rendering continues
+                // to use its cached snapshot; opaque covers fail closed.
+                let currentCoverSource: WallpaperSourceState?
+                if zones.contains(where: { $0.collapsed == true }),
+                   let screen = NSScreen.screens.first(where: { DisplayIdentity.id(for: $0) == id }) {
+                    currentCoverSource = WallpaperSourceState.read(for: screen)
+                } else {
+                    currentCoverSource = nil
+                }
                 var expanded: [Zone] = []
                 for zone in zones {
                     if zone.collapsed == true,
@@ -408,7 +418,7 @@ final class OverlayCoordinator {
                            other.id != zone.id && CGRect(x: other.x, y: other.y, width: other.width, height: other.height)
                                .intersects(CGRect(x: zone.x, y: zone.y, width: zone.width, height: zone.height))
                        }),
-                       let crop = wallpaperProvider.coverCrop(snapshot: wallpaper, zone: zone),
+                       let crop = wallpaperProvider.coverCrop(snapshot: wallpaper, zone: zone, currentSource: currentCoverSource),
                        let cost = QuickHidePolicy.rasterCost(width: Double(crop.width), height: Double(crop.height), budget: collapseBudget) {
                         collapseBudget -= cost
                         collapsedIDs.insert(zone.id)

@@ -913,38 +913,63 @@ enum DesktopZonesSelfTest {
 
     @MainActor
     private static func testChangedRecoveryConfirmation() async throws {
+        let identity = DesktopFileIdentity(volume: "fixture-volume", inode: 77, created: Date(timeIntervalSince1970: 1))
+        let item = FileArrangementUndoItem(name: "fixture.txt", originalPosition: [100, 100],
+            targetPosition: [200, 200], identity: identity)
+        let document = FileArrangementUndoDocument(version: 1, createdAt: "fixture", items: [item],
+            iconMetrics: .baseline)
+        let undo = try document.encodedForStorage()
+        let journal = PendingFinderTransaction(version: 1, action: "ARRANGE", document: document,
+            committedUndoDigest: PendingFinderTransaction.digest(undo))
+        let first = try JSONEncoder().encode(journal)
+        // Different bytes, same valid decoded records. Corrupt fixtures
+        // would also fail without the confirmation guard and mask a regression.
+        let replacement = first + Data(" ".utf8)
+        let changedUndo = undo + Data(" ".utf8)
+        var accessCalls = 0
+        let access = FinderTransactionAccess(read: {
+            accessCalls += 1
+            throw FileOrganizationError.malformedFinderResult
+        }, identify: { name in
+            accessCalls += 1
+            throw PersistentMembershipError.unavailable(name)
+        }, runningPID: {
+            accessCalls += 1
+            return 1234
+        })
         try await withTemporaryLayoutAsync { url in
-            let executor = FileArrangementExecutor(undoURL: url)
+            let executor = FileArrangementExecutor(undoURL: url, access: access)
             let pending = url.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
-            let first = Data("original".utf8)
-            let replacement = Data("changed".utf8)
             try first.write(to: pending)
             let expected = try executor.pendingBaseline()
             let undoBefore = try executor.undoStateForArchive()
-            try Data("new Undo".utf8).write(to: url)
+            try undo.write(to: url)
             do { try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: undoBefore); require(false, "stale Undo archive refused") }
-            catch {}
+            catch PersistentMembershipError.conflict { }
             do { _ = try await executor.recoverPending(expected: expected, expectedUndo: undoBefore); require(false, "stale Undo recovery refused before Finder") }
-            catch {}
+            catch PersistentMembershipError.conflict { }
+            let actualUndo = try executor.undoStateForArchive()
             try replacement.write(to: pending)
-            do { try executor.archiveUnrecoverablePending(expected: expected); require(false, "stale archive refused") }
-            catch {}
-            do { _ = try await executor.recoverPending(expected: expected); require(false, "stale recovery refused before Finder") }
-            catch {}
+            // Keep Undo unchanged to exercise the journal mismatch separately.
+            do { try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: actualUndo); require(false, "stale archive refused") }
+            catch PersistentMembershipError.conflict { }
+            do { _ = try await executor.recoverPending(expected: expected, expectedUndo: actualUndo); require(false, "stale recovery refused before Finder") }
+            catch PersistentMembershipError.conflict { }
             let persisted = try Data(contentsOf: pending)
-            require(persisted == replacement, "changed journal preserved")
+            let persistedUndo = try Data(contentsOf: url)
+            require(persisted == replacement && persistedUndo == undo, "changed journal and active Undo preserved")
         }
         try await withTemporaryLayoutAsync { url in
-            let executor = FileArrangementExecutor(undoURL: url)
-            try Data("original".utf8).write(to: url)
+            let executor = FileArrangementExecutor(undoURL: url, access: access)
+            try undo.write(to: url)
             let expected = try executor.undoBaseline()
-            let replacement = Data("changed".utf8)
-            try replacement.write(to: url)
+            try changedUndo.write(to: url)
             do { _ = try await executor.undo(expected: expected); require(false, "stale undo refused before Finder") }
-            catch {}
+            catch PersistentMembershipError.conflict { }
             let persisted = try Data(contentsOf: url)
-            require(persisted == replacement, "changed undo preserved")
+            require(persisted == changedUndo, "changed undo preserved")
         }
+        require(accessCalls == 0, "stale confirmations never contact Finder or inspect live file identities")
     }
 
     @MainActor
@@ -1865,6 +1890,27 @@ enum DesktopZonesSelfTest {
             let decoded = WallpaperProvider.decodeFrame(at: png, requireStatic: true)
             require(decoded?.staticImage == true && decoded?.image.width == 32 && decoded?.image.height == 16,
                 "single bounded static frame retains dimensions")
+            guard let frame = decoded, let revision = WallpaperFileRevision.read(png) else {
+                require(false, "static cover fixture revision"); return
+            }
+            let source = WallpaperSourceState(url: png, modified: Date(timeIntervalSince1970: 1),
+                fileSize: 1, scaling: .scaleAxesIndependently, allowsClipping: true, fillColor: .black, revision: revision)
+            let snapshot = WallpaperSnapshot(image: frame.image, viewportSize: CGSize(width: 32, height: 16),
+                backingScale: 1, sourceURL: png, sourceState: source, staticImage: true)
+            let zone = Zone(id: "cover-fixture", x: 0, y: 0, width: 32, height: 16, borderRadius: 0, opacity: 0)
+            let provider = WallpaperProvider()
+            require(provider.coverCrop(snapshot: snapshot, zone: zone, currentSource: source) != nil,
+                "matching current static wallpaper permits cover")
+            require(provider.coverCrop(snapshot: snapshot, zone: zone, currentSource: nil) == nil,
+                "unreadable current wallpaper must not use a cached opaque cover")
+            let changedSource = WallpaperSourceState(url: url, modified: source.modified, fileSize: source.fileSize,
+                scaling: source.scaling, allowsClipping: source.allowsClipping, fillColor: source.fillColor, revision: revision)
+            require(provider.coverCrop(snapshot: snapshot, zone: zone, currentSource: changedSource) == nil,
+                "old readable static file cannot cover a different wallpaper")
+            let changedOptions = WallpaperSourceState(url: png, modified: source.modified, fileSize: source.fileSize,
+                scaling: source.scaling, allowsClipping: false, fillColor: source.fillColor, revision: revision)
+            require(provider.coverCrop(snapshot: snapshot, zone: zone, currentSource: changedOptions) == nil,
+                "changed presentation options invalidate opaque cover")
             let tiff = url.deletingLastPathComponent().appendingPathComponent("multiple.tiff")
             guard let tiffWriter = CGImageDestinationCreateWithURL(tiff as CFURL, "public.tiff" as CFString, 2, nil) else {
                 require(false, "TIFF fixture writer"); return

@@ -138,9 +138,13 @@ final class WallpaperProvider {
         return DecodedFrame(image: image, staticImage: staticImage)
     }
 
-    func coverCrop(snapshot: WallpaperSnapshot, zone: Zone) -> CGImage? {
-        guard snapshot.staticImage,
-              let revision = snapshot.sourceState?.revision,
+    func coverCrop(snapshot: WallpaperSnapshot, zone: Zone, currentSource: WallpaperSourceState?) -> CGImage? {
+        // A still-readable old wallpaper file is not proof that it is the
+        // current wallpaper. Never use a stale static cover after a source
+        // or presentation change (including a switch to dynamic wallpaper).
+        guard snapshot.staticImage, let currentSource,
+              snapshot.sourceState == currentSource,
+              let revision = currentSource.revision,
               WallpaperFileRevision.read(snapshot.sourceURL) == revision,
               zone.x >= 0, zone.y >= 0,
               zone.x + zone.width <= snapshot.viewportSize.width,

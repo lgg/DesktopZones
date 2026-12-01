@@ -105,3 +105,10 @@ Pinned starting revision: ce43073ff745ae14a5700531acc66480690dbfed. Fresh recurs
 - Reject Add Zone menu actions before cancelling deferred operations when an active Finder operation, recovery, modal, queued drop or inactive session prevents adding. A rejected add must not invalidate an unrelated transaction.
 
 Next: independent Pass 3, prioritize cross-file/API and upstream regressions, then repeat whole-repository passes until two consecutive clean passes. The native-hide hardware blocker is unchanged.
+
+## Pass 3 — in progress (non-clean), 2026-12-01
+
+Pinned starting revision: 497858a12ef61209056cc8be5c9203f085aefc43. Recursive tree inventory: 64 tracked files, untruncated, no workflow files; same paths as pass 2. Focus: cross-file invariants, API/build inputs, regression fidelity, display lifecycle and upstream behavior. No builds or tests executed.
+
+- Found a stale opaque collapse cover: the cached static file could still exist unchanged while the selected desktop wallpaper or its presentation options had changed. Require the current display's wallpaper-source identity to match the snapshot at rendering; otherwise fall back to expanded, non-cover presentation. This is a visual-cover correction, not native icon visibility. Added source assertions for current, unknown and changed sources/options.
+- Strengthened stale recovery/Undo confirmation regressions. Previous tests used malformed JSON and accepted arbitrary errors, so they could pass without exercising the intended exact-byte confirmation rejection. Use valid byte-distinct records, separate journal and Undo conflicts, inject non-live access, and assert no Finder/identity access and preservation of records.
