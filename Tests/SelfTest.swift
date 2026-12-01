@@ -147,6 +147,12 @@ enum DesktopZonesSelfTest {
                 .init(id: "external", x: 0, y: 0, width: 800, height: 600, scale: 1)
             ])
             require(FinderCoordinateMapper.map(zones: loaded.zones(on: "external"), topology: mirrored) == nil, "ambiguous mirrored Finder mapping blocked")
+            require(!FinderCoordinateMapper.accepts(position: [200, 200], topology: mirrored),
+                "ambiguous topology rejects standalone anchor validation")
+            require(!FinderCoordinateMapper.containsFootprint(position: [200, 200], metrics: .baseline, topology: mirrored),
+                "ambiguous topology rejects standalone footprint validation")
+            require(!FinderCoordinateMapper.accepts(position: [1200, 800], topology: mirrored),
+                "an unshared region does not make an ambiguous topology safe")
             let profiles = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("profiles.json"))
             let emptyCatalog = try profiles.captureBaseline()
             try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)

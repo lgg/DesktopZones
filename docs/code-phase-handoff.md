@@ -46,3 +46,6 @@ The read-only native Quick Hide probe now supports a bounded timeline for manual
 
 ### Native label drag checkpoint
 Native drag can now use exact AX title/label evidence in addition to the icon image, subject to the live selection and conservative footprint checks. This broadens accepted source gestures without enabling overlay interception or moving files. Verify Finder label roles, hidden extensions and drag-anchor conventions on native macOS; unknown or ambiguous labels still fail closed.
+
+### Additional coordinate audit
+Unified overlap validation for Finder zone mapping, anchor validation and footprint validation. Fixed inconsistent screen snapshots when constructing live topology. Added three regression assertions; not executed. These targeted fixes do not constitute a clean whole-repository final audit.

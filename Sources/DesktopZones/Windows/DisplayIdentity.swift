@@ -24,14 +24,18 @@ enum DisplayIdentity {
     }
 
     static var topology: LayoutTopology? {
-        guard let primary, let primaryID = id(for: primary) else { return nil }
-        let screens = NSScreen.screens.compactMap { screen -> LayoutTopology.Screen? in
+        // Derive the primary and every frame from the same screen snapshot.
+        // Mixing separate NSScreen.screens reads can pair a previous primary
+        // with a new arrangement when a display is connected or removed.
+        let snapshot = NSScreen.screens
+        let screens = snapshot.compactMap { screen -> LayoutTopology.Screen? in
             guard let key = id(for: screen) else { return nil }
             let frame = screen.frame
             return LayoutTopology.Screen(id: key, x: frame.minX, y: frame.minY,
                 width: frame.width, height: frame.height, scale: screen.backingScaleFactor)
         }
-        guard screens.count == NSScreen.screens.count, Set(screens.map(\.id)).count == screens.count else { return nil }
+        guard screens.count == snapshot.count, let primaryID = screens.first?.id,
+              Set(screens.map(\.id)).count == screens.count else { return nil }
         let result = LayoutTopology(primaryID: primaryID, screens: screens)
         return result.isValid ? result : nil
     }

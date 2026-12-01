@@ -193,3 +193,5 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Native drag label hit support
 - The original Finder AX hit can now retain a bounded label/title for confirmed icon roles or static text beneath a known icon ancestor. Image matching remains unambiguous; a label-only source additionally requires an exact name in the live selected Desktop items and a matching estimated footprint. Contradictory geometry/title evidence is rejected, and label provenance is retained for post-drop translation checks. No extra title read is performed by Quick Hide. Added source regressions for missing, mismatched and valid label evidence; actual Finder accessibility role/title conventions and native timing remain unverified.
+
+- Coordinate safety: all Finder mapping/anchor/footprint checks now reject ambiguous overlapping screen arrangements; screen topology derives its primary and frames from one NSScreen snapshot. Added source-only regression assertions for mirrored and partially overlapping arrangements.

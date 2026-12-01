@@ -10,8 +10,10 @@ enum FinderCoordinateMapper {
             width: screen.width, height: screen.height)
     }
 
-    static func map(zones: [Zone], topology: LayoutTopology) -> [Zone]? {
-        guard topology.isValid, LayoutValidation.valid(zones),
+    // All coordinate entry points must reject an ambiguous desktop, including
+    // callers validating a single anchor or footprint without mapping zones.
+    private static func unambiguousFrames(_ topology: LayoutTopology) -> [String: CGRect]? {
+        guard topology.isValid,
               let primary = topology.screens.first(where: { $0.id == topology.primaryID }) else { return nil }
         let frames = topology.screens.map { screenRect($0, primary: primary) }
         for (index, frame) in frames.enumerated() {
@@ -20,10 +22,14 @@ enum FinderCoordinateMapper {
                 return !intersection.isNull && intersection.width > 0 && intersection.height > 0
             }) else { return nil }
         }
+        return Dictionary(uniqueKeysWithValues: zip(topology.screens.map(\.id), frames))
+    }
+
+    static func map(zones: [Zone], topology: LayoutTopology) -> [Zone]? {
+        guard LayoutValidation.valid(zones), let frames = unambiguousFrames(topology) else { return nil }
         var result: [Zone] = []
         for zone in zones {
-            guard let display = topology.screens.first(where: { $0.id == zone.displayID }) else { return nil }
-            let frame = screenRect(display, primary: primary)
+            guard let displayID = zone.displayID, let frame = frames[displayID] else { return nil }
             let local = CGRect(x: zone.x, y: zone.y, width: zone.width, height: zone.height)
             let clipped = local.intersection(CGRect(origin: .zero, size: frame.size))
             guard !clipped.isNull, clipped.width >= ZoneLayout.minimumWidth,
@@ -39,14 +45,14 @@ enum FinderCoordinateMapper {
     }
 
     static func containsFootprint(position: [Int], metrics: FinderIconMetrics, topology: LayoutTopology) -> Bool {
-        guard topology.isValid, let footprint = metrics.estimatedFootprint(at: position),
-              let primary = topology.screens.first(where: { $0.id == topology.primaryID }) else { return false }
-        return topology.screens.contains { screenRect($0, primary: primary).contains(footprint) }
+        guard let footprint = metrics.estimatedFootprint(at: position),
+              let frames = unambiguousFrames(topology) else { return false }
+        return frames.values.contains { $0.contains(footprint) }
     }
 
     static func accepts(position: [Int], topology: LayoutTopology) -> Bool {
-        guard position.count == 2, topology.isValid, let primary = topology.screens.first(where: { $0.id == topology.primaryID }) else { return false }
+        guard position.count == 2, let frames = unambiguousFrames(topology) else { return false }
         let point = CGPoint(x: position[0], y: position[1])
-        return topology.screens.contains { screenRect($0, primary: primary).contains(point) }
+        return frames.values.contains { $0.contains(point) }
     }
 }
