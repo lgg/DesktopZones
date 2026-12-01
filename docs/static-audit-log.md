@@ -1,13 +1,13 @@
 # Final static audit ledger — 2026-12-01
 
-Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 73ce2d00eb7f2aa1227b765af15a5818626270d4.
+Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 2010f039c52a4ce96c0a21b71a4abc19feed3475.
 
 ## Acceptance counters
 
-- Complete final repository-wide audits: 5 (all non-clean).
+- Complete final repository-wide audits: 6 (all non-clean).
 - Consecutive clean full audits: 0.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
-- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for the three source-changing commits in Pass 5. The branch contains no workflow files.
+- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for the four source-changing commits in Pass 6. The branch contains no workflow files.
 
 ## Pass 1 — completed, non-clean
 
@@ -93,7 +93,7 @@ scripts/verify-release.sh
 
 ## Next steps
 
-The minimum of three repository-wide passes is reached, but all found material defects. Regenerate inventory for pass 6 and repeat until two consecutive clean full passes; reset the clean streak whenever material defects are found or production changes made. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
+The minimum of three repository-wide passes is reached, but all found material defects. Regenerate inventory for pass 7 and repeat until two consecutive clean full passes; reset the clean streak whenever material defects are found or production changes made. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
 
 ## Pass 2 — completed (non-clean), 2026-12-01
 
@@ -141,7 +141,7 @@ Pinned starting revision: `e61d8de98f3000138d442786d0c19a4e79014699`. Fresh untr
 
 Reviewed all production areas against the pinned tree, with deeper checks on admission, menu enablement, deferred work, scan/identity evidence, persistence and recovery, native-hide boundaries and resize completion. Checked the packaging/test harness inputs, documentation claims and diagnostic probe; checked all 36 menu selector names, both reused retry localization keys, 25 named self-test entry points and 23 production paths in the self-test compilation list. Regression fixtures and published patches were inspected as source, not executed. This is a repository-wide non-clean review, not an exhaustive fresh line-by-line reread of every historical document or a verified SDK/behavior audit. Final inspected source revision: `73ce2d00eb7f2aa1227b765af15a5818626270d4`. The three source commits returned zero Actions runs. No workflow files in the tree. Clean streak remains zero; the next independent full pass must inspect the new baseline. Native Quick Hide remains blocked on real macOS evidence.
 
-## Pass 6 — in progress (non-clean), 2026-12-01
+## Pass 6 — completed (non-clean), 2026-12-01
 
 Pinned starting revision: `c0b6afb7b7e5d32d0c4b7742e167d84695beb3c1`. Fresh untruncated recursive inventory: 64 tracked files, unchanged path set, no workflow files. Reviewed roadmap and issue #1 before work. Focus on lifecycle interleavings not covered by the previous menu admission changes.
 
@@ -154,3 +154,5 @@ Pinned starting revision: `c0b6afb7b7e5d32d0c4b7742e167d84695beb3c1`. Fresh untr
 - New ARRANGE previously validated only destination display bounds, including an explicit drop or saved-group restore whose source anchor was outside every connected display. Such a transaction could create an Undo that its own target guard refuses. Require a valid original anchor as well for new ARRANGE; leave legacy Undo/recovery able to rescue an offscreen source to a valid endpoint. Added focused source regressions. Native coordinate conventions remain an acceptance gate.
 
 - General Settings no longer opens nested warning modals before completing the rest of the admitted settings changes; accumulate warnings and display only after settings have been applied, with the original context still current. Align menu availability with the common command gate during login/Finder/modal/queued-drop conflicts; leave explicit cancellation, restoration and already-running watcher stop actions accessible. These are source-level UI changes, requiring native AppKit acceptance.
+
+Reviewed repository-wide production components (including upstream), with targeted inspection of all changed patches, lifecycle and operation authorization, coordinate/identity evidence, persistence and recovery, editor/rendering and native-hide boundaries. Retrieved all 64 tracked files at the pinned baseline/final source revisions; checked literal localization references across all 41 production Swift files (194 translation keys, no duplicate keys or absent literal keys), all 36 menu selector names, 26 named self-test entry points and 23 existing harness source paths. Historical documentation and the test harness were cross-checked at component/claim and relevant fixture level, not exhaustively reread line by line. No SDK or runtime validation. Final source revision: `2010f039c52a4ce96c0a21b71a4abc19feed3475`. Actions runs API: zero for each of the four source commits; no workflow files. Six non-clean passes, zero consecutive clean passes; an independent clean pass is not credited. Native Quick Hide remains blocked on real macOS evidence, without adding speculative native writes.
