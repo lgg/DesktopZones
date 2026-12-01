@@ -1601,7 +1601,16 @@ enum DesktopZonesSelfTest {
         let selectionCompiles = NSAppleScript(source: FinderMembershipService.scanScriptWithSelection)?
             .compileAndReturnError(&selectionCompileError) == true
         require(selectionCompiles, "Finder selection scan compiles")
-        require(!FinderMembershipService.scanScriptWithSelection.contains("set desktop position"), "selection scan is read only")
+        let optimizedSelection = FinderMembershipService.scanScriptWithSelection
+        require(optimizedSelection.contains("{name, desktop position, name extension, class, URL} of every item of desktop"),
+            "native drag uses one grouped item property request")
+        require(optimizedSelection.contains("namesAndURLsAfter is not equal to {bulkNames, bulkURLs}"),
+            "bulk scan checks ordered name and URL endpoints")
+        require(optimizedSelection.contains("errorNumber is not in {7207, -1700, -1708, -1728, -10000}"),
+            "bulk fallback is limited to expected unsupported-response errors")
+        require(optimizedSelection.contains("repeat with itemNameReference in itemNames"),
+            "bounded per-item fallback retained")
+        require(!optimizedSelection.contains("set desktop position"), "selection scan is read only")
         require(!FinderMembershipService.scanScript.contains("set desktop position"), "membership scan is read only")
         require(FinderMembershipService.scanScript.contains("with timeout of 5 seconds"), "Finder scan bounds each AppleEvent wait")
         require(FinderMembershipService.scanScriptWithSelection.contains("with timeout of 1 second") &&

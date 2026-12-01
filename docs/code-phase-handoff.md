@@ -55,3 +55,6 @@ Reused validated display frames in Finder scan/transaction checks, avoiding repe
 
 ### Finder sort/Stacks guard follow-up
 The live scan now combines AppleScript arrangement and read-only DesktopViewSettings evidence, with another preference check just before coordinate script execution. Unknown or conflicting preferences disable coordinate planning and native drag tracking rather than treating `not arranged` as sufficient. Native validation must establish exact preference values, cache propagation and fresh-account behavior; this is a conservative guard, not a verified live detection API. Synthetic source regressions added; not run.
+
+### Native drag latency follow-up
+Added a grouped Finder property read in the selection scan, strict ordered name/URL checks and a bounded per-item fallback for unsupported results. The actual return shape, permission and timing behavior need native confirmation. Non-drag scans are unchanged; no compilation/test execution. Quick Hide native backend remains blocked; full final audits remain open.

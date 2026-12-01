@@ -171,7 +171,8 @@ final class FileOrganizationController {
         let snapshot = try await requireEnabledScanAsync(zones: zones, includeSelection: true)
         guard try FinderMembershipService.runningFinderPID() == finderPID else { return nil }
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
-        guard let selected = snapshot.selectedNames, !selected.isEmpty else { return nil }
+        guard snapshot.iconMetrics?.supportsCoordinateWrites == true,
+              let selected = snapshot.selectedNames, !selected.isEmpty else { return nil }
         var identities: [String: DesktopFileIdentity] = [:]
         for item in snapshot.allItems where item.isDirectDesktopItem {
             if let identity = try? persistentGroups.identity(for: item.name) { identities[item.name] = identity }

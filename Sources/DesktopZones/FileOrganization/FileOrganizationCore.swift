@@ -412,7 +412,51 @@ final class FinderMembershipService {
         end considering
         return {count of itemNames, resultRows, failureRows, metricsBefore, selectedURLsBefore}
         """
-        return scanScript.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)
+        // Prefer a grouped property read to per-icon AppleEvent round trips.
+        // Fall back only for unsupported-response errors within the same budget.
+        let first = "repeat with itemNameReference in itemNames"
+        guard let start = scanScript.range(of: first),
+              let finish = scanScript.range(of: "end repeat", range: start.upperBound..<scanScript.endIndex) else {
+            return "error \"Missing native drag scan loop.\" number 7207"
+        }
+        let loopRange = start.lowerBound..<finish.upperBound
+        let fallback = String(scanScript[loopRange])
+        let batch = """
+        try
+            set bulkData to {name, desktop position, name extension, class, URL} of every item of desktop
+            if (count of bulkData) is not equal to 5 then error "Unexpected bulk Finder response." number 7207
+            set bulkNames to item 1 of bulkData
+            set bulkPositions to item 2 of bulkData
+            set bulkExtensions to item 3 of bulkData
+            set bulkClasses to item 4 of bulkData
+            set bulkURLs to item 5 of bulkData
+            set bulkCount to count of itemNames
+            if (count of bulkNames) is not equal to bulkCount or (count of bulkPositions) is not equal to bulkCount or (count of bulkExtensions) is not equal to bulkCount or (count of bulkClasses) is not equal to bulkCount or (count of bulkURLs) is not equal to bulkCount then error "Unexpected bulk Finder response." number 7207
+            considering case, diacriticals, expansion, hyphens, punctuation and white space
+                if bulkNames is not equal to itemNames then error "Desktop changed during bulk scan." number 7211
+            end considering
+            repeat with rowIndex from 1 to bulkCount
+                if ((current date) - scanStarted) > 15 then error "Desktop scan time budget exceeded." number 7210
+                set extensionText to item rowIndex of bulkExtensions
+                if extensionText is missing value then set extensionText to ""
+                set itemURL to item rowIndex of bulkURLs
+                if itemURL is missing value then set itemURL to ""
+                set end of resultRows to {item rowIndex of bulkNames, item rowIndex of bulkPositions, extensionText as text, (item rowIndex of bulkClasses is folder), itemURL as text}
+            end repeat
+            set namesAndURLsAfter to {name, URL} of every item of desktop
+            considering case, diacriticals, expansion, hyphens, punctuation and white space
+                if namesAndURLsAfter is not equal to {bulkNames, bulkURLs} then error "Desktop changed during bulk scan." number 7211
+            end considering
+        on error errorMessage number errorNumber
+            if errorNumber is not in {7207, -1700, -1708, -1728, -10000} then error errorMessage number errorNumber
+            if ((current date) - scanStarted) > 15 then error "Desktop scan time budget exceeded." number 7210
+            set resultRows to {}
+            set failureRows to {}
+            \(fallback)
+        end try
+        """
+        let optimized = scanScript.replacingCharacters(in: loopRange, with: batch)
+        return optimized.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)
             .replacingOccurrences(of: "return {count of itemNames, resultRows, failureRows, metricsBefore}", with: selectionAfter)
             .replacingOccurrences(of: "with timeout of 5 seconds", with: "with timeout of 1 second")
             .replacingOccurrences(of: "(count of itemNames) > 4096", with: "(count of itemNames) > 256")
