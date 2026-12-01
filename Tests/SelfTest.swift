@@ -401,6 +401,20 @@ enum DesktopZonesSelfTest {
         require(evidence.matches(before: evidenceBefore, after: evidenceAfter, selectedNames: Set(ids.keys)), "drag matches selected source and endpoint")
         require(NativeDragEvidence.matchSource(at: start, in: evidenceBefore, selectedNames: [folderStart.name]) == nil,
             "stale selection that excludes clicked item rejected")
+        let labelStart = CGPoint(x: start.x, y: start.y + 30)
+        let labelEnd = CGPoint(x: end.x, y: end.y + 30)
+        require(NativeDragEvidence.matchSource(at: labelStart, in: evidenceBefore, selectedNames: Set(ids.keys)) == nil,
+            "estimated label alone cannot identify drag source")
+        require(NativeDragEvidence.matchSource(at: labelStart, in: evidenceBefore, selectedNames: Set(ids.keys),
+            accessibilityTitle: fileStart.name) == fileStart.name, "exact AX label and selected footprint identify source")
+        require(NativeDragEvidence.matchSource(at: labelStart, in: evidenceBefore, selectedNames: [folderStart.name],
+            accessibilityTitle: fileStart.name) == nil, "label must belong to selected file")
+        require(NativeDragEvidence.matchSource(at: start, in: evidenceBefore, selectedNames: Set(ids.keys),
+            accessibilityTitle: folderStart.name) == nil, "contradictory image and exact AX title are rejected")
+        let labelEvidence = NativeDragEvidence(sourceName: fileStart.name, start: labelStart, end: labelEnd,
+            accessibilityTitle: fileStart.name)
+        require(labelEvidence.matches(before: evidenceBefore, after: evidenceAfter, selectedNames: Set(ids.keys)),
+            "label drag validates the same source and translation at completion")
         let unrelatedEndpoint = NativeDragEvidence(sourceName: fileStart.name, start: start, end: CGPoint(x: end.x + 200, y: end.y))
         require(!unrelatedEndpoint.matches(before: evidenceBefore, after: evidenceAfter, selectedNames: Set(ids.keys)),
             "drag endpoint must correspond to movement of clicked icon")

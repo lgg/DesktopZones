@@ -43,3 +43,6 @@ Pinned native drag to the original Finder PID, canceled drag on other-app activa
 
 ### Native transition measurement checkpoint
 The read-only native Quick Hide probe now supports a bounded timeline for manually triggered visibility changes after approval. Verify each physical display and Show Desktop independently; malformed window/display evidence and inconsistent preference snapshots are rejected by the source policy. Tests are unexecuted. The native backend remains blocked by actual propagation and recovery validation.
+
+### Native label drag checkpoint
+Native drag can now use exact AX title/label evidence in addition to the icon image, subject to the live selection and conservative footprint checks. This broadens accepted source gestures without enabling overlay interception or moving files. Verify Finder label roles, hidden extensions and drag-anchor conventions on native macOS; unknown or ambiguous labels still fail closed.

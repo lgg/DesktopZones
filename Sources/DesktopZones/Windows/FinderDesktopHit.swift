@@ -11,6 +11,8 @@ enum FinderDesktopHit {
         let desktopAncestor: Bool
         let ordinaryWindowAncestor: Bool
         let verifiedDesktopLayer: Bool
+        let hasIconAncestor: Bool
+        let iconTitle: String?
         var isEmptyDesktop: Bool {
             !ordinaryWindowAncestor && (QuickHidePolicy.acceptsDesktopHit(role: role, hasDesktopAncestor: desktopAncestor, subrole: subrole) ||
             QuickHidePolicy.acceptsDesktopLayerFallback(role: role, hasOrdinaryWindowAncestor: ordinaryWindowAncestor,
@@ -18,11 +20,12 @@ enum FinderDesktopHit {
         }
         var isDesktopIcon: Bool {
             !ordinaryWindowAncestor && (desktopAncestor || verifiedDesktopLayer) &&
-            ["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role)
+            (["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role) ||
+                (role == "AXStaticText" && hasIconAncestor))
         }
     }
 
-    static func at(_ point: CGPoint) -> Result? {
+    static func at(_ point: CGPoint, includeIconTitle: Bool = false) -> Result? {
         guard AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite else { return nil }
         let system = AXUIElementCreateSystemWide()
         // Avoid indefinitely waiting for an unresponsive accessibility server.
@@ -41,6 +44,7 @@ enum FinderDesktopHit {
         var ancestor: AXUIElement? = hit
         var desktop = false
         var ordinaryWindow = false
+        var iconElement: AXUIElement?
         for _ in 0..<12 {
             guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             guard let element = ancestor else { break }
@@ -51,6 +55,9 @@ enum FinderDesktopHit {
             let role = CFEqual(element, hit) ? hitRole : attribute(element, kAXRoleAttribute as CFString) as? String
             let subrole = CFEqual(element, hit) ? hitSubrole : attribute(element, kAXSubroleAttribute as CFString) as? String
             guard let role else { return nil }
+            if iconElement == nil && ["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role) {
+                iconElement = element
+            }
             if role == "AXDesktop" || (role == "AXWindow" && subrole == "AXDesktop") { desktop = true; break }
             if role == "AXWindow" || role == "AXDialog" || role == "AXSheet" {
                 // Unknown Finder windows require the independent exact desktop
@@ -68,11 +75,21 @@ enum FinderDesktopHit {
         }
         guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
         let verifiedLayer = !desktop && !ordinaryWindow && confirmsDesktopLayer(point: point, finderPID: pid)
+        var title: String?
+        // Read a label only for drag provenance, never for Quick Hide. Do
+        // not extend the AX deadline or log the returned text.
+        if includeIconTitle, !ordinaryWindow, desktop || verifiedLayer,
+           let iconElement, deadline - ProcessInfo.processInfo.systemUptime >= 0.08 {
+            let raw = hitRole == "AXStaticText" ? attribute(hit, kAXValueAttribute as CFString) :
+                attribute(iconElement, kAXTitleAttribute as CFString)
+            if let text = raw as? String, !text.isEmpty, text.utf8.count <= 1024 { title = text }
+        }
         guard ProcessInfo.processInfo.systemUptime < deadline,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
               AXIsProcessTrusted() else { return nil }
         return Result(finderPID: pid, role: hitRole, subrole: hitSubrole, desktopAncestor: desktop,
-            ordinaryWindowAncestor: ordinaryWindow, verifiedDesktopLayer: verifiedLayer)
+            ordinaryWindowAncestor: ordinaryWindow, verifiedDesktopLayer: verifiedLayer,
+            hasIconAncestor: iconElement != nil, iconTitle: title)
     }
 
     /// Conservative fallback for versions exposing the desktop as a layout area

@@ -68,27 +68,46 @@ struct NativeDragEvidence: Sendable {
     let sourceName: String
     let start: CGPoint
     let end: CGPoint
+    let accessibilityTitle: String?
+
+    init(sourceName: String, start: CGPoint, end: CGPoint, accessibilityTitle: String? = nil) {
+        self.sourceName = sourceName
+        self.start = start
+        self.end = end
+        self.accessibilityTitle = accessibilityTitle
+    }
 
     static func matchSource(at point: CGPoint, in snapshot: FileMembershipSnapshot,
-                            selectedNames: Set<String>) -> String? {
+                            selectedNames: Set<String>, accessibilityTitle: String? = nil) -> String? {
         guard snapshot.isComplete, let metrics = snapshot.iconMetrics,
               metrics.supportsCoordinateWrites, point.x.isFinite, point.y.isFinite else { return nil }
-        // Match the icon image, not its estimated label. If images overlap
-        // or the actual clicked icon is absent from selection, refuse.
+        // Image geometry alone is sufficient only for one unambiguous icon.
+        // A label hit additionally requires the exact Finder AX title, live
+        // selection, direct Desktop provenance and a plausible footprint.
         let half = CGFloat(metrics.iconSize) / 2 + 4
         let matches = snapshot.allItems.filter { item in
             item.hasValidPosition &&
             abs(point.x - CGFloat(item.position[0])) <= half &&
             abs(point.y - CGFloat(item.position[1])) <= half
         }
-        guard matches.count == 1, let item = matches.first, item.isDirectDesktopItem,
-              selectedNames.contains(item.name) else { return nil }
-        return item.name
+        guard matches.count <= 1 else { return nil }
+        let named = accessibilityTitle.flatMap { title in
+            snapshot.allItems.first(where: { $0.name == title })
+        }
+        if let item = matches.first {
+            guard item.isDirectDesktopItem, selectedNames.contains(item.name),
+                  named.map({ $0.name == item.name }) ?? true else { return nil }
+            return item.name
+        }
+        guard let named, named.isDirectDesktopItem, selectedNames.contains(named.name),
+              metrics.estimatedFootprint(at: named.position)?.contains(point) == true else { return nil }
+        return named.name
     }
 
     func matches(before: FileMembershipSnapshot, after: FileMembershipSnapshot,
                  selectedNames: Set<String>) -> Bool {
-        guard Self.matchSource(at: start, in: before, selectedNames: selectedNames) == sourceName,
+        guard Self.matchSource(at: start, in: before, selectedNames: selectedNames,
+            accessibilityTitle: accessibilityTitle) == sourceName,
               before.iconMetrics == after.iconMetrics, after.isComplete,
               let metrics = before.iconMetrics,
               let original = before.allItems.first(where: { $0.name == sourceName }),

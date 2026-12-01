@@ -190,3 +190,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Native hide diagnostic transition audit
 - Added bounded read-only timeline mode to the native Quick Hide probe, including effective preference value, per-display window ordering/alpha, Finder identity and topology changes. Candidate classification rejects malformed alpha/geometry and duplicate/overlapping display frames; inconsistent explicit/effective preferences cannot form a trusted preparation state. Added synthetic regression sources. No actual native hiding, preference mutation, build or execution has occurred. The external experiment is not evidence that all displays hide.
+
+### Native drag label hit support
+- The original Finder AX hit can now retain a bounded label/title for confirmed icon roles or static text beneath a known icon ancestor. Image matching remains unambiguous; a label-only source additionally requires an exact name in the live selected Desktop items and a matching estimated footprint. Contradictory geometry/title evidence is rejected, and label provenance is retained for post-drop translation checks. No extra title read is performed by Quick Hide. Added source regressions for missing, mismatched and valid label evidence; actual Finder accessibility role/title conventions and native timing remain unverified.
