@@ -107,3 +107,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify legacy login bootstrap/bootout with a staged app and no active SMAppService registration. During a slow operation the menu should stay responsive and show Updating; another toggle is ignored. Verify failed bootstrap retains diagnostic plist, and external plist edits are not removed. Check explicit Quit and normal logout independently.
 
 - Verify first-arrangement recovery after Undo publication but before journal retirement; only the originally prepared Undo bytes are accepted. A same-content reformat must be rejected, including when there was no prior Undo. Check older journals without a commit digest remain readable.
+
+- Enable both native drag tracking and locked drop strips. Drop into a strip before the native baseline scan returns: the strip should accept, the native scan must drain without saving membership, then exactly one explicit preview should appear. Cancel or switch Space while the scan drains: no preview or write should follow. Other transactions and resize sessions must refuse drops. Test fast and slow Finder delivery.

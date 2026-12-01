@@ -22,6 +22,15 @@ final class FileOrganizationController {
     private var reportWindows: [String: NSWindow] = [:]
     private var resizeReflowSession: ResizeReflowSession?
     private var performingOperation = false
+    private var capturingNativeDrag = false
+
+    // An explicit strip drop may supersede only a native drag's read-only
+    // baseline. Never admit it during a coordinate transaction, a group
+    // publication, a resize session or an automatic arrangement.
+    var canQueueExplicitDrop: Bool {
+        resizeReflowSession == nil && (!performingOperation || capturingNativeDrag)
+    }
+
     var currentZones: (() -> [Zone]?)?
     var canRecover: (() -> Bool)?
     var currentTopology: (() -> LayoutTopology?)? {
@@ -146,9 +155,11 @@ final class FileOrganizationController {
         guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery,
               let topology = currentTopology?() else { return nil }
         performingOperation = true
+        capturingNativeDrag = true
         operationTopology = topology
         operationGeneration = contextGeneration
         defer {
+            capturingNativeDrag = false
             performingOperation = false
             operationTopology = nil
             operationGeneration = nil

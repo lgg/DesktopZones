@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var autoSortError: String?
     private var dropQueued = false
     private var dropGeneration: UInt64 = 0
+    private var deferredDrop: (@MainActor () -> Void)?
     private let profiles = LayoutProfileStore()
     private var lastTopology: LayoutTopology?
     private var autoProfilesEnabled = false
@@ -644,6 +645,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if invalidateOperation {
             dropGeneration &+= 1
             dropQueued = false
+            deferredDrop = nil
             fileOrganizationController?.invalidateOperationContext()
         }
     }
@@ -787,9 +789,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func cancelFinderOperation() {
         guard fileOrganizationController?.isPerformingOperation == true else { return }
-        desktopWatcher.cancelPending()
-        dragObserver.cancelPending()
-        fileOrganizationController?.cancelCurrentOperation()
+        // Explicit cancellation invalidates the queued strip drop too.
+        cancelDeferredOrganization()
         refreshMenuState()
     }
 
@@ -823,8 +824,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func dropContext(id: String, urls: [URL]) -> (zones: [Zone], mode: LayoutMode, topology: LayoutTopology)? {
-        guard !dropQueued, let controller = fileOrganizationController, controller.isEnabled, !controller.isBusy,
-              !controller.hasPendingRecovery, let coordinator = overlayCoordinator,
+        guard !dropQueued, let controller = fileOrganizationController, controller.isEnabled,
+              controller.canQueueExplicitDrop, !controller.hasPendingRecovery, let coordinator = overlayCoordinator,
               !coordinator.panelsHidden, quickHide?.isHidden != true, NSApp.modalWindow == nil,
               coordinator.mode == .editing || general.lockedDropTargets,
               let topology = DisplayIdentity.topology,
@@ -847,20 +848,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             identify: identityStore.identity(for:)) else { return false }
         cancelDeferredOrganization()
         dropQueued = true
+        deferredDrop = { [weak self] in
+            guard let self else { return }
+            guard let current = self.dropContext(id: id, urls: urls),
+                  current.mode == context.mode, current.topology == context.topology,
+                  current.zones == context.zones else {
+                self.refreshMenuState()
+                return
+            }
+            self.fileOrganizationController?.assignDroppedItems(urls: urls, targetID: id,
+                zones: current.zones, expectedDrop: expected)
+        }
+        // The native baseline read can already be in an AppleEvent. Its
+        // cancellation invalidates the result but must not release the reader
+        // early. Wait for its actual idle callback, not a timer or polling.
+        scheduleQueuedDropIfIdle()
+        return true
+    }
+
+    private func scheduleQueuedDropIfIdle() {
+        guard dropQueued, deferredDrop != nil,
+              fileOrganizationController?.isBusy == false else { return }
         let token = dropGeneration
-        // End the native drag before presenting the coordinate-change preview.
+        // Always leave the AppKit drag-destination callback before presenting
+        // a confirmation, even when there was no active native reader.
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.dropGeneration == token, self.dropQueued else { return }
+                guard let self, self.dropGeneration == token, self.dropQueued,
+                      self.fileOrganizationController?.isBusy == false,
+                      let action = self.deferredDrop else { return }
                 self.dropQueued = false
-                guard let current = self.dropContext(id: id, urls: urls),
-                      current.mode == context.mode, current.topology == context.topology,
-                      current.zones == context.zones else { return }
-                self.fileOrganizationController?.assignDroppedItems(urls: urls, targetID: id,
-                    zones: current.zones, expectedDrop: expected)
+                self.deferredDrop = nil
+                action()
             }
         }
-        return true
     }
 
     @objc func applyOrganizationRules() {
@@ -1014,11 +1035,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func organizationActivityChanged() {
         refreshMenuState()
+        scheduleQueuedDropIfIdle()
         // A display change may arrive while a reader is draining. Do not
         // restore a profile during a still-active native drag gesture.
         if fileOrganizationController?.isBusy == false,
            fileOrganizationController?.hasPendingRecovery == false,
-           !dragObserver.isTracking, autoProfilesEnabled,
+           !dragObserver.isTracking, !dropQueued, autoProfilesEnabled,
            let topology = DisplayIdentity.topology, topology != lastTopology {
             scheduleOverlayRefresh(after: 0.25)
         }
@@ -1030,7 +1052,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         })
         overlayCoordinator?.setLockedDropTargets(general.lockedDropTargets && fileOrganizationController?.isEnabled == true &&
             currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true &&
-            fileOrganizationController?.isBusy != true && !dropQueued)
+            fileOrganizationController?.canQueueExplicitDrop == true && !dropQueued)
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
         menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled, shortcut: general.shortcut.displayName)
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)

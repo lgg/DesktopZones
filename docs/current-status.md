@@ -181,3 +181,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Exact committed Undo endpoint
 - New Arrange journals record a SHA-256 digest of the actual serialized Undo bytes prepared before publication, including first arrangements without any predecessor. The executor publishes those same bytes after verification. Recovery checks the decoded document and exact digest, rather than relying on re-encoding JSON using a potentially different SDK. Older journals retain their prior compatibility behavior. Added first-arrangement same-content rewrite and malformed digest regression sources; no execution.
+
+### Explicit drop priority over native drag capture
+- Optional locked drop strips stay available during the native drag's read-only baseline capture. An explicit accepted drop invalidates/cancels that baseline, retains the original target geometry and file identities, then waits for the single reader to actually drain using the idle callback. No new read or coordinate write starts while the old one is active. The queued request is invalidated on topology/session/mode changes or explicit cancellation; only a native baseline is supersedable, not other transactions or pending resize/recovery. Native drag/strip coexistence requires hardware testing.
