@@ -53,15 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let viewport = DisplayIdentity.primary?.frame.size ?? CGSize(width: 1440, height: 900)
         let acceptance = Self.acceptanceCommand(arguments: ProcessInfo.processInfo.arguments)
         let store = LayoutStore(viewport: viewport, readOnly: acceptance != nil)
-        DisplayIdentity.refresh(store)
         let fileOrganizationSettings = FileOrganizationSettings()
         self.store = store
         self.fileOrganizationSettings = fileOrganizationSettings
-        if runPreviewAcceptanceCommand(
-            zones: DisplayIdentity.primary.flatMap { DisplayIdentity.id(for: $0) }.map { store.zones(on: $0) } ?? [],
-            viewport: viewport,
-            settings: fileOrganizationSettings
-        ) {
+        if runPreviewAcceptanceCommand(settings: fileOrganizationSettings) {
             return
         }
 
@@ -1148,11 +1143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         acceptanceCommands.first(where: arguments.contains)
     }
 
-    private func runPreviewAcceptanceCommand(
-        zones: [Zone],
-        viewport: CGSize,
-        settings: FileOrganizationSettings
-    ) -> Bool {
+    private func runPreviewAcceptanceCommand(settings: FileOrganizationSettings) -> Bool {
         let arguments = ProcessInfo.processInfo.arguments
         guard let command = Self.acceptanceCommand(arguments: arguments) else { return false }
         let selected = Self.acceptanceCommands.filter(arguments.contains)
@@ -1160,12 +1151,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return finishAcceptance(command: command, report: "BLOCKED: unsupported or ambiguous acceptance command", status: 2)
         }
         let writes = command == "--preview-arrange-and-quit" || command == "--preview-undo-and-quit"
-        guard !writes || (arguments.contains("--allow-finder-coordinate-writes") && store?.loadedValidDocument == true) else {
-            return finishAcceptance(command: command, report: "BLOCKED: explicit --allow-finder-coordinate-writes and a valid persisted layout are required", status: 2)
-        }
-        guard let baseline = DisplayIdentity.topology, baseline.screens.count == 1 else {
+        guard let store, let baseline = DisplayIdentity.topology, baseline.screens.count == 1,
+              let primary = baseline.screens.first else {
             return finishAcceptance(command: command, report: "BLOCKED: Finder coordinates require one identified display", status: 2)
         }
+        DisplayIdentity.apply(baseline, to: store)
+        guard !writes || (arguments.contains("--allow-finder-coordinate-writes") && store.confirmInspectionBaseline()) else {
+            return finishAcceptance(command: command, report: "BLOCKED: explicit --allow-finder-coordinate-writes and an unchanged, migrated persisted layout are required", status: 2)
+        }
+        guard let zones = FinderCoordinateMapper.map(zones: store.zones(on: baseline.primaryID), topology: baseline),
+              DisplayIdentity.topology == baseline else {
+            return finishAcceptance(command: command, report: "BLOCKED: invalid or changed display geometry", status: 2)
+        }
+        let viewport = CGSize(width: primary.width, height: primary.height)
 
         Task { @MainActor [self] in
             let report: String
@@ -1176,6 +1174,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 let executor = FileArrangementExecutor()
                 executor.topologyProvider = { DisplayIdentity.topology == baseline ? baseline : nil }
+                let validateWriteContext: @MainActor () throws -> Void = {
+                    guard settings.isEnabled, DisplayIdentity.topology == baseline,
+                          store.confirmInspectionBaseline() else {
+                        throw PersistentMembershipError.conflict(["Acceptance layout, display configuration or Finder integration changed."])
+                    }
+                }
+                if writes { try validateWriteContext() }
                 switch command {
                 case "--preview-scan-and-quit":
                     let snapshot = try await FinderMembershipService().scanAsync(zones: zones)
@@ -1194,9 +1199,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     )
                     let identityStore = PersistentMembershipStore()
                     let expected = try PersistentMembershipStore.identities(names: preview.moves.map(\.name), identify: identityStore.identity(for:))
-                    report = preview.report + "\n\n" + (try await executor.apply(preview, expectedIdentities: expected)).report
+                    report = preview.report + "\n\n" + (try await executor.apply(preview, expectedIdentities: expected,
+                        validateContext: validateWriteContext)).report
                 case "--preview-undo-and-quit":
-                    report = try await executor.undo().report
+                    report = try await executor.undo(validateContext: validateWriteContext).report
                 case "--preview-resize-matrix-and-quit":
                     let matrix = try await resizeReflowMatrixReport(zones: zones, viewport: viewport, groupByType: settings.groupByType)
                     report = matrix.report
@@ -1208,6 +1214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard DisplayIdentity.topology == baseline else {
                     throw PersistentMembershipError.conflict(["Display configuration changed during acceptance command."])
                 }
+                if writes { try validateWriteContext() }
                 _ = finishAcceptance(command: command, report: report, status: successful ? 0 : 1)
             } catch {
                 _ = finishAcceptance(command: command, report: "FAILED\n\n\(error.localizedDescription)", status: 1)
@@ -1331,10 +1338,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let name = command
             .replacingOccurrences(of: "--preview-", with: "")
             .replacingOccurrences(of: "-and-quit", with: "")
-        try text.write(
-            to: directory.appendingPathComponent("\(name)-report.txt"),
-            atomically: true,
-            encoding: .utf8
-        )
+        let url = directory.appendingPathComponent("\(name)-report.txt")
+        let baseline = try ManagedStateFile.read(url)
+        // Reports include filenames. Keep them private and refuse a symlink
+        // or a competing replacement rather than writing through it.
+        try ManagedStateFile.replace(Data(text.utf8), at: url, expected: baseline)
     }
 }

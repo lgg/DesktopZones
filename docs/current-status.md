@@ -225,3 +225,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Shared Finder/drop URL provenance audit
 - Finder scan and explicit drop now share local direct-item URL validation. Both reject remote authorities, credentials/ports, query/fragment metadata and non-Desktop parents; drop batches additionally reject ambiguous case/diacritic names and enforce the existing count bound before filesystem work. Parent resolution is deduplicated within each batch. Preview and actual drop use the same policy; stable identity verification remains separate. Regression sources added; no native pasteboard or compilation tests executed.
+
+### CLI acceptance context and private reports audit
+- Diagnostic CLI now derives mapped zones from a single validated single-display topology, requires an unchanged already-migrated disk layout for opt-in coordinate writes, and passes the same context guard into Apply/Undo. Legacy read-only migration is allowed for inspection only. Reports are written through the private managed-state writer rather than unguarded text replacement; managed export refuses staged state paths. Added regression source for corrupt/legacy/external rewrite rejection. No commands or tests executed.

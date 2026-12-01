@@ -126,3 +126,6 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 ### Conditional native transition acceptance
 - Validate the new transition session using synthetic regression sources first, then establish a reliable independent per-display visibility observer before connecting any preference writer. Do not promote window-layer candidates to verified visibility. Verify bounded hide/restore propagation, partial hide, reveal, Finder restart, topology and journal changes, timeout and explicit recovery of absent/false originals. No native adapter or preference mutation is enabled yet.
+
+### Acceptance command context
+- After explicit validation approval, verify arrange/undo acceptance commands refuse legacy-unmigrated layouts, external layout edits (including same-content rewrites), changed display geometry and disabled Finder integration. Read-only scan/plan must not write the layout. Reports remain at the documented path but use private regular-file replacement; a symlink or independent edit must not be overwritten. These are acceptance scenarios, not executed results.

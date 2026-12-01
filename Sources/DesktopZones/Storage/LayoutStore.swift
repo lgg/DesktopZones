@@ -14,6 +14,7 @@ enum ManagedStateFile {
     private static let maximumBytes = 64 * 1024 * 1024
 
     static func read(_ url: URL, requireOwner: Bool = true) throws -> Data? {
+        guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         if fd < 0 {
             let code = errno
@@ -51,7 +52,7 @@ enum ManagedStateFile {
     /// absent files use exclusive creation; existing-file replacement is not
     /// an OS-level compare-and-swap.
     static func replace(_ bytes: Data, at url: URL, expected: Data?) throws {
-        guard bytes.count <= maximumBytes, try read(url) == expected else {
+        guard url.isFileURL, bytes.count <= maximumBytes, try read(url) == expected else {
             throw CocoaError(.fileWriteUnknown)
         }
         if expected == nil { try createExclusive(bytes, at: url) }
@@ -71,7 +72,7 @@ enum ManagedStateFile {
     /// The temporary file is in the same directory; no coordinate writes occur
     /// until the link succeeds.
     static func createExclusive(_ bytes: Data, at url: URL) throws {
-        guard bytes.count <= maximumBytes else { throw CocoaError(.fileWriteUnknown) }
+        guard url.isFileURL, bytes.count <= maximumBytes else { throw CocoaError(.fileWriteUnknown) }
         let temp = try stage(bytes, beside: url)
         defer { try? FileManager.default.removeItem(at: temp) }
         guard link(temp.path, url.path) == 0 else {
@@ -468,7 +469,7 @@ final class LayoutStore {
                 if name == "layout-profiles.json" || name.hasPrefix("layout-profiles.previous-") ||
                     name.hasPrefix("layout.before-") || name.hasPrefix("layout.corrupt-") ||
                     name.hasPrefix("persistent-membership") || name.hasPrefix("file-organization-") ||
-                    name.hasPrefix("native-hide-") { return true }
+                    name.hasPrefix("native-hide-") || name.hasPrefix(".state-") { return true }
             }
         }
         return false
@@ -486,6 +487,20 @@ final class LayoutStore {
             try verifyDiskBaseline()
             return true
         } catch { return false }
+    }
+
+    /// CLI acceptance runs with layout writes disabled. Before permitting
+    /// any Finder mutation, require an already-migrated on-disk document
+    /// and verify that the exact original bytes are still present.
+    func confirmInspectionBaseline() -> Bool {
+        guard readOnly, loadedValidDocument, let lastSavedData,
+              let document = try? JSONDecoder().decode(LayoutDocument.self, from: lastSavedData),
+              document.version == LayoutDocument.currentVersion,
+              LayoutValidation.valid(document.zones),
+              document.zones.allSatisfy({ $0.displayID != nil }),
+              document.zones == zones else { return false }
+        do { return try ManagedStateFile.read(storageURL) == lastSavedData }
+        catch { return false }
     }
 
     var hasUnsavedChanges: Bool {

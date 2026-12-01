@@ -1243,6 +1243,26 @@ enum DesktopZonesSelfTest {
             require(persisted == corrupt, "read-only corrupt data unchanged")
             let files = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
             require(files.count == 1, "read-only inspection makes no backup")
+            require(!loaded.confirmInspectionBaseline(), "corrupt read-only layout cannot authorize Finder mutation")
+        }
+        try withTemporaryLayout { url in
+            let viewport = CGSize(width: 1200, height: 800)
+            let writable = LayoutStore(storageURL: url, viewport: viewport)
+            let legacy = LayoutStore(storageURL: url, viewport: viewport, readOnly: true)
+            legacy.updateDisplays(["main": viewport], primary: "main")
+            require(!legacy.confirmInspectionBaseline(), "in-memory legacy assignment cannot authorize Finder mutation")
+            writable.updateDisplays(["main": viewport], primary: "main")
+            writable.flushSave()
+            let inspection = LayoutStore(storageURL: url, viewport: viewport, readOnly: true)
+            inspection.updateDisplays(["main": viewport], primary: "main")
+            require(inspection.confirmInspectionBaseline(), "unchanged migrated inspection layout authorizes context")
+            let original = try Data(contentsOf: url)
+            var rewritten = original
+            rewritten.append(Data("\n ".utf8))
+            try rewritten.write(to: url)
+            require(!inspection.confirmInspectionBaseline(), "same-content external layout rewrite invalidates acceptance")
+            let after = try Data(contentsOf: url)
+            require(after == rewritten, "read-only acceptance never changes independent edit")
         }
     }
 

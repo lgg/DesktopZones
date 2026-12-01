@@ -79,3 +79,6 @@ A pure journal-bound transition session now models explicit conditional hide and
 
 ### Explicit drop provenance follow-up
 Unified Finder scan and pasteboard drop URL checks, including batch name ambiguity and nonlocal URLs. Added synthetic regression assertions, unexecuted. Native pasteboard behavior and whole-repository final audits remain open.
+
+### CLI context follow-up
+Coordinate-mutating acceptance commands now verify the exact migrated read-only layout baseline before and during the executor; reports use private state storage. Added source regressions. CI, compilation and execution remain frozen.
