@@ -92,7 +92,8 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
 
     /// Restore the pre-operation state only if each affected icon is still at
     /// either endpoint. Unknown positions may be deliberate user changes.
-    func recoveryMoves(observed: [FinderDesktopEntry], metrics: FinderIconMetrics? = nil) throws -> [FileArrangementUndoItem] {
+    func recoveryMoves(observed: [FinderDesktopEntry], metrics: FinderIconMetrics? = nil,
+                       includeRestored: Bool = false) throws -> [FileArrangementUndoItem] {
         guard isValid, observed.count <= 4096, FileMembershipSnapshot.unambiguousNames(observed.map(\.name)),
               observed.allSatisfy(\.hasValidPosition) else {
             throw FileOrganizationError.invalidUndoSnapshot
@@ -116,6 +117,11 @@ struct PendingFinderTransaction: Codable, Equatable, Sendable {
                 guard !untouched.overlaps(item.originalPosition) else {
                     throw PersistentMembershipError.conflict(["Recovery target is occupied: \(item.name)"])
                 }
+            }
+            // Keep already-restored journal members in the executor's
+            // verification set, without sending writes for their coordinates.
+            // Their original overlaps with other journal members are allowed.
+            if includeRestored || actual != item.originalPosition {
                 moves.append(FileArrangementUndoItem(name: item.name, originalPosition: actual,
                     targetPosition: item.originalPosition, identity: item.identity))
             }

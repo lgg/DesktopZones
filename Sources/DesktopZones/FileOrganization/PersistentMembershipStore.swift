@@ -260,6 +260,15 @@ final class PersistentMembershipStore {
         }
     }
 
+    /// A preview expanded from an accepted explicit drop may include other
+    /// target members, but must retain every original drop identity.
+    static func requireIncludedIdentities(_ required: [String: DesktopFileIdentity],
+                                          in expanded: [String: DesktopFileIdentity]) throws {
+        guard required.allSatisfy({ expanded[$0.key] == $0.value }) else {
+            throw PersistentMembershipError.conflict(["An accepted Desktop drop identity changed during planning."])
+        }
+    }
+
     func captureBaseline() throws -> Data? {
         let baseline = try stateBytes()
         if let baseline { _ = try Self.decodeDocument(baseline) }

@@ -218,15 +218,16 @@ final class FileArrangementExecutor {
               transaction.document.iconMetrics == nil || transaction.document.iconMetrics == metrics else {
             throw PersistentMembershipError.conflict(["Restore the original Finder view options before recovery."])
         }
-        let moves = try transaction.recoveryMoves(observed: snapshot.outsideItems, metrics: metrics)
+        let recoveryPlan = try transaction.recoveryMoves(observed: snapshot.outsideItems, metrics: metrics,
+            includeRestored: true)
         try validateContext()
         try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
-        if !moves.isEmpty {
+        if recoveryPlan.contains(where: { $0.originalPosition != $0.targetPosition }) {
             guard access.allowsCoordinateWrites else { throw FileOrganizationError.invalidUndoSnapshot }
-            _ = try await execute(items: moves, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics, finderPID: finderPID) {
+            _ = try await execute(items: recoveryPlan, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics, finderPID: finderPID) {
                 try validateContext()
                 try self.requireUndoBytes(expectedUndo)
                 guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
@@ -623,7 +624,8 @@ final class FileArrangementExecutor {
         var issues: [String] = []
         for item in items {
             if byName[item.name] != item.originalPosition { issues.append("Icon changed: " + item.name) }
-            if let frames, !frames.accepts(position: item.targetPosition) {
+            let changesPosition = item.originalPosition != item.targetPosition
+            if (checkTargetOverlap || changesPosition), let frames, !frames.accepts(position: item.targetPosition) {
                 issues.append("Target is outside connected displays: " + item.name)
             }
             // A new ARRANGE must also be reversible. Never create an Undo
@@ -636,8 +638,13 @@ final class FileArrangementExecutor {
                !frames.containsFootprint(position: item.targetPosition, metrics: metrics) {
                 issues.append("Planned icon footprint crosses display boundary: " + item.name)
             }
-            if untouched.overlaps(item.targetPosition) {
+            if (checkTargetOverlap || changesPosition), untouched.overlaps(item.targetPosition) {
                 issues.append("Target is near an unrelated icon: " + item.name)
+            }
+            // If an unrelated icon already overlaps a moved item's source,
+            // a new arrangement would create an immediately blocked Undo.
+            if checkTargetOverlap && changesPosition && untouched.overlaps(item.originalPosition) {
+                issues.append("Original position is near an unrelated icon: " + item.name)
             }
             if targetConflicts.contains(item.name) {
                 issues.append("Planned icon footprints overlap: " + item.name)

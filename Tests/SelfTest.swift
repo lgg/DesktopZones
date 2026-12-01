@@ -410,6 +410,44 @@ enum DesktopZonesSelfTest {
         require(recover.first?.targetPosition == [100, 100], "recovery restores original endpoint")
         let alreadyRestored = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [100, 100])])
         require(alreadyRestored.isEmpty, "already recovered is idempotent")
+        let overlapIdentity = DesktopFileIdentity(volume: identity.volume, inode: identity.inode + 1, created: identity.created)
+        let stationary = FileArrangementUndoItem(name: "stationary.txt", originalPosition: [110, 110],
+            targetPosition: [400, 400], identity: overlapIdentity)
+        let overlapDocument = FileArrangementUndoDocument(version: 1, createdAt: "overlap",
+            items: [transaction.document.items[0], stationary])
+        let overlapTransaction = PendingFinderTransaction(version: 1, action: "ARRANGE", document: overlapDocument)
+        let partial = [FinderDesktopEntry(name: "original.txt", position: [200, 200]),
+            FinderDesktopEntry(name: "stationary.txt", position: [110, 110])]
+        let subset = try overlapTransaction.recoveryMoves(observed: partial)
+        require(subset.count == 1, "partial recovery selects only the unrestored member")
+        let completePlan = try overlapTransaction.recoveryMoves(observed: partial, includeRestored: true)
+        require(completePlan.count == 2 && completePlan.filter { $0.originalPosition != $0.targetPosition }.count == 1,
+            "recovery verification includes the restored journal member without changing it")
+        require(FileArrangementExecutor.positionConflicts(items: completePlan, observed: partial,
+            topology: nil, checkTargetOverlap: false).isEmpty,
+            "partial recovery permits the original overlap between recorded members")
+        do {
+            _ = try overlapTransaction.recoveryMoves(observed: partial + [
+                FinderDesktopEntry(name: "unrelated.txt", position: [100, 100])], includeRestored: true)
+            require(false, "unrelated icon still blocks recovery")
+        } catch PersistentMembershipError.conflict { }
+        let noOp = FileArrangementUndoItem(name: "stationary.txt", originalPosition: [110, 110],
+            targetPosition: [110, 110], identity: overlapIdentity)
+        require(FileArrangementExecutor.positionConflicts(items: [noOp], observed: [
+            partial[1], FinderDesktopEntry(name: "unrelated.txt", position: [110, 110])],
+            topology: nil, checkTargetOverlap: false).isEmpty,
+            "unchanged recovery member does not cause a new overlap")
+        try PersistentMembershipStore.requireIncludedIdentities(["original.txt": identity],
+            in: ["original.txt": identity, "stationary.txt": overlapIdentity])
+        do {
+            try PersistentMembershipStore.requireIncludedIdentities(["original.txt": identity],
+                in: ["original.txt": overlapIdentity])
+            require(false, "same-name replacement cannot inherit accepted drop authorization")
+        } catch PersistentMembershipError.conflict { }
+        do {
+            try PersistentMembershipStore.requireIncludedIdentities(["original.txt": identity], in: [:])
+            require(false, "missing accepted drop identity cannot authorize a preview")
+        } catch PersistentMembershipError.conflict { }
         do {
             _ = try transaction.recoveryMoves(observed: [FinderDesktopEntry(name: "original.txt", position: [200, 200], isDirectDesktopItem: false)])
             require(false, "virtual object cannot be used for recovery")
@@ -2295,6 +2333,13 @@ enum DesktopZonesSelfTest {
         let legacyRescue = FileArrangementExecutor.positionConflicts(items: [offscreenMove],
             observed: [offscreenSource], topology: reversibleTopology, checkTargetOverlap: false)
         require(legacyRescue.isEmpty, "legacy recovery may still rescue an offscreen source to a valid anchor")
+        let sourceOverlap = FileArrangementUndoItem(name: "source.txt", originalPosition: [100, 100], targetPosition: [400, 400])
+        let sourceObservation = [FinderDesktopEntry(name: sourceOverlap.name, position: sourceOverlap.originalPosition),
+            FinderDesktopEntry(name: "other.txt", position: [110, 110])]
+        require(FileArrangementExecutor.positionConflicts(items: [sourceOverlap], observed: sourceObservation,
+            topology: reversibleTopology, checkTargetOverlap: true).contains(where: {
+                $0.contains("Original position is near an unrelated icon")
+            }), "new arrangement refuses a source footprint already blocked for Undo")
         let observed = undoItems.map {
             FinderDesktopEntry(name: $0.name, position: $0.targetPosition)
         }

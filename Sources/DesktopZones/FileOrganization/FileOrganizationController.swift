@@ -372,6 +372,7 @@ final class FileOrganizationController {
             let preview = try await plan()
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
             let expected = try self.identities(for: preview)
+            try PersistentMembershipStore.requireIncludedIdentities(expectedDrop, in: expected)
             let alert = NSAlert()
             alert.messageText = "Assign \(names.count) Desktop items to this zone?"
             alert.informativeText = L10n.text("Finder icon coordinates change and selected items are saved in the receiving group. Existing target members may be reflowed. Undo also restores the recorded group state if it has not changed independently.\n\n") + String(preview.report.prefix(2800))
