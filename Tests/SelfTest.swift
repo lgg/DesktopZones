@@ -8,6 +8,7 @@ import ImageIO
 enum DesktopZonesSelfTest {
     @MainActor
     static func main() async throws {
+        testFinderScriptCompilation()
         var readGate = FinderReadGate()
         require(readGate.acquire() && readGate.isOccupied, "first Finder scan reserves slot")
         require(!readGate.acquire(), "overlapping Finder scan refused")
@@ -1099,6 +1100,15 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
+    private final class TransactionFixtureState {
+        var reads = 0
+        var cancelAt: Int? = 1
+        var contextValid = true
+        var pid: pid_t = 1234
+        var restartAt: Int?
+    }
+
+    @MainActor
     private static func testAsyncGroupTransactionCancellation() async throws {
         try await withTemporaryLayoutAsync { undoURL in
             let groupsURL = undoURL.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
@@ -1120,21 +1130,17 @@ enum DesktopZonesSelfTest {
             ])
             let bytes = try JSONEncoder().encode(groups)
             let transition = PersistentGroupTransition(before: nil, after: bytes)
-            var reads = 0
-            var cancelAt: Int? = 1
-            var contextValid = true
-            var pid: pid_t = 1234
-            var restartAt: Int?
+            let state = TransactionFixtureState()
             let access = FinderTransactionAccess(read: {
-                reads += 1
+                state.reads += 1
                 await Task.yield()
-                if reads == cancelAt { throw CancellationError() }
-                if reads == restartAt { pid += 1 }
+                if state.reads == state.cancelAt { throw CancellationError() }
+                if state.reads == state.restartAt { state.pid += 1 }
                 return snapshot
             }, identify: { requested in
                 guard requested == name else { throw PersistentMembershipError.unavailable(requested) }
                 return identity
-            }, runningPID: { pid })
+            }, runningPID: { state.pid })
             let executor = FileArrangementExecutor(undoURL: undoURL, access: access)
             let ids = [name: identity]
             do {
@@ -1145,26 +1151,26 @@ enum DesktopZonesSelfTest {
             let earlyGroups = try ManagedStateFile.read(groupsURL)
             require(earlyGroups == nil, "early cancel does not write membership")
 
-            reads = 0
-            cancelAt = nil
-            contextValid = false
+            state.reads = 0
+            state.cancelAt = nil
+            state.contextValid = false
             do {
                 _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition) {
-                    if !contextValid { throw CancellationError() }
+                    if !state.contextValid { throw CancellationError() }
                 }
                 require(false, "invalid context must refuse")
             } catch is CancellationError {}
-            require(reads == 0 && !executor.hasPendingRecovery, "invalid context is checked before any read")
+            require(state.reads == 0 && !executor.hasPendingRecovery, "invalid context is checked before any read")
 
-            contextValid = true
-            reads = 0
-            restartAt = 1
+            state.contextValid = true
+            state.reads = 0
+            state.restartAt = 1
             do {
                 _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition)
                 require(false, "Finder restart during initial scan must refuse")
             } catch {}
             require(!executor.hasPendingRecovery && !executor.canUndo, "restart before publication is harmless")
-            restartAt = nil
+            state.restartAt = nil
             let movingPreview = FileArrangementPreview(zonePlans: [ZoneFileArrangement(zone: FileZoneGeometry(zone: zone),
                 columns: 1, rows: 1, horizontalGap: 12, verticalGap: 12,
                 moves: [PlannedFinderMove(name: name, originalPosition: point, targetPosition: [point[0]+1, point[1]])])],
@@ -1175,18 +1181,18 @@ enum DesktopZonesSelfTest {
             } catch {}
             require(!executor.hasPendingRecovery, "fixture write refusal precedes journal publication")
 
-            reads = 0
-            cancelAt = 3 // initial preflight, execution preflight, postflight
+            state.reads = 0
+            state.cancelAt = 3 // initial preflight, execution preflight, postflight
             do {
                 _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition)
                 require(false, "postflight cancellation must refuse commit")
             } catch {}
-            require(reads == 3 && executor.hasPendingRecovery && !executor.canUndo,
+            require(state.reads == 3 && executor.hasPendingRecovery && !executor.canUndo,
                 "postflight cancellation retains pending recovery")
             let interruptedGroups = try ManagedStateFile.read(groupsURL)
             require(interruptedGroups == nil, "cancelled group-only transaction does not commit membership")
             let journal = try executor.pendingBaseline()
-            cancelAt = nil
+            state.cancelAt = nil
             _ = try await executor.recoverPending(expected: journal)
             require(!executor.hasPendingRecovery && !executor.canUndo, "group-only interruption safely retired")
             let recoveredGroups = try ManagedStateFile.read(groupsURL)
@@ -1207,8 +1213,8 @@ enum DesktopZonesSelfTest {
             var predecessorBytes = try predecessor.encodedForStorage()
             predecessorBytes.append(Data("\n ".utf8))
             try ManagedStateFile.createExclusive(predecessorBytes, at: undoURL)
-            reads = 0
-            cancelAt = 3
+            state.reads = 0
+            state.cancelAt = 3
             do {
                 _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition)
                 require(false, "interrupted arrangement with predecessor must retain journal")
@@ -1218,7 +1224,7 @@ enum DesktopZonesSelfTest {
             // Simulate the predecessor being absent after a partially
             // completed archival/recovery step, in this temporary fixture.
             try FileManager.default.removeItem(at: undoURL)
-            cancelAt = nil
+            state.cancelAt = nil
             _ = try await executor.recoverPending(expected: exactJournal)
             let recoveredPredecessor = try ManagedStateFile.read(undoURL)
             require(recoveredPredecessor == predecessorBytes && !executor.hasPendingRecovery && executor.canUndo,
@@ -2167,6 +2173,51 @@ enum DesktopZonesSelfTest {
         require(clearData != strongData, "wallpaper blur changes pixels")
     }
 
+    /// Compile only: never execute Finder AppleEvents in this preflight.
+    @MainActor
+    private static func testFinderScriptCompilation() {
+        let item = FileArrangementUndoItem(name: "fixture.txt",
+            originalPosition: [100, 100], targetPosition: [200, 200])
+        let urls = [item.name: "file:///fixture/Desktop/fixture.txt"]
+        let scripts: [(String, String)] = [
+            ("membership scan", FinderMembershipService.scanScript),
+            ("selection scan", FinderMembershipService.scanScriptWithSelection),
+            ("drag completion scan", FinderMembershipService.scanScriptForDragCompletion),
+            ("arrangement script", FileArrangementExecutor.appleScript(items: [item])),
+            ("guarded arrangement script", FileArrangementExecutor.appleScript(
+                items: [item], expectedURLs: urls, metrics: .baseline))
+        ]
+        var failures = 0
+        for (name, source) in scripts {
+            if !checkAppleScriptCompilation(source, name: name) { failures += 1 }
+        }
+        require(failures == 0, "Finder AppleScript compilation (\(failures) of \(scripts.count) failed)")
+    }
+
+    @MainActor
+    private static func checkAppleScriptCompilation(_ source: String, name: String) -> Bool {
+        var errorInfo: NSDictionary?
+        guard NSAppleScript(source: source)?.compileAndReturnError(&errorInfo) == true else {
+            var diagnostic = "AppleScript compile FAIL [\(name)]: \(String(describing: errorInfo))\n"
+            let text = source as NSString
+            if let value = errorInfo?[NSAppleScript.errorRange] as? NSValue {
+                let range = value.rangeValue
+                if range.location != NSNotFound, range.location <= text.length {
+                    let prefix = text.substring(to: range.location)
+                    let line = prefix.components(separatedBy: "\n").count
+                    diagnostic += "Source line: \(line), UTF-16 range: \(range)\n"
+                }
+            }
+            // Generated source contains only synthetic fixture names, not user files.
+            diagnostic += source.components(separatedBy: "\n").enumerated()
+                .map { "\($0.offset + 1): \($0.element)" }.joined(separator: "\n") + "\n"
+            FileHandle.standardError.write(Data(diagnostic.utf8))
+            return false
+        }
+        print("AppleScript compile PASS [\(name)]")
+        return true
+    }
+
     @MainActor
     private static func testFileOrganizationCore() {
         let malformed = FinderDesktopEntry(name: "malformed", position: [1])
@@ -2177,19 +2228,7 @@ enum DesktopZonesSelfTest {
         require(FileMembershipSnapshot.unambiguousNames(["report.pdf", "notes.pdf"]), "distinct Finder names")
         let tooLarge = FinderDesktopEntry(name: "overflow", position: [Int.max, 0])
         require(!tooLarge.hasValidPosition, "coordinates outside Finder integer range rejected")
-        var scanCompileError: NSDictionary?
-        let scanCompiles = NSAppleScript(source: FinderMembershipService.scanScript)?
-            .compileAndReturnError(&scanCompileError) == true
-        require(scanCompiles, "Finder membership scan compiles")
-        var selectionCompileError: NSDictionary?
-        let selectionCompiles = NSAppleScript(source: FinderMembershipService.scanScriptWithSelection)?
-            .compileAndReturnError(&selectionCompileError) == true
-        require(selectionCompiles, "Finder selection scan compiles")
-        var completionCompileError: NSDictionary?
         let completionScript = FinderMembershipService.scanScriptForDragCompletion
-        let completionCompiles = NSAppleScript(source: completionScript)?
-            .compileAndReturnError(&completionCompileError) == true
-        require(completionCompiles, "bounded native drag completion scan compiles")
         require(completionScript.contains("set bulkData to") &&
             completionScript.contains("with timeout of 1 second") &&
             !completionScript.contains("get selection") && !completionScript.contains("set desktop position"),
@@ -2333,10 +2372,8 @@ enum DesktopZonesSelfTest {
                 < applyScript.range(of: "set desktop position")!.lowerBound,
             "arrangement preflight runs before the first position write"
         )
-        var applyCompileError: NSDictionary?
-        let applyCompiles = NSAppleScript(source: applyScript)?
-            .compileAndReturnError(&applyCompileError) == true
-        require(applyCompiles, "arrangement Apply and rollback script compiles")
+        require(checkAppleScriptCompilation(applyScript, name: "multi-item arrangement"),
+            "multi-item arrangement script compiles")
         require(FileArrangementExecutor.quote("a\\b\"c") == "\"a\\\\b\\\"c\"", "Finder item name escaping")
         require(!PersistentMembershipStore.isSafeName("a\nb"), "control-character name rejected for Finder writes")
 
