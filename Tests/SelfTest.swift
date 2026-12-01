@@ -2340,6 +2340,14 @@ enum DesktopZonesSelfTest {
             topology: reversibleTopology, checkTargetOverlap: true).contains(where: {
                 $0.contains("Original position is near an unrelated icon")
             }), "new arrangement refuses a source footprint already blocked for Undo")
+        let sourcePreviewZone = Zone(id: "source-preview", x: 350, y: 300, width: 300, height: 300,
+            borderRadius: 16, opacity: 0.16)
+        let sourcePreview = FileArrangementPlanner.plan(FileMembershipSnapshot(finderItemCount: 2,
+            memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: sourcePreviewZone), items: [sourceObservation[0]])],
+            outsideItems: [sourceObservation[1]], failures: [], iconMetrics: .baseline))
+        require(sourcePreview.moves.isEmpty && sourcePreview.warnings.contains(where: {
+            $0.contains("Original position is near an unrelated icon")
+        }), "preview and executor agree on blocked Undo source clearance")
         let observed = undoItems.map {
             FinderDesktopEntry(name: $0.name, position: $0.targetPosition)
         }

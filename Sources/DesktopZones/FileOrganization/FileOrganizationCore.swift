@@ -1061,6 +1061,11 @@ enum FileArrangementPlanner {
             if outsideIndex.overlaps(move.targetPosition) {
                 warnings.append("Target is near an unrelated icon: \(move.name)")
             }
+            // Match the executor's reversibility guard at preview time,
+            // rather than offering a plan that cannot pass initial preflight.
+            if move.originalPosition != move.targetPosition, outsideIndex.overlaps(move.originalPosition) {
+                warnings.append("Original position is near an unrelated icon: \(move.name)")
+            }
             if conflictingTargets.contains(move.name) {
                 warnings.append("Planned icon footprints overlap: \(move.name)")
             }
