@@ -4,14 +4,14 @@ Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050
 
 ## Acceptance counters
 
-- Complete final repository-wide audits: 0 (first pass in progress; not counted).
+- Complete final repository-wide audits: 1 (non-clean).
 - Consecutive clean full audits: 0.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
 - No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for both source commits below. The branch contains no workflow files.
 
-## Pass 1 — in progress, non-clean
+## Pass 1 — completed, non-clean
 
-Inventory obtained from recursive Git tree (63 tracked files, not truncated). Reviewed the production paths, upstream window/appearance/lifecycle/storage code, organization, recovery, scripts, and test source (including the full self-test). Localization catalog and direct literal call sites in 40 other Swift production files have now been cross-checked (194 keys; no duplicate keys or absent literal keys). Historical/current status and native validation documentation reviewed; upstream guide/release claims now explicitly marked historical. Reviewed the modified AppDelegate lifecycle/CLI paths at the post-fix revision. Restored a separate directory-stamp retarget regression alongside the repeated-start regression. No full pass credited until the final per-file recheck is recorded; no clean pass credited. Direct clone unavailable because the execution environment cannot resolve github.com; GitHub API source reads used instead. No assertion of successful compilation or tests.
+Inventory obtained from recursive Git tree (63 tracked files, not truncated). Reviewed the production paths, upstream window/appearance/lifecycle/storage code, organization, recovery, scripts, and test source (including the full self-test). Localization catalog and direct literal call sites in 40 other Swift production files have now been cross-checked (194 keys; no duplicate keys or absent literal keys). Historical/current status and native validation documentation reviewed; upstream guide/release claims now explicitly marked historical. Reviewed the modified AppDelegate lifecycle/CLI paths at the post-fix revision. Restored a separate directory-stamp retarget regression alongside the repeated-start regression. Final Swift patches for all three source/test-changing commits were retrieved from GitHub and inspected after publication, including verification of the observer cleanup method and restored independent watcher test. Final inspected revision: 395c576a97fc42bee1c460a8a3919ec5c4ab8492. The pass covers the complete original inventory, with the added audit ledger and changed files rechecked. One full static pass is credited; it is non-clean due to the findings above. Native SDK/behavior remains unverified. Direct clone unavailable because the execution environment cannot resolve github.com; GitHub API source reads used instead. No assertion of successful compilation or tests.
 
 | Finding | Resolution |
 |---|---|
@@ -93,4 +93,4 @@ scripts/verify-release.sh
 
 ## Next steps
 
-Finish pass 1 by verifying the exact post-fix source diff and recording any outstanding per-file checks. Record exact checked revision and remaining native-only limitations. Then regenerate inventory and perform independent full passes 2 and 3, prioritizing concurrency/recovery and upstream/API/regression concerns respectively; reset the clean streak whenever material defects are found or production changes made. Continue until two consecutive clean full passes, minimum three full passes. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
+Regenerate inventory and perform independent full passes 2 and 3, prioritizing concurrency/recovery and upstream/API/regression concerns respectively; reset the clean streak whenever material defects are found or production changes made. Continue until two consecutive clean full passes, minimum three full passes. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
