@@ -40,3 +40,14 @@ enum ManualCommandPolicy {
         captured == current && allowed
     }
 }
+
+/// Automatic profile restore is independent of the optional Finder feature.
+/// Use one predicate both when scheduling and when actually restoring.
+enum AutomaticProfilePolicy {
+    static func canRestore(manualAllowed: Bool, locked: Bool, sessionVisible: Bool,
+                           finderBusy: Bool?, recoveryPending: Bool?,
+                           quickHidden: Bool, dragTracking: Bool) -> Bool {
+        manualAllowed && locked && sessionVisible && finderBusy != true &&
+            recoveryPending != true && !quickHidden && !dragTracking
+    }
+}

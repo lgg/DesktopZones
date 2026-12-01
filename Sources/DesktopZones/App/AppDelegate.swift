@@ -123,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Preserve a user's independent panel-only toggle.
             overlayCoordinator?.setDesktopCovered(hidden)
             menuBarManager?.update(quickHidden: hidden)
+            if !hidden { self?.reconsiderAutomaticProfile() }
         }
         self.quickHide = quickHide
         quickHide.restoreGesturePreference()
@@ -213,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleMultiDisplayFinder() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         let generation = dropGeneration
@@ -232,6 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func organizationZones(showAlert: Bool = true) -> [Zone]? {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand else { return nil }
         cancelDeferredOrganization()
         quickHide?.restore()
@@ -250,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleQuickHide() {
+        defer { reconsiderAutomaticProfile() }
         guard let quickHide else { return }
         // A rejected hotkey/menu invocation must not open a modal while
         // another Finder transaction is draining. Restoration stays available.
@@ -277,6 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleQuickHideHotKey() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.cancelEditInteractions()
@@ -296,6 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleQuickHideGesture() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.cancelEditInteractions()
@@ -341,6 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func resetLayout() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand, fileOrganizationController?.isBusy != true,
               fileOrganizationController?.hasPendingRecovery != true else { return }
         cancelDeferredOrganization()
@@ -368,6 +375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func saveLayoutProfile() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
         cancelDeferredOrganization()
@@ -399,6 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func restoreLayoutProfile() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
         cancelDeferredOrganization()
@@ -457,15 +466,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenuState()
     }
 
+    private var automaticProfileContextAvailable: Bool {
+        autoProfilesEnabled && AutomaticProfilePolicy.canRestore(
+            manualAllowed: canStartManualCommand, locked: overlayCoordinator?.mode == .locked,
+            sessionVisible: overlayCoordinator?.isSessionVisible == true,
+            finderBusy: fileOrganizationController?.isBusy,
+            recoveryPending: fileOrganizationController?.hasPendingRecovery,
+            quickHidden: quickHide?.isHidden == true, dragTracking: dragObserver.isTracking)
+    }
+
+    private func reconsiderAutomaticProfile() {
+        guard automaticProfileContextAvailable,
+              let topology = DisplayIdentity.topology, topology != lastTopology else { return }
+        scheduleOverlayRefresh(after: 0.25)
+    }
+
     private func handleTopologyChange() {
         guard let topology = DisplayIdentity.topology else { return }
         guard autoProfilesEnabled else { lastTopology = topology; return }
-        guard topology != lastTopology, canStartManualCommand,
+        guard topology != lastTopology, automaticProfileContextAvailable,
               overlayCoordinator?.matchesTopology(topology) == true,
-              overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
-              fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
-              quickHide?.isHidden != true, NSApp.modalWindow == nil,
-              !dropQueued, !dragObserver.isTracking,
               let store else { return }
         cancelDeferredOrganization()
         do {
@@ -487,6 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func exportLayout() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand, let store else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.cancelEditInteractions()
@@ -500,6 +521,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func importLayout() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand, fileOrganizationController?.isBusy != true,
               fileOrganizationController?.hasPendingRecovery != true else { return }
         cancelDeferredOrganization()
@@ -536,6 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Manual journal review only. Never write a Finder or WindowManager
     /// preference from this path, even if the hidden endpoint matches.
     @objc func reviewNativeHideJournal() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
@@ -592,6 +615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showDiagnostics() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
@@ -674,12 +698,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         result.informativeText = "AX role: \(hit.role)\nAX subrole: \(hit.subrole ?? "none")\nDesktop ancestor: \(hit.desktopAncestor)\nDesktop layer: \(hit.verifiedDesktopLayer)\nOrdinary window: \(hit.ordinaryWindowAncestor)\nAccepted empty desktop: \(hit.isEmptyDesktop)"
                     } else { result.informativeText = "No identifiable Finder accessibility element." }
                     result.runModal()
+                    self.reconsiderAutomaticProfile()
                 }
             }
         }
     }
 
     @objc func showGeneralSettings() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
@@ -782,6 +808,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleFileOrganization() {
+        defer { reconsiderAutomaticProfile() }
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         let generation = dropGeneration
@@ -814,6 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleNativeDragTracking() {
+        defer { reconsiderAutomaticProfile() }
         if dragObserver.enabled {
             dragObserver.stop()
             refreshMenuState()
@@ -875,6 +903,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleAutoOrganization() {
+        defer { reconsiderAutomaticProfile() }
         if desktopWatcher.running {
             desktopWatcher.stop()
             // Stopping the watcher revokes automatic work only. An explicit
@@ -1093,7 +1122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSLog("Desktop Zones login item update failed: %@", error.localizedDescription)
                 }
             }
-            self.refreshMenuState()
+            self.organizationActivityChanged()
         }
     }
 
@@ -1253,14 +1282,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func organizationActivityChanged() {
         refreshMenuState()
         scheduleQueuedDropIfIdle()
-        // A display change may arrive while a reader is draining. Do not
-        // restore a profile during a still-active native drag gesture.
-        if fileOrganizationController?.isBusy != true,
-           fileOrganizationController?.hasPendingRecovery != true,
-           !loginItemManager.isUpdating, !dragObserver.isTracking, !dropQueued, autoProfilesEnabled,
-           let topology = DisplayIdentity.topology, topology != lastTopology {
-            scheduleOverlayRefresh(after: 0.25)
-        }
+        // A display change may arrive while a reader is draining. Recheck
+        // the same admission policy on idle, including without Finder support.
+        reconsiderAutomaticProfile()
     }
 
     private func refreshMenuState() {

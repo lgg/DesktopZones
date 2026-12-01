@@ -42,6 +42,25 @@ enum DesktopZonesSelfTest {
         require(!ManualCommandPolicy.consentStillCurrent(captured: 5, current: 6, allowed: true) &&
             !ManualCommandPolicy.consentStillCurrent(captured: 5, current: 5, allowed: false),
             "stale or conflicting consent cannot authorize an action")
+        for busy: Bool? in [nil, false, true] {
+            for pending: Bool? in [nil, false, true] {
+                for manual in [false, true] {
+                    for locked in [false, true] {
+                        for visible in [false, true] {
+                            for hidden in [false, true] {
+                                for tracking in [false, true] {
+                                    require(AutomaticProfilePolicy.canRestore(manualAllowed: manual, locked: locked,
+                                        sessionVisible: visible, finderBusy: busy, recoveryPending: pending,
+                                        quickHidden: hidden, dragTracking: tracking) ==
+                                        (manual && locked && visible && busy != true && pending != true && !hidden && !tracking),
+                                        "automatic profiles reject conflicting context, including optional Finder controller")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         require(TerminationSafetyPolicy.decision(modal: true, updatingLogin: false, activeFinder: false) == .waitForModal,
             "system Quit cannot bypass a modal operation")
         require(TerminationSafetyPolicy.decision(modal: false, updatingLogin: true, activeFinder: true) == .waitForLogin,

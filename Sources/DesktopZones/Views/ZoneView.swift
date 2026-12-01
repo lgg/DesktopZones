@@ -164,9 +164,9 @@ final class ZoneView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard dragStartPoint != nil else { return }
-        dragStartPoint = nil
-        dragStartZone = nil
-        onOperationEnded?()
+        let admitted = editing && canInteract?(zone.id) == true
+        cancelInteraction()
+        if admitted { onOperationEnded?() }
     }
 
     private func configureSubviews() {
@@ -228,9 +228,9 @@ final class ZoneView: NSView {
         }
         resizeHandle.onEnd = { [weak self] in
             guard let self, self.resizeStartPoint != nil else { return }
-            self.resizeStartPoint = nil
-            self.resizeStartZone = nil
-            self.onOperationEnded?()
+            let admitted = self.editing && self.canInteract?(self.zone.id) == true
+            self.cancelInteraction()
+            if admitted { self.onOperationEnded?() }
         }
         addSubview(resizeHandle)
     }
