@@ -1,13 +1,13 @@
 # Final static audit ledger — 2026-12-01
 
-Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 2010f039c52a4ce96c0a21b71a4abc19feed3475.
+Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 5f0026199b6a00cdc6cd58c62c70d74cd5094c5e.
 
 ## Acceptance counters
 
-- Complete final repository-wide audits: 6 (all non-clean).
+- Complete final repository-wide audits: 7 (all non-clean).
 - Consecutive clean full audits: 0.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
-- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for the four source-changing commits in Pass 6. The branch contains no workflow files.
+- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for the three source-changing commits in Pass 7. The branch contains no workflow files.
 
 ## Pass 1 — completed, non-clean
 
@@ -157,7 +157,7 @@ Pinned starting revision: `c0b6afb7b7e5d32d0c4b7742e167d84695beb3c1`. Fresh untr
 
 Reviewed repository-wide production components (including upstream), with targeted inspection of all changed patches, lifecycle and operation authorization, coordinate/identity evidence, persistence and recovery, editor/rendering and native-hide boundaries. Retrieved all 64 tracked files at the pinned baseline/final source revisions; checked literal localization references across all 41 production Swift files (194 translation keys, no duplicate keys or absent literal keys), all 36 menu selector names, 26 named self-test entry points and 23 existing harness source paths. Historical documentation and the test harness were cross-checked at component/claim and relevant fixture level, not exhaustively reread line by line. No SDK or runtime validation. Final source revision: `2010f039c52a4ce96c0a21b71a4abc19feed3475`. Actions runs API: zero for each of the four source commits; no workflow files. Six non-clean passes, zero consecutive clean passes; an independent clean pass is not credited. Native Quick Hide remains blocked on real macOS evidence, without adding speculative native writes.
 
-## Pass 7 — in progress (non-clean), 2026-12-01
+## Pass 7 — completed (non-clean), 2026-12-01
 
 Pinned starting revision: `5eb5608fd16975d878ac029f43ddc6ce01b1ccfa`. Fresh untruncated inventory: 64 tracked files, no workflows. Read AGENTS, ROADMAP and issue #1 before auditing. Independently traced callback ownership and the previous command-admission changes.
 
@@ -168,3 +168,5 @@ Pinned starting revision: `5eb5608fd16975d878ac029f43ddc6ce01b1ccfa`. Fresh untr
 - Topology changes arriving during a manual modal or hidden desktop could be consumed by the delayed refresh while automatic restore was blocked, then never reconsidered on dismissal/restoration. Reuse one automatic-profile admission policy for scheduling and actual restore; reconsider on manual-dialog completion, Quick Hide restore and login completion. No polling added. The optional-controller case is included in a 288-case pure policy source truth table. Recheck editor admission on mouse-up as well as start/continuation, so a late release cannot flush during a conflicting operation. No test execution.
 
 - Rechecking the new deferred restore path revealed a precedence conflict: an explicit successful profile restore, import or reset must not be immediately overwritten by the deferred automatic profile for the same topology. Mark only a successfully applied explicit layout change as handled, with the live rendered topology still matching. Cancelled or failed changes do not consume the automatic restore. Added frozen acceptance scenarios; simplified optional-flag fixture declarations for unambiguous Swift source syntax.
+
+Rechecked all 64 tracked files at the final source revision with matching Git blob identities, compared the tracked path set against main (including original upstream components), and inspected admission/callback ownership, Finder transaction and recovery paths, native drag, rendering, state storage and packaging safety. Cross-checked the 194 literal localization keys against all 41 production Swift files, all 36 menu selectors, 26 named self-test entry points and 23 harness source paths. Checked direct system-preference mutation and file-mutation call sites; production filesystem mutation remains confined to app-owned state and the managed login plist. No native preference setter or Finder relaunch was introduced. The new truth-table fixture has 288 combinations, not executed. This is repository-wide component and source-consistency review with targeted detailed tracing; not a new exhaustive line-by-line reread of the full historical documentation and all test cases, nor a Swift SDK/runtime verification. Final inspected source revision: `5f0026199b6a00cdc6cd58c62c70d74cd5094c5e`. Zero Actions runs for all three source-changing commits. Seven non-clean passes; clean streak zero. The native hide hardware gate is unchanged. The next independent review starts at this baseline.
