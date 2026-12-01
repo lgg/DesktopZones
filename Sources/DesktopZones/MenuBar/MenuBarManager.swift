@@ -13,6 +13,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let hotKeyItem: NSMenuItem
     private let displayMenu = NSMenu(title: L10n.text("Add Zone on Display"))
     private var displaySignature: [(id: String, name: String)] = []
+    private var manualItems: [NSMenuItem] = []
     private weak var menuTarget: AnyObject?
     private let fileOrganizationToggleItem: NSMenuItem?
     private let typeGroupingItem: NSMenuItem?
@@ -147,12 +148,14 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         let displayRoot = NSMenuItem(title: L10n.text("Add Zone on Display"), action: nil, keyEquivalent: "")
         displayRoot.submenu = displayMenu
         menu.addItem(displayRoot)
+        manualItems = [gestureItem, hotKeyItem, addItem, displayRoot]
 
         for (title, action) in [(L10n.text("Export Layout…"), #selector(AppDelegate.exportLayout)),
                                 (L10n.text("Import Layout…"), #selector(AppDelegate.importLayout))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = target
             menu.addItem(item)
+            manualItems.append(item)
         }
 
         for (title, action) in [(L10n.text("Save Layout Profile…"), #selector(AppDelegate.saveLayoutProfile)),
@@ -160,6 +163,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = target
             menu.addItem(item)
+            manualItems.append(item)
         }
         let autoProfiles = NSMenuItem(title: L10n.text("Automatic Profiles (This Session)"), action: #selector(AppDelegate.toggleAutomaticProfiles), keyEquivalent: "")
         autoProfiles.target = target
@@ -198,6 +202,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         refreshWallpaperItem.target = target
         refreshWallpaperItem.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(refreshWallpaperItem)
+        manualItems.append(contentsOf: [autoProfiles, resetItem, appearanceItem, general, diagnostics, refreshWallpaperItem])
 
         if let fileOrganizationToggleItem,
            let typeGroupingItem,
@@ -331,6 +336,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         lockItem.title = mode == .locked && hasPendingResizeReflow
             ? L10n.text("Reflow Icons") : L10n.text("Lock Layout")
         multiFinderItem?.isEnabled = manualAllowed
+        for item in manualItems { item.isEnabled = manualAllowed }
         cancelOperationItem?.isHidden = !active
         cancelOperationItem?.isEnabled = active && !cancelling
         cancelOperationItem?.title = cancelling
@@ -338,7 +344,14 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             : L10n.text("Cancel Finder Operation")
         cancelOperationItem?.toolTip = L10n.text("Cancellation discards the result; an already sent AppleEvent must finish. A published recovery journal is preserved.")
         fileOrganizationToggleItem?.isEnabled = manualAllowed
-        if active {
+        if !manualAllowed {
+            // Other update methods restore feature-specific eligibility on
+            // the next refresh. Leave running watchers available to stop.
+            loginItem.isEnabled = false
+            recoveryItem?.isEnabled = false
+            archiveRecoveryItem?.isEnabled = false
+            if autoRulesItem?.state != .on { autoRulesItem?.isEnabled = false }
+            if dragTrackingItem?.state != .on { dragTrackingItem?.isEnabled = false }
             typeGroupingItem?.isEnabled = false
             fileMembershipItem?.isEnabled = false
             resizeReflowItem?.isEnabled = false

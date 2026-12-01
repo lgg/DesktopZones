@@ -715,7 +715,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         general.lockedDropTargets = drops.state == .on
         general.fallback = fallback.state == .on ? .solid : .refuse
         quickHide?.fallback = general.fallback
-        if (gesture.state == .on) != (quickHide?.gestureEnabled == true) { toggleQuickHideGesture() }
+        // Complete the admitted settings change before opening any warning
+        // dialog. A nested modal must not leave later settings writes waiting
+        // on a potentially obsolete session.
+        var notices: [NSAlert] = []
         let selected = QuickHideShortcut.allCases[shortcut.indexOfSelectedItem]
         if selected != general.shortcut || (hotkey.state == .on) != quickHotKey.enabled {
             let previous = general.shortcut
@@ -738,7 +741,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 warning.informativeText = restored
                     ? L10n.text("The previous shortcut remains active.")
                     : L10n.text("The shortcut may already be used by another app. Menu and double-click controls remain available.")
-                warning.runModal()
+                notices.append(warning)
             }
         }
         let selectedLanguage = AppLanguage.allCases[language.indexOfSelectedItem]
@@ -746,9 +749,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             general.language = selectedLanguage
             let restart = NSAlert()
             restart.messageText = "Restart Desktop Zones to apply language / Перезапусти Desktop Zones для смены языка"
-            restart.runModal()
+            notices.append(restart)
+        }
+        if (gesture.state == .on) != (quickHide?.gestureEnabled == true) {
+            let requested = gesture.state == .on
+            quickHide?.toggleGesture()
+            if requested, quickHide?.gestureEnabled != true {
+                let warning = NSAlert()
+                warning.messageText = L10n.text("Grant Accessibility access and enable again.")
+                notices.append(warning)
+            }
         }
         refreshMenuState()
+        for notice in notices {
+            guard manualConsentIsCurrent(generation) else { break }
+            notice.runModal()
+        }
     }
 
     @objc func showAppearance() {
