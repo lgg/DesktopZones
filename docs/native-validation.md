@@ -153,3 +153,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 - Resize matrix CLI: original layout must plan every captured member; missing/unverified/changed icon metrics and a blocked original must exit nonzero. Resized variants may report safe zero-write blocks, never partial plans.
 - While an organization transaction is active or recovery is pending, invoke Add Zone / Add Zone on Display through an already-open menu: no mutation or cancellation of the active transaction.
+
+- Optimized Release entrypoint: after launch, verify the status item, overlay, hotkey, lifecycle notifications, and the single-instance lock remain owned throughout the event loop. Confirm a second invocation cannot initialize another menu or replace the lock. This is a manual native validation item, not an executed test.

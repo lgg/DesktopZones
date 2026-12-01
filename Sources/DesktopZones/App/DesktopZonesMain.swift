@@ -7,6 +7,11 @@ enum DesktopZonesMain {
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate
-        application.run()
+        // NSApplication.delegate is weak. Keep the owner of the menu,
+        // overlays, monitors and single-instance lock alive for the entire
+        // run loop, even when optimized ARC shortens local lifetimes.
+        withExtendedLifetime(delegate) {
+            application.run()
+        }
     }
 }
