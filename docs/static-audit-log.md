@@ -1,10 +1,10 @@
 # Final static audit ledger — 2026-12-01
 
-Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: de6c54e1f302ea9d5735cd38541b4950c24fc9f5.
+Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: e888ea0a7af4008ae7da8704cb2261a651cf4490.
 
 ## Acceptance counters
 
-- Complete final repository-wide audits: 1 (non-clean).
+- Complete final repository-wide audits: 2 (both non-clean).
 - Consecutive clean full audits: 0.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
 - No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for both source commits below. The branch contains no workflow files.
@@ -95,11 +95,13 @@ scripts/verify-release.sh
 
 Regenerate inventory and perform independent full passes 2 and 3, prioritizing concurrency/recovery and upstream/API/regression concerns respectively; reset the clean streak whenever material defects are found or production changes made. Continue until two consecutive clean full passes, minimum three full passes. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
 
-## Pass 2 — in progress (non-clean), 2026-12-01
+## Pass 2 — completed (non-clean), 2026-12-01
 
-Pinned starting revision: ce43073ff745ae14a5700531acc66480690dbfed. Fresh recursive tree: 64 tracked files, not truncated, no workflow files. Inventory is the full Pass 1 list plus `docs/static-audit-log.md`; no other path changes. Priority: lifecycle cancellation, transaction recovery, persistent state and cross-component interactions. No pass credit until every component has been reviewed independently.
+Pinned starting revision: ce43073ff745ae14a5700531acc66480690dbfed. Fresh recursive tree: 64 tracked files, not truncated, no workflow files. Inventory is the full Pass 1 list plus `docs/static-audit-log.md`; no other path changes. Priority: lifecycle cancellation, transaction recovery, persistent state and cross-component interactions. Independently reviewed the complete inventory, including full self-test source, packaging and read-only probe, localization, upstream/historical docs and current acceptance checklist. Reviewed post-change watcher and resize classification against the caller lifecycle and fixtures. Final inspected source revision: e888ea0a7af4008ae7da8704cb2261a651cf4490. The pass is non-clean; clean streak remains zero. Direct clone still unavailable (DNS), so immutable-revision GitHub source reads were used. No SDK or runtime verification.
 
 - Found a queued automatic-organization authorization gap: `cancelPending` cancelled debounce work but did not invalidate a previously captured `Stamp` once the callback had already scheduled its Task. When a manual/modal action or lifecycle change ended with the same geometry and entry set, stale authorization could survive. Bind stamps to the existing debounce/cancellation generation; add a source regression that cancels without changing the directory, and retain the independent entry-change check. No CI/build/test.
 
 - Resize matrix acceptance previously returned success when *every* variant (including Original) was safely blocked, including unverified Finder geometry. Require valid capture/observed metrics, unchanged metrics between scans, and a complete Original plan; only resized variants may report safe zero-write blocks. Add source-only outcome regressions.
 - Reject Add Zone menu actions before cancelling deferred operations when an active Finder operation, recovery, modal, queued drop or inactive session prevents adding. A rejected add must not invalidate an unrelated transaction.
+
+Next: independent Pass 3, prioritize cross-file/API and upstream regressions, then repeat whole-repository passes until two consecutive clean passes. The native-hide hardware blocker is unchanged.

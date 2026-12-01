@@ -251,3 +251,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Finder transaction evidence and publication regressions
 - Coordinate-changing Apply requires explicit verified preview metrics rather than accepting a diagnostic-only estimated default. Recovery requires exact direct-object URLs for every journal item before and after the operation, including already-restored endpoints. Postflight rejects folded-name ambiguity, malformed targets and changed Finder object kind/extension/URL even when positions match. Added temporary-file regression source exercising late cancellation before initial group publication and replacement of prior group bytes. No test execution.
+
+### Final static audit pass 2 (non-clean)
+- Invalidate already-dispatched auto-organization authorization on cancellation, not only pending debounce work. Require verified and unchanged Finder geometry in resize matrix acceptance and a successful Original plan; block partial plans. Reject Add Zone commands before they cancel an unrelated active transaction. Source assertions added, not executed. See the [audit ledger](static-audit-log.md) for counts and pinned revisions.
