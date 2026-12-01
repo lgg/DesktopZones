@@ -371,6 +371,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let notice = NSAlert()
             notice.messageText = error
             notice.runModal()
+        } else if store?.zones != layoutBaseline {
+            markExplicitLayoutChange(for: topology)
         }
     }
 
@@ -446,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 overlayCoordinator?.cancelEditInteractions()
                 try store.restoreProfile(profile, topology: topology)
                 overlayCoordinator?.refreshScreen()
+                markExplicitLayoutChange(for: topology)
             } else if choice == .alertThirdButtonReturn {
                 let confirm = NSAlert()
                 confirm.messageText = L10n.text("Remove saved profile?")
@@ -473,6 +476,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             finderBusy: fileOrganizationController?.isBusy,
             recoveryPending: fileOrganizationController?.hasPendingRecovery,
             quickHidden: quickHide?.isHidden == true, dragTracking: dragObserver.isTracking)
+    }
+
+    /// A successful explicit reset/import/profile restore takes precedence
+    /// over a deferred automatic restore for that same display topology.
+    private func markExplicitLayoutChange(for topology: LayoutTopology?) {
+        guard let topology, DisplayIdentity.topology == topology,
+              overlayCoordinator?.matchesTopology(topology) == true else { return }
+        lastTopology = topology
     }
 
     private func reconsiderAutomaticProfile() {
@@ -552,6 +563,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             try store.importLayout(from: url, expected: input)
             overlayCoordinator?.refreshScreen()
+            markExplicitLayoutChange(for: topology)
         } catch { NSAlert(error: error).runModal() }
     }
 

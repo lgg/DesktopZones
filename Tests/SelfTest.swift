@@ -42,8 +42,9 @@ enum DesktopZonesSelfTest {
         require(!ManualCommandPolicy.consentStillCurrent(captured: 5, current: 6, allowed: true) &&
             !ManualCommandPolicy.consentStillCurrent(captured: 5, current: 5, allowed: false),
             "stale or conflicting consent cannot authorize an action")
-        for busy: Bool? in [nil, false, true] {
-            for pending: Bool? in [nil, false, true] {
+        let optionalFlags: [Bool?] = [nil, false, true]
+        for busy in optionalFlags {
+            for pending in optionalFlags {
                 for manual in [false, true] {
                     for locked in [false, true] {
                         for visible in [false, true] {
