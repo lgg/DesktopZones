@@ -189,7 +189,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // Multi-display coordinates are implemented but deliberately opt-in.
     private func currentOrganizationZones() -> [Zone]? {
         guard visibility.visible, overlayCoordinator?.isSessionVisible == true,
-              let topology = DisplayIdentity.topology, let store, !store.writesBlocked,
+              let topology = DisplayIdentity.topology, overlayCoordinator?.matchesTopology(topology) == true,
+              let store, !store.writesBlocked,
               topology.screens.count == 1 || multiDisplayFinderEnabled else { return nil }
         let zones = topology.screens.flatMap { store.zones(on: $0.id) }
         return FinderCoordinateMapper.map(zones: zones, topology: topology)
@@ -1022,7 +1023,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if !isFinder { self.dragObserver.cancelPending() }
-                    if !isFinder && !isOwnApp { self.quickHide?.cancelGestures() }
+                    if !isFinder && !isOwnApp {
+                        self.quickHide?.cancelGestures()
+                        self.overlayCoordinator?.cancelCollapsedGestures()
+                    }
                 }
             }
         )

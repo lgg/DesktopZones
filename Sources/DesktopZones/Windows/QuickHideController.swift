@@ -68,8 +68,9 @@ final class QuickHideController {
         lastFailure = nil
         if isHidden { restore(); return true }
         guard canHide?() == true else { lastFailure = .unavailable; return false }
-        guard let baseline = DisplayIdentity.topology else { lastFailure = .displayChanged; return false }
-        let screens = NSScreen.screens
+        guard let displaySnapshot = DisplayIdentity.capture() else { lastFailure = .displayChanged; return false }
+        let baseline = displaySnapshot.topology
+        let screens = displaySnapshot.screens
         guard !screens.isEmpty else { lastFailure = .displayChanged; return false }
         let sizes = screens.map { CGSize(width: $0.frame.width * $0.backingScaleFactor,
             height: $0.frame.height * $0.backingScaleFactor) }

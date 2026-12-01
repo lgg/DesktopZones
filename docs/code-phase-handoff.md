@@ -70,3 +70,6 @@ Added icon-ancestry exclusion for empty desktop gestures, AX cycle detection, a 
 
 ### Exact recovery follow-up
 Fixed recovery of byte-distinct but semantically equal Undo endpoints, unified checked archival, and validated both group-transition endpoints. Added interruption and archival regression sources. No build/test execution; native validation and full final audits remain open.
+
+### Display and retired-view follow-up
+Used one screen snapshot with final topology verification, prevented Finder organization against an outdated presentation, and bound editor/drop/collapsed actions to their live views. Hardened collapsed-title gesture handling. Native AppKit validation remains outstanding; no build/test execution.

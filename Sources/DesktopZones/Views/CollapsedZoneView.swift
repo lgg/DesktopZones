@@ -53,14 +53,18 @@ final class CollapsedZoneView: NSView {
                 .foregroundColor: NSColor.labelColor, .paragraphStyle: style])
     }
 
+    func resetGesture() { gesture.reset() }
+
     private func eligible(_ event: NSEvent) -> Bool {
         let local = convert(event.locationInWindow, from: nil)
         return bounds.contains(local) && local.y <= 32 &&
+            QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) &&
             event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty
     }
 
     override func mouseDown(with event: NSEvent) {
-        gesture.down(count: event.clickCount, point: event.locationInWindow, eligible: eligible(event),
+        gesture.down(count: event.clickCount, point: event.locationInWindow,
+            eligible: NSEvent.pressedMouseButtons == 1 && eligible(event),
             timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
     }
 
@@ -70,7 +74,7 @@ final class CollapsedZoneView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         if gesture.up(count: event.clickCount, point: event.locationInWindow,
-            eligible: eligible(event), timestamp: event.timestamp) { _ = onExpand?() }
+            eligible: NSEvent.pressedMouseButtons == 0 && eligible(event), timestamp: event.timestamp) { _ = onExpand?() }
     }
 
     override func accessibilityPerformPress() -> Bool {

@@ -26,6 +26,10 @@ final class OverlayCoordinator {
     private var desktopCovered = false
     private var sessionVisible = true
     var isSessionVisible: Bool { sessionVisible }
+
+    func matchesTopology(_ topology: LayoutTopology) -> Bool {
+        renderedTopology == topology && Set(displays.keys) == topology.displayIDs
+    }
     private var appearance: AppearanceSettings
 
     var onModeChanged: ((LayoutMode) -> Void)?
@@ -78,14 +82,17 @@ final class OverlayCoordinator {
     }
 
     func addZone() {
-        guard sessionVisible, canMutateLayout?() != false, store.confirmDiskBaseline() else { return }
-        guard let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen) else { return }
+        guard sessionVisible, canMutateLayout?() != false, store.confirmDiskBaseline(),
+              let topology = DisplayIdentity.topology, matchesTopology(topology),
+              let screen = DisplayIdentity.pointerScreen, let id = DisplayIdentity.id(for: screen),
+              displays[id] != nil else { return }
         store.addZone(on: id)
         render()
     }
 
     func addZone(on displayID: String) {
-        guard sessionVisible, canMutateLayout?() != false, store.confirmDiskBaseline(), displays[displayID] != nil else { return }
+        guard sessionVisible, canMutateLayout?() != false, store.confirmDiskBaseline(),
+              let topology = DisplayIdentity.topology, matchesTopology(topology), displays[displayID] != nil else { return }
         store.addZone(on: displayID)
         render()
     }
@@ -106,6 +113,11 @@ final class OverlayCoordinator {
 
     func cancelEditInteractions() {
         displays.values.forEach { $0.canvas.cancelInteractions() }
+        cancelCollapsedGestures()
+    }
+
+    func cancelCollapsedGestures() {
+        collapsedWindows.values.forEach { ($0.contentView as? CollapsedZoneView)?.resetGesture() }
     }
 
     func refreshScreen() {
@@ -131,29 +143,36 @@ final class OverlayCoordinator {
         render()
     }
 
+    private func discardDisplayPresentation() {
+        cancelEditInteractions()
+        displays.values.forEach { $0.editor.orderOut(nil) }
+        displays.removeAll()
+        renderedTopology = nil
+        discardLockedPresentation()
+    }
+
     private func syncDisplays(forceWallpaper: Bool = false) {
-        let topology = DisplayIdentity.topology
+        guard let snapshot = DisplayIdentity.capture() else {
+            discardDisplayPresentation()
+            return
+        }
+        let topology = snapshot.topology
         if topology != renderedTopology {
             cancelEditInteractions()
             discardLockedPresentation()
-            renderedTopology = topology
         }
-        guard topology != nil else {
-            displays.values.forEach { $0.editor.orderOut(nil) }
-            displays.removeAll()
-            discardLockedPresentation()
-            return
-        }
-        DisplayIdentity.refresh(store)
         var connected: Set<String> = []
-        let screens = NSScreen.screens
+        let screens = snapshot.screens
         let sizes = screens.map { CGSize(width: $0.frame.width * $0.backingScaleFactor,
             height: $0.frame.height * $0.backingScaleFactor) }
         let snapshotScale = CGFloat(QuickHidePolicy.snapshotScale(sizes: sizes) ?? 0)
         var remainingPixels = 32_000_000
         for screen in screens {
-            guard let id = DisplayIdentity.id(for: screen) else { continue }
-            connected.insert(id)
+            guard let id = DisplayIdentity.id(for: screen),
+                  topology.displayIDs.contains(id), connected.insert(id).inserted else {
+                discardDisplayPresentation()
+                return
+            }
             let source = WallpaperSourceState.read(for: screen)
             if var state = displays[id] {
                 if forceWallpaper || state.frame.size != screen.frame.size || state.backingScale != screen.backingScaleFactor ||
@@ -184,7 +203,7 @@ final class OverlayCoordinator {
                     interactive: true
                 )
                 let canvas = OverlayCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
-                configureEditCallbacks(canvas)
+                configureEditCallbacks(canvas, displayID: id)
                 editor.contentView = canvas
                 var wallpaper = snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil
                 if let loaded = wallpaper {
@@ -201,33 +220,47 @@ final class OverlayCoordinator {
         for id in Array(displays.keys) where !connected.contains(id) {
             displays.removeValue(forKey: id)?.editor.orderOut(nil)
         }
+        // Wallpaper decoding can take time. Do not assign orphan zones or
+        // publish windows for a topology which changed while preparing them.
+        guard connected == topology.displayIDs, DisplayIdentity.topology == topology else {
+            discardDisplayPresentation()
+            return
+        }
+        DisplayIdentity.apply(topology, to: store)
+        renderedTopology = topology
     }
 
-    private func canEdit(_ zone: Zone, verifyDisk: Bool = true) -> Bool {
-        mode == .editing && sessionVisible && !store.writesBlocked &&
+    private func isCurrentCanvas(_ canvas: OverlayCanvasView?, displayID: String, zoneID: String) -> Bool {
+        guard let canvas, displays[displayID]?.canvas === canvas,
+              let topology = DisplayIdentity.topology, matchesTopology(topology),
+              store.zones.contains(where: { $0.id == zoneID && $0.displayID == displayID }) else { return false }
+        return mode == .editing && sessionVisible
+    }
+
+    private func canEdit(_ zone: Zone, canvas: OverlayCanvasView?, displayID: String, verifyDisk: Bool = true) -> Bool {
+        isCurrentCanvas(canvas, displayID: displayID, zoneID: zone.id) && !store.writesBlocked &&
             canMutateLayout?() != false && (!verifyDisk || store.confirmDiskBaseline()) &&
-            store.zones.first(where: { $0.id == zone.id }) == zone &&
-            zone.displayID.map { displays[$0] != nil } == true
+            store.zones.first(where: { $0.id == zone.id }) == zone
     }
 
-    private func configureEditCallbacks(_ canvas: OverlayCanvasView) {
-        canvas.onMove = { [weak self] id, x, y in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, verifyDisk: false) else { return }
+    private func configureEditCallbacks(_ canvas: OverlayCanvasView, displayID: String) {
+        canvas.onMove = { [weak self, weak canvas] id, x, y in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID, verifyDisk: false) else { return }
             self.store.move(id: id, x: x, y: y)
             self.render()
         }
-        canvas.onResize = { [weak self] id, width, height in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, verifyDisk: false) else { return }
+        canvas.onResize = { [weak self, weak canvas] id, width, height in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID, verifyDisk: false) else { return }
             self.store.resize(id: id, width: width, height: height)
             self.render()
         }
-        canvas.onDelete = { [weak self] id in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone) else { return }
+        canvas.onDelete = { [weak self, weak canvas] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             self.store.delete(id: id)
             self.render()
         }
-        canvas.onRename = { [weak self] id in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
+        canvas.onRename = { [weak self, weak canvas] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             let alert = NSAlert()
             alert.messageText = L10n.text("Name Zone")
             let input = NSTextField(string: zone.name ?? "")
@@ -235,14 +268,14 @@ final class OverlayCoordinator {
             alert.accessoryView = input
             alert.addButton(withTitle: L10n.text("Save"))
             alert.addButton(withTitle: L10n.text("Cancel"))
-            if alert.runModal() == .alertFirstButtonReturn, self.canEdit(zone) {
+            if alert.runModal() == .alertFirstButtonReturn, self.canEdit(zone, canvas: canvas, displayID: displayID) {
                 self.store.rename(id: id, name: input.stringValue)
                 self.store.flushSave()
                 self.render()
             }
         }
-        canvas.onTransfer = { [weak self] id in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
+        canvas.onTransfer = { [weak self, weak canvas] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             let candidates: [(id: String, name: String)] = NSScreen.screens.compactMap { screen in
                 guard let display = DisplayIdentity.id(for: screen), display != zone.displayID else { return nil }
                 return (display, screen.localizedName)
@@ -258,15 +291,15 @@ final class OverlayCoordinator {
             alert.addButton(withTitle: L10n.text("Move"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             if alert.runModal() == .alertFirstButtonReturn,
-               self.canEdit(zone), DisplayIdentity.topology?.displayIDs.contains(candidates.indices.contains(choices.indexOfSelectedItem) ? candidates[choices.indexOfSelectedItem].id : "") == true,
+               self.canEdit(zone, canvas: canvas, displayID: displayID), DisplayIdentity.topology?.displayIDs.contains(candidates.indices.contains(choices.indexOfSelectedItem) ? candidates[choices.indexOfSelectedItem].id : "") == true,
                candidates.indices.contains(choices.indexOfSelectedItem),
                self.store.transfer(id: id, to: candidates[choices.indexOfSelectedItem].id) {
                 self.store.flushSave()
                 self.render()
             }
         }
-        canvas.onConfigure = { [weak self] id in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
+        canvas.onConfigure = { [weak self, weak canvas] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             let alert = NSAlert()
             alert.messageText = L10n.text("Zone Settings")
             alert.informativeText = L10n.text("Transparency: blank for global, otherwise 0–100. Extensions: comma-separated, use <folder> for folders and <none> for extensionless files. Exclusions: exact names, comma-separated.")
@@ -286,7 +319,7 @@ final class OverlayCoordinator {
             alert.accessoryView = stack
             alert.addButton(withTitle: L10n.text("Save"))
             alert.addButton(withTitle: L10n.text("Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn, self.canEdit(zone) else { return }
+            guard alert.runModal() == .alertFirstButtonReturn, self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             let raw = transparency.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             let value = raw.isEmpty ? nil : Double(raw)
             guard raw.isEmpty || (value.map { $0.isFinite && (0...100).contains($0) } == true) else {
@@ -307,8 +340,8 @@ final class OverlayCoordinator {
             self.showPersistenceError()
             self.render()
         }
-        canvas.onToggleCollapse = { [weak self] id in
-            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return }
+        canvas.onToggleCollapse = { [weak self, weak canvas] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             if zone.collapsed != true {
                 let alert = NSAlert()
                 alert.messageText = L10n.text("Collapse this zone in Locked Layout?")
@@ -317,14 +350,23 @@ final class OverlayCoordinator {
                 alert.addButton(withTitle: L10n.text("Cancel"))
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
             }
-            guard self.canEdit(zone) else { return }
+            guard self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             self.store.setCollapsed(id: id, collapsed: zone.collapsed != true)
             self.store.flushSave()
             self.render()
         }
-        canvas.onDropFiles = { [weak self] in self?.onDropFiles?($0, $1) ?? false }
-        canvas.canAcceptDrop = { [weak self] in self?.canAcceptDrop?($0, $1) == true }
-        canvas.onOperationEnded = { [weak self] in self?.store.flushSave() }
+        canvas.onDropFiles = { [weak self, weak canvas] id, urls in
+            guard let self, self.isCurrentCanvas(canvas, displayID: displayID, zoneID: id) else { return false }
+            return self.onDropFiles?(id, urls) == true
+        }
+        canvas.canAcceptDrop = { [weak self, weak canvas] id, urls in
+            guard let self, self.isCurrentCanvas(canvas, displayID: displayID, zoneID: id) else { return false }
+            return self.canAcceptDrop?(id, urls) == true
+        }
+        canvas.onOperationEnded = { [weak self, weak canvas] in
+            guard let self, let canvas, self.displays[displayID]?.canvas === canvas else { return }
+            self.store.flushSave()
+        }
     }
 
     private func showPersistenceError() {
@@ -414,10 +456,24 @@ final class OverlayCoordinator {
             view = LockedZoneDropView(frame: NSRect(origin: .zero, size: rect.size), name: name)
             window.contentView = view
         }
-        view.canAccept = { [weak self] in self?.canAcceptDrop?(zone.id, $0) == true }
-        view.onDrop = { [weak self] in self?.onDropFiles?(zone.id, $0) == true }
+        view.canAccept = { [weak self, weak view] urls in
+            guard let self, let view, self.isCurrentLockedDrop(view, zone: zone) else { return false }
+            return self.canAcceptDrop?(zone.id, urls) == true
+        }
+        view.onDrop = { [weak self, weak view] urls in
+            guard let self, let view, self.isCurrentLockedDrop(view, zone: zone) else { return false }
+            return self.onDropFiles?(zone.id, urls) == true
+        }
         dropWindows[zone.id] = window
         if !window.isVisible { window.orderFrontRegardless() }
+    }
+
+    private func isCurrentLockedDrop(_ view: LockedZoneDropView, zone: Zone) -> Bool {
+        guard let topology = DisplayIdentity.topology, matchesTopology(topology),
+              mode == .locked, sessionVisible, !panelsHidden, !desktopCovered, lockedDropTargets,
+              dropWindows[zone.id]?.contentView === view, dropWindows[zone.id]?.isVisible == true,
+              let displayID = zone.displayID else { return false }
+        return store.zones(on: displayID).contains(zone)
     }
 
     private func renderCollapsed(zone: Zone, frame: NSRect, image: CGImage) {
@@ -442,8 +498,11 @@ final class OverlayCoordinator {
             view = CollapsedZoneView(frame: NSRect(origin: .zero, size: rect.size), image: image, zone: zone)
             window.contentView = view
         }
-        view.onExpand = { [weak self] in
-            guard let self, self.mode == .locked, self.sessionVisible,
+        view.onExpand = { [weak self, weak view] in
+            guard let self, let view, self.mode == .locked, self.sessionVisible,
+                  let topology = DisplayIdentity.topology, self.matchesTopology(topology),
+                  self.collapsedWindows[zone.id]?.contentView === view,
+                  self.collapsedWindows[zone.id]?.isVisible == true,
                   !self.panelsHidden, !self.desktopCovered, self.canMutateLayout?() != false,
                   self.store.confirmDiskBaseline(),
                   self.store.zones(on: zone.displayID ?? "").contains(zone) else { return false }

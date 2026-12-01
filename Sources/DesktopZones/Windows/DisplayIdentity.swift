@@ -19,11 +19,23 @@ enum DisplayIdentity {
 
     static func refresh(_ store: LayoutStore) {
         guard let topology else { return }
+        apply(topology, to: store)
+    }
+
+    static func apply(_ topology: LayoutTopology, to store: LayoutStore) {
+        guard topology.isValid else { return }
         let sizes = Dictionary(uniqueKeysWithValues: topology.screens.map { ($0.id, CGSize(width: $0.width, height: $0.height)) })
         store.updateDisplays(sizes, primary: topology.primaryID)
     }
 
-    static var topology: LayoutTopology? {
+    struct Snapshot {
+        let topology: LayoutTopology
+        let screens: [NSScreen]
+    }
+
+    static var topology: LayoutTopology? { capture()?.topology }
+
+    static func capture() -> Snapshot? {
         // Derive the primary and every frame from the same screen snapshot.
         // Mixing separate NSScreen.screens reads can pair a previous primary
         // with a new arrangement when a display is connected or removed.
@@ -37,11 +49,12 @@ enum DisplayIdentity {
         guard screens.count == snapshot.count, let primaryID = screens.first?.id,
               Set(screens.map(\.id)).count == screens.count else { return nil }
         let result = LayoutTopology(primaryID: primaryID, screens: screens)
-        return result.isValid ? result : nil
+        return result.isValid ? Snapshot(topology: result, screens: snapshot) : nil
     }
 
     static var pointerScreen: NSScreen? {
         let point = NSEvent.mouseLocation
-        return NSScreen.screens.first { $0.frame.contains(point) } ?? primary
+        let screens = NSScreen.screens
+        return screens.first { $0.frame.contains(point) } ?? screens.first
     }
 }

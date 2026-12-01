@@ -37,6 +37,11 @@ final class OverlayCanvasView: NSView {
         zoneViews.values.forEach { $0.cancelInteraction() }
     }
 
+    private func owns(_ view: ZoneView?, id: String) -> Bool {
+        guard let view else { return false }
+        return zoneViews[id] === view && view.superview === self
+    }
+
     func render(
         zones: [Zone],
         editing: Bool,
@@ -46,7 +51,10 @@ final class OverlayCanvasView: NSView {
         let currentIDs = Set(zones.map(\.id))
         let removedIDs = zoneViews.keys.filter { !currentIDs.contains($0) }
         for id in removedIDs {
-            zoneViews.removeValue(forKey: id)?.removeFromSuperview()
+            if let removed = zoneViews.removeValue(forKey: id) {
+                removed.cancelInteraction()
+                removed.removeFromSuperview()
+            }
         }
 
         for zone in zones {
@@ -55,16 +63,47 @@ final class OverlayCanvasView: NSView {
                 zoneView = existing
             } else {
                 zoneView = ZoneView(zone: zone)
-                zoneView.onMove = { [weak self] in self?.onMove?($0, $1, $2) }
-                zoneView.onResize = { [weak self] in self?.onResize?($0, $1, $2) }
-                zoneView.onDelete = { [weak self] in self?.onDelete?($0) }
-                zoneView.onRename = { [weak self] in self?.onRename?($0) }
-                zoneView.onTransfer = { [weak self] in self?.onTransfer?($0) }
-                zoneView.onConfigure = { [weak self] in self?.onConfigure?($0) }
-                zoneView.onDropFiles = { [weak self] in self?.onDropFiles?($0, $1) ?? false }
-                zoneView.canAcceptDrop = { [weak self] in self?.canAcceptDrop?($0, $1) ?? false }
-                zoneView.onToggleCollapse = { [weak self] in self?.onToggleCollapse?($0) }
-                zoneView.onOperationEnded = { [weak self] in self?.onOperationEnded?() }
+                zoneView.onMove = { [weak self, weak zoneView] id, x, y in
+                    guard let self, self.owns(zoneView, id: id) else { return }
+                    self.onMove?(id, x, y)
+                }
+                zoneView.onResize = { [weak self, weak zoneView] id, width, height in
+                    guard let self, self.owns(zoneView, id: id) else { return }
+                    self.onResize?(id, width, height)
+                }
+                zoneView.onDelete = { [weak self, weak zoneView] id in
+                    guard let self, self.owns(zoneView, id: id) else { return }
+                    self.onDelete?(id)
+                }
+                zoneView.onRename = { [weak self, weak zoneView] id in
+                    guard let self, self.owns(zoneView, id: id) else { return }
+                    self.onRename?(id)
+                }
+                zoneView.onTransfer = { [weak self, weak zoneView] id in
+                    guard let self, self.owns(zoneView, id: id) else { return }
+                    self.onTransfer?(id)
+                }
+                zoneView.onConfigure = { [weak self, weak zoneView] id in
+                    guard let self, self.owns(zoneView, id: id) else { return }
+                    self.onConfigure?(id)
+                }
+                zoneView.onDropFiles = { [weak self, weak zoneView] id, urls in
+                    guard let self, self.owns(zoneView, id: id) else { return false }
+                    return self.onDropFiles?(id, urls) == true
+                }
+                zoneView.canAcceptDrop = { [weak self, weak zoneView] id, urls in
+                    guard let self, self.owns(zoneView, id: id) else { return false }
+                    return self.canAcceptDrop?(id, urls) == true
+                }
+                zoneView.onToggleCollapse = { [weak self, weak zoneView] id in
+                    guard let self, self.owns(zoneView, id: id) else { return }
+                    self.onToggleCollapse?(id)
+                }
+                let id = zone.id
+                zoneView.onOperationEnded = { [weak self, weak zoneView] in
+                    guard let self, self.owns(zoneView, id: id) else { return }
+                    self.onOperationEnded?()
+                }
                 zoneViews[zone.id] = zoneView
                 addSubview(zoneView)
             }
