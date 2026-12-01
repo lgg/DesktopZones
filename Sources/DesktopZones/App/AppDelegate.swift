@@ -114,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickHide.canHide = { [weak self, weak overlayCoordinator] in
             guard let self else { return false }
             guard let topology = DisplayIdentity.topology, overlayCoordinator?.matchesTopology(topology) == true else { return false }
-            return self.visibility.visible && !self.nativeHideJournal.hasPending && !self.dropQueued &&
+            return self.canStartManualCommand && !self.nativeHideJournal.hasPending &&
                 !self.dragObserver.isTracking && self.fileOrganizationController?.isBusy != true &&
                 overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
@@ -139,8 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         overlayCoordinator.canMutateLayout = { [weak self] in
             guard let self else { return false }
-            return self.visibility.visible && !self.dropQueued &&
-                self.fileOrganizationController?.isPerformingOperation != true &&
+            return self.canStartManualCommand &&
                 self.fileOrganizationController?.hasPendingRecovery != true
         }
         overlayCoordinator.onDropFiles = { [weak self] id, urls in self?.acceptDrop(id: id, urls: urls) ?? false }
@@ -186,7 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var canStartManualCommand: Bool {
         ManualCommandPolicy.canStart(visible: visibility.visible, dropQueued: dropQueued,
-            modal: NSApp.modalWindow != nil, finderActive: fileOrganizationController?.isPerformingOperation == true)
+            modal: NSApp.modalWindow != nil, finderActive: fileOrganizationController?.isPerformingOperation == true,
+            loginUpdating: loginItemManager.isUpdating)
     }
 
     @objc func togglePanelsHidden() {
@@ -430,6 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleAutomaticProfiles() {
+        guard canStartManualCommand else { return }
         autoProfilesEnabled.toggle()
         lastTopology = DisplayIdentity.topology
         refreshMenuState()
@@ -438,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleTopologyChange() {
         guard let topology = DisplayIdentity.topology else { return }
         guard autoProfilesEnabled else { lastTopology = topology; return }
-        guard topology != lastTopology,
+        guard topology != lastTopology, canStartManualCommand,
               overlayCoordinator?.matchesTopology(topology) == true,
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
               fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
@@ -510,8 +511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Manual journal review only. Never write a Finder or WindowManager
     /// preference from this path, even if the hidden endpoint matches.
     @objc func reviewNativeHideJournal() {
-        guard visibility.visible, NSApp.modalWindow == nil, !dropQueued,
-              fileOrganizationController?.isPerformingOperation != true else { return }
+        guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
         defer { refreshMenuState() }
@@ -737,7 +737,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleFileOrganization() {
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
-        fileOrganizationController?.toggleEnabled()
+        let generation = dropGeneration
+        fileOrganizationController?.toggleEnabled { [weak self] in
+            guard let self else { return false }
+            return ManualCommandPolicy.consentStillCurrent(captured: generation, current: self.dropGeneration,
+                allowed: self.canStartManualCommand)
+        }
         if fileOrganizationController?.isEnabled != true { desktopWatcher.stop(); dragObserver.stop() }
         refreshMenuState()
     }
@@ -754,7 +759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var canTrackNativeDrag: Bool {
-        visibility.visible && !dropQueued && fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
+        canStartManualCommand && fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
         fileOrganizationController?.hasPendingRecovery == false &&
         overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true &&
         overlayCoordinator?.panelsHidden == false && quickHide?.isHidden != true &&
@@ -859,7 +864,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var canScheduleAutoOrganization: Bool {
-        desktopWatcher.running && visibility.visible && !dropQueued && !dragObserver.isTracking &&
+        desktopWatcher.running && canStartManualCommand && !dragObserver.isTracking &&
             overlayCoordinator?.panelsHidden == false && NSEvent.pressedMouseButtons == 0 &&
             fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
             fileOrganizationController?.hasPendingRecovery == false &&
@@ -922,13 +927,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func archiveInterruptedOperation() {
-        guard fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
+        guard canStartManualCommand, fileOrganizationController?.hasPendingRecovery == true else { return }
         cancelDeferredOrganization()
         fileOrganizationController?.archiveInterruptedOperation()
     }
 
     @objc func recoverInterruptedOperation() {
-        guard fileOrganizationController?.isPerformingOperation != true, NSApp.modalWindow == nil else { return }
+        guard canStartManualCommand, fileOrganizationController?.hasPendingRecovery == true else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
         guard recoveryAvailable else { return }
@@ -951,7 +956,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func dropContext(id: String, urls: [URL]) -> (zones: [Zone], mode: LayoutMode, topology: LayoutTopology)? {
-        guard !dropQueued, let controller = fileOrganizationController, controller.isEnabled,
+        guard !loginItemManager.isUpdating, !dropQueued, let controller = fileOrganizationController, controller.isEnabled,
               controller.canQueueExplicitDrop, !controller.hasPendingRecovery, let coordinator = overlayCoordinator,
               !coordinator.panelsHidden, quickHide?.isHidden != true, NSApp.modalWindow == nil,
               coordinator.mode == .editing || general.lockedDropTargets,
@@ -1021,15 +1026,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleLaunchAtLogin() {
-        guard loginItemAvailable, !loginItemManager.isUpdating, canStartManualCommand else { return }
+        guard loginItemAvailable, canStartManualCommand else { return }
+        cancelDeferredOrganization()
+        let generation = dropGeneration
         Task { @MainActor [weak self] in
-            guard let self, !self.loginItemManager.isUpdating, self.canStartManualCommand else { return }
+            guard let self, ManualCommandPolicy.consentStillCurrent(captured: generation,
+                current: self.dropGeneration, allowed: self.canStartManualCommand) else { return }
+            self.cancelDeferredOrganization()
+            self.overlayCoordinator?.cancelEditInteractions()
             do {
                 try await self.loginItemManager.performMenuAction {
-                    self.refreshMenuState()
+                    self.organizationActivityChanged()
                 }
             } catch {
-                if self.visibility.visible, NSApp.modalWindow == nil {
+                if self.canStartManualCommand {
+                    self.cancelDeferredOrganization()
                     NSAlert(error: error).runModal()
                 } else {
                     NSLog("Desktop Zones login item update failed: %@", error.localizedDescription)
@@ -1211,10 +1222,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         })
         overlayCoordinator?.setLockedDropTargets(general.lockedDropTargets && fileOrganizationController?.isEnabled == true &&
             currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true &&
-            fileOrganizationController?.canQueueExplicitDrop == true && !dropQueued)
+            fileOrganizationController?.canQueueExplicitDrop == true && !dropQueued && !loginItemManager.isUpdating)
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
         menuBarManager?.update(nativeHideRecoveryPending: nativeHideJournal.hasPending,
-            available: visibility.visible && !dropQueued && fileOrganizationController?.isPerformingOperation != true)
+            available: canStartManualCommand)
         menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled, shortcut: general.shortcut.displayName)
         menuBarManager?.update(quickGestureEnabled: quickHide?.gestureEnabled ?? false)
         menuBarManager?.update(

@@ -83,8 +83,8 @@ final class FileOrganizationController {
         onStateChanged?()
     }
 
-    func toggleEnabled() {
-        guard !performingOperation else { return }
+    func toggleEnabled(canConfirm: () -> Bool) {
+        guard !performingOperation, canConfirm() else { return }
         if settings.isEnabled {
             settings.isEnabled = false
             resizeReflowSession = nil
@@ -98,7 +98,8 @@ final class FileOrganizationController {
         alert.informativeText = L10n.text("When you explicitly choose Preview or Arrange, Desktop Zones will ask Finder for Desktop item names and positions. Arrange changes Finder icon coordinates only; it never moves, renames, or deletes files. Stacks must be off and Sort By must be None.")
         alert.addButton(withTitle: L10n.text("Enable"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, !performingOperation,
+              !settings.isEnabled, canConfirm() else { return }
         settings.isEnabled = true
         onStateChanged?()
     }
@@ -438,13 +439,15 @@ final class FileOrganizationController {
     func cancelResizeReflow() {
         guard resizeReflowSession != nil, !performingOperation else { return }
         performingOperation = true
-        defer { performingOperation = false; onStateChanged?() }
+        operationGeneration = contextGeneration
+        defer { performingOperation = false; operationGeneration = nil; onStateChanged?() }
         let alert = NSAlert()
         alert.messageText = L10n.text("Cancel pending Resize Reflow?")
         alert.informativeText = L10n.text("The temporary member snapshot will be discarded. Finder icon coordinates and Zone geometry will not be changed.")
         alert.addButton(withTitle: L10n.text("Cancel Reflow"))
         alert.addButton(withTitle: L10n.text("Keep Session"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runModal() == .alertFirstButtonReturn,
+              operationGeneration == contextGeneration else { return }
         resizeReflowSession = nil
         reflowTopology = nil
         reflowIdentities.removeAll()

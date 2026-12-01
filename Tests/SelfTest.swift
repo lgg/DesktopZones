@@ -28,13 +28,20 @@ enum DesktopZonesSelfTest {
             for drop in [false, true] {
                 for modal in [false, true] {
                     for active in [false, true] {
-                        require(ManualCommandPolicy.canStart(visible: visible, dropQueued: drop, modal: modal,
-                            finderActive: active) == (visible && !drop && !modal && !active),
-                            "manual command admission rejects every conflicting context")
+                        for updating in [false, true] {
+                            require(ManualCommandPolicy.canStart(visible: visible, dropQueued: drop, modal: modal,
+                                finderActive: active, loginUpdating: updating) == (visible && !drop && !modal && !active && !updating),
+                                "manual command admission rejects every conflicting context")
+                        }
                     }
                 }
             }
         }
+        require(ManualCommandPolicy.consentStillCurrent(captured: 5, current: 5, allowed: true),
+            "unchanged admitted confirmation can proceed")
+        require(!ManualCommandPolicy.consentStillCurrent(captured: 5, current: 6, allowed: true) &&
+            !ManualCommandPolicy.consentStillCurrent(captured: 5, current: 5, allowed: false),
+            "stale or conflicting consent cannot authorize an action")
         require(TerminationSafetyPolicy.decision(modal: true, updatingLogin: false, activeFinder: false) == .waitForModal,
             "system Quit cannot bypass a modal operation")
         require(TerminationSafetyPolicy.decision(modal: false, updatingLogin: true, activeFinder: true) == .waitForLogin,

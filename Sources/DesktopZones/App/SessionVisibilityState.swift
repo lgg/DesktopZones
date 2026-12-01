@@ -31,7 +31,12 @@ enum TerminationSafetyPolicy {
 /// Finder operation is active can invalidate a published transaction.
 /// Explicit Cancel/restore actions have their own, separate admission.
 enum ManualCommandPolicy {
-    static func canStart(visible: Bool, dropQueued: Bool, modal: Bool, finderActive: Bool) -> Bool {
-        visible && !dropQueued && !modal && !finderActive
+    static func canStart(visible: Bool, dropQueued: Bool, modal: Bool, finderActive: Bool,
+                         loginUpdating: Bool) -> Bool {
+        visible && !dropQueued && !modal && !finderActive && !loginUpdating
+    }
+
+    static func consentStillCurrent(captured: UInt64, current: UInt64, allowed: Bool) -> Bool {
+        captured == current && allowed
     }
 }
