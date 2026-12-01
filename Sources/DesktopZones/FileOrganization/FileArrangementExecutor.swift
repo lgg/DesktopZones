@@ -711,6 +711,11 @@ final class FileArrangementExecutor {
         if !changesCoordinates {
             observed = before.entries.filter { before.urls[$0.name] != nil }
         } else {
+            // Recheck the independent evidence after compilation and all
+            // authorization callbacks, immediately before running the script.
+            guard FinderDesktopPreferenceEvidence.read() == .compatible else {
+                throw PersistentMembershipError.conflict(["Finder desktop sort/Stacks preferences are conflicting or unavailable. Confirm Sort By None and Stacks off."])
+            }
             guard let script, let descriptor = script.executeAndReturnError(&errorInfo) else {
                 let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
                 let number = errorInfo?[NSAppleScript.errorNumber] as? Int

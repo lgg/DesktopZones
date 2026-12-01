@@ -1065,6 +1065,24 @@ enum DesktopZonesSelfTest {
         require(largeScript.contains("icon size of currentOptions is not equal to 128") &&
             largeScript.contains("shows item info of currentOptions is not equal to true"), "write script checks confirmed view options")
         let sorted = FinderIconMetrics(iconSize: 48, textSize: 12, labelsBelow: true, showsInfo: false, freeArrangement: false)
+        let freePreferences: [String: Any] = ["GroupBy": "None", "IconViewSettings": ["arrangeBy": "none"]]
+        let stackedPreferences: [String: Any] = ["GroupBy": "Kind", "IconViewSettings": ["arrangeBy": "none"]]
+        let dateSortedPreferences: [String: Any] = ["GroupBy": "None", "IconViewSettings": ["arrangeBy": "dateAdded"]]
+        require(FinderDesktopPreferenceEvidence.classify(freePreferences).permitsFreeArrangement(true),
+            "manual view requires compatible preferences and live script report")
+        require(!FinderDesktopPreferenceEvidence.classify(freePreferences).permitsFreeArrangement(false),
+            "preferences do not override the live script conflict")
+        require(FinderDesktopPreferenceEvidence.classify(stackedPreferences) == .conflicting &&
+            !FinderDesktopPreferenceEvidence.classify(stackedPreferences).permitsFreeArrangement(true),
+            "Stacks conflict even when script reports not arranged")
+        require(FinderDesktopPreferenceEvidence.classify(dateSortedPreferences) == .conflicting,
+            "unsupported Date Added sort is independently blocked")
+        require(FinderDesktopPreferenceEvidence.classify(["GroupBy": "None"]) == .unknown &&
+            FinderDesktopPreferenceEvidence.classify(nil) == .unknown &&
+            FinderDesktopPreferenceEvidence.classify(["GroupBy": true, "IconViewSettings": ["arrangeBy": "none"]]) == .unknown,
+            "absent or malformed preference evidence is not compatible")
+        require(!FinderDesktopPreferenceEvidence.unknown.permitsFreeArrangement(true),
+            "unknown evidence cannot authorize coordinate writes")
         let unsupported = FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: [], iconMetrics: sorted)
         require(!FileArrangementPlanner.plan(unsupported).warnings.isEmpty, "sorted Finder blocks coordinate planning")
         let malformedScan = list([NSAppleEventDescriptor(int32: 0), name, list([])])

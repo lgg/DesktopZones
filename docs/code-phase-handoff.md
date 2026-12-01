@@ -52,3 +52,6 @@ Unified overlap validation for Finder zone mapping, anchor validation and footpr
 
 ### Bulk coordinate validation follow-up
 Reused validated display frames in Finder scan/transaction checks, avoiding repeated topology construction and overlap checks per icon. Corrected the stale collapsed-drag fixture and added bulk/single coordinate equivalence assertions. No build/test execution; native timing and full audit gate remain open.
+
+### Finder sort/Stacks guard follow-up
+The live scan now combines AppleScript arrangement and read-only DesktopViewSettings evidence, with another preference check just before coordinate script execution. Unknown or conflicting preferences disable coordinate planning and native drag tracking rather than treating `not arranged` as sufficient. Native validation must establish exact preference values, cache propagation and fresh-account behavior; this is a conservative guard, not a verified live detection API. Synthetic source regressions added; not run.

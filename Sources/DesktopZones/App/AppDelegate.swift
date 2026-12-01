@@ -502,6 +502,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Last Quick Hide failure: " + (quickHide?.lastFailure?.rawValue ?? "none"),
             "Global shortcut: " + (quickHotKey.enabled ? general.shortcut.displayName : "disabled"),
             "Finder integration: " + (fileOrganizationController?.isEnabled == true ? "enabled" : "disabled"),
+            "Finder sort/Stacks preference evidence: " + FinderDesktopPreferenceEvidence.read().rawValue +
+                " (read-only, not proof of live mode)",
             "Multi-display Finder: " + (multiDisplayFinderEnabled ? "experimental enabled" : "disabled"),
             "Pending recovery: " + (fileOrganizationController?.hasPendingRecovery == true ? "yes" : "no"),
             "Finder operation: " + (fileOrganizationController?.isCancellationPending == true ? "cancelling (waiting for read)" :

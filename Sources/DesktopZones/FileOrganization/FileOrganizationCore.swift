@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 import Dispatch
+import CoreFoundation
 
 struct FileZoneGeometry: Equatable, Sendable {
     let id: String
@@ -81,6 +82,32 @@ enum FileTypeGrouping {
 struct ZoneFileMembership: Equatable, Sendable {
     let zone: FileZoneGeometry
     let items: [FinderDesktopEntry]
+}
+
+/// Additional read-only evidence. Finder's scripting dictionary can report
+/// "not arranged" for a sort mode its enumeration does not represent.
+/// DesktopViewSettings is an undocumented preference schema, not a live API.
+/// Missing/malformed data must not itself authorize coordinate mutations.
+enum FinderDesktopPreferenceEvidence: String, Sendable {
+    case compatible, conflicting, unknown
+
+    static func classify(_ raw: Any?) -> Self {
+        guard let settings = raw as? [String: Any] else { return .unknown }
+        let grouping = settings["GroupBy"] as? String
+        let arrangement = (settings["IconViewSettings"] as? [String: Any])?["arrangeBy"] as? String
+        if let grouping, grouping != "None" { return .conflicting }
+        if let arrangement, arrangement != "none" { return .conflicting }
+        guard grouping == "None", arrangement == "none" else { return .unknown }
+        return .compatible
+    }
+
+    static func read() -> Self {
+        classify(CFPreferencesCopyAppValue("DesktopViewSettings" as CFString, "com.apple.finder" as CFString))
+    }
+
+    func permitsFreeArrangement(_ scriptReportsFree: Bool) -> Bool {
+        self == .compatible && scriptReportsFree
+    }
 }
 
 /// Conservative estimate of the desktop icon and its label, in logical points.
@@ -439,6 +466,7 @@ final class FinderMembershipService {
     }
 
     private nonisolated static func readSnapshot(zones: [Zone], includeSelection: Bool) throws -> FileMembershipSnapshot {
+        let preferenceBefore = FinderDesktopPreferenceEvidence.read()
         let script = NSAppleScript(source: includeSelection ? Self.scanScriptWithSelection : Self.scanScript)
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
@@ -455,7 +483,13 @@ final class FinderMembershipService {
             failures: decoded.failures,
             zones: zones.map(FileZoneGeometry.init)
         )
-        snapshot.iconMetrics = metrics
+        let preferenceAfter = FinderDesktopPreferenceEvidence.read()
+        // Preserve read-only diagnostics when evidence is unavailable, but
+        // downgrade the effective metric so planning/native drag cannot act.
+        snapshot.iconMetrics = FinderIconMetrics(iconSize: metrics.iconSize, textSize: metrics.textSize,
+            labelsBelow: metrics.labelsBelow, showsInfo: metrics.showsInfo,
+            freeArrangement: preferenceBefore == preferenceAfter &&
+                preferenceAfter.permitsFreeArrangement(metrics.freeArrangement))
         if includeSelection {
             guard let urls = decoded.selectedURLs else { throw FileOrganizationError.malformedFinderResult }
             snapshot.selectedNames = Self.selectedNames(urls: urls, items: decoded.items)
