@@ -178,6 +178,10 @@ final class PersistentMembershipStore {
         var rootAfter = stat()
         guard lstat(item.path, &after) == 0, lstat(root.path, &rootAfter) == 0,
               rootBefore.st_dev == rootAfter.st_dev, rootBefore.st_ino == rootAfter.st_ino,
+              rootBefore.st_birthtimespec.tv_sec == rootAfter.st_birthtimespec.tv_sec,
+              rootBefore.st_birthtimespec.tv_nsec == rootAfter.st_birthtimespec.tv_nsec,
+              (rootAfter.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              desktop.resolvingSymlinksInPath().standardizedFileURL == root,
               before.st_dev == after.st_dev, before.st_ino == after.st_ino,
               before.st_mode == after.st_mode,
               before.st_birthtimespec.tv_sec == after.st_birthtimespec.tv_sec,

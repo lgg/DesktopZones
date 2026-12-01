@@ -172,3 +172,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Exact Undo predecessor recovery
 - New transaction journals include the exact previous Undo bytes alongside the decoded predecessor. Recovery validates both representations, rejects a same-content independently rewritten predecessor when raw evidence is available, and restores exact bytes when the prior file is absent. Older version-1 journals retain semantic compatibility. Added synthetic interruption/restore and malformed-predecessor source regressions. Journal size remains bounded by managed-state limits; unusually large predecessors can cause safe refusal. No execution.
+
+### Automatic organization directory authorization
+- The watcher retains the requested Desktop path as well as the resolved directory, and invalidates when that path changes targets. An event-generation/entry-revision stamp binds queued automatic arrangement and its final authorization to the triggering directory snapshot. Revalidation detects changes even before the filesystem event is delivered; stale work is discarded instead of replayed. File identity checks also reject a retargeted Desktop root. Added source regressions for entry changes, watcher restart and symlink retarget. No execution.

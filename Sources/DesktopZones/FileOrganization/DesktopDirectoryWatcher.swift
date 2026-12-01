@@ -63,8 +63,42 @@ struct DesktopDirectoryEntries: Equatable, Sendable {
 @MainActor
 final class DesktopDirectoryWatcher {
     private var source: DispatchSourceFileSystemObject?
+    private var requestedURL: URL?
     private var watchedURL: URL?
     private var baseline: DesktopDirectoryEntries?
+    private var entryRevision: UInt64 = 0
+
+    struct Stamp: Equatable, Sendable {
+        fileprivate let generation: Int
+        fileprivate let revision: UInt64
+    }
+
+    var stamp: Stamp? {
+        guard running, baseline != nil else { return nil }
+        return Stamp(generation: generation, revision: entryRevision)
+    }
+
+    /// Revalidate the original Desktop path rather than only the directory
+    /// descriptor. A symlink retarget can leave the old directory alive.
+    private func readCurrent() throws -> DesktopDirectoryEntries {
+        guard let requestedURL, let watchedURL, let baseline,
+              requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let current = try DesktopDirectoryEntries.read(url: watchedURL, expectedRoot: baseline.root)
+        guard requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return current
+    }
+
+    /// A background arrangement is authorized only for the entry set that
+    /// triggered it. No deferred event is replayed after an invalidation.
+    func matches(_ expected: Stamp) -> Bool {
+        guard stamp == expected else { return false }
+        do { return try readCurrent() == baseline }
+        catch { invalidate(); return false }
+    }
     private var pending: DispatchWorkItem?
     private var generation = 0
     private var debounceGeneration = 0
@@ -76,6 +110,7 @@ final class DesktopDirectoryWatcher {
     @discardableResult
     func start(url: URL) -> Bool {
         guard source == nil else { return true }
+        guard url.isFileURL else { return false }
         let resolved = url.resolvingSymlinksInPath().standardizedFileURL
         let fd = open(resolved.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { return false }
@@ -95,13 +130,16 @@ final class DesktopDirectoryWatcher {
         }
         watch.setCancelHandler { _ = close(fd) }
         source = watch
+        requestedURL = url.standardizedFileURL
         watchedURL = resolved
+        entryRevision &+= 1
         // Resume before reading the baseline so an entry change cannot fall
         // into a gap between enumeration and registration.
         watch.resume()
         do {
             let root = try DesktopDirectoryEntries.directoryIdentity(fd)
             baseline = try DesktopDirectoryEntries.read(url: resolved, expectedRoot: root)
+            guard try readCurrent() == baseline else { throw CocoaError(.fileReadUnknown) }
         } catch {
             stop()
             return false
@@ -115,11 +153,12 @@ final class DesktopDirectoryWatcher {
     }
 
     private func observeEntries(token: Int) {
-        guard let watchedURL, let baseline else { invalidate(); return }
+        guard let baseline else { invalidate(); return }
         do {
-            let current = try DesktopDirectoryEntries.read(url: watchedURL, expectedRoot: baseline.root)
+            let current = try readCurrent()
             guard current != baseline else { return }
             self.baseline = current
+            entryRevision &+= 1
             // Consume entry changes during a paused state without replaying
             // them after the user resumes work.
             guard canSchedule?() != false else { cancelPending(); return }
@@ -141,13 +180,14 @@ final class DesktopDirectoryWatcher {
                 self.pending = nil
                 guard self.canSchedule?() != false else { return }
                 // Validate the watched path again before allowing a Finder scan.
-                guard let url = self.watchedURL, let baseline = self.baseline else {
+                guard let baseline = self.baseline else {
                     self.invalidate(); return
                 }
                 do {
-                    let latest = try DesktopDirectoryEntries.read(url: url, expectedRoot: baseline.root)
+                    let latest = try self.readCurrent()
                     if latest != baseline {
                         self.baseline = latest
+                        self.entryRevision &+= 1
                         self.debounce(token: token)
                         return
                     }
@@ -170,6 +210,7 @@ final class DesktopDirectoryWatcher {
         cancelPending()
         source?.cancel()
         source = nil
+        requestedURL = nil
         watchedURL = nil
         baseline = nil
     }

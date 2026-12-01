@@ -1166,6 +1166,26 @@ enum DesktopZonesSelfTest {
             try FileManager.default.moveItem(at: other, to: visible)
             let replaced = try DesktopDirectoryEntries.read(url: root, expectedRoot: identity)
             require(replaced != added, "same-name replacement detected by identity")
+            let watcher = DesktopDirectoryWatcher()
+            let firstDirectory = root.appendingPathComponent("first", isDirectory: true)
+            let secondDirectory = root.appendingPathComponent("second", isDirectory: true)
+            try FileManager.default.createDirectory(at: firstDirectory, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: false)
+            let link = root.appendingPathComponent("DesktopLink")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: firstDirectory)
+            require(watcher.start(url: link), "watch resolved Desktop directory")
+            defer { watcher.stop() }
+            guard let stamp = watcher.stamp else { require(false, "watcher stamp available"); return }
+            require(watcher.matches(stamp), "unchanged directory matches triggering stamp")
+            try Data("new".utf8).write(to: firstDirectory.appendingPathComponent("new.txt"))
+            require(!watcher.matches(stamp), "new directory entry invalidates old authorization before event delivery")
+            watcher.stop()
+            require(watcher.start(url: link), "restart watcher")
+            guard let fresh = watcher.stamp else { require(false, "fresh stamp available"); return }
+            require(fresh != stamp, "restarted watcher rejects old stamp")
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: secondDirectory)
+            require(!watcher.matches(fresh) && !watcher.running, "retargeted original Desktop path invalidates watch")
         }
     }
 

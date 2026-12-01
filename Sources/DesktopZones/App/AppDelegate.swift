@@ -742,13 +742,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func handleDesktopDirectoryChange() {
         guard canScheduleAutoOrganization, let controller = fileOrganizationController,
-              let zones = currentOrganizationZones() else { return }
+              let zones = currentOrganizationZones(), let stamp = desktopWatcher.stamp else { return }
         Task { @MainActor [weak self, weak controller] in
             guard let self, let controller, self.canScheduleAutoOrganization,
-                  self.currentOrganizationZones() == zones else { return }
+                  self.currentOrganizationZones() == zones, self.desktopWatcher.matches(stamp) else { return }
             do {
                 try await controller.autoOrganize(zones: zones) {
-                    self.desktopWatcher.running && self.visibility.visible && !self.dropQueued &&
+                    self.desktopWatcher.matches(stamp) && self.visibility.visible && !self.dropQueued &&
                     !self.dragObserver.isTracking && NSEvent.pressedMouseButtons == 0 &&
                     self.overlayCoordinator?.mode == .locked && self.overlayCoordinator?.panelsHidden == false &&
                     self.quickHide?.isHidden != true && NSApp.modalWindow == nil &&

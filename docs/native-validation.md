@@ -101,3 +101,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Revoke Accessibility, then open the menu or reactivate the session: tracking must stop and a gesture-owned cover must restore without prompting. Verify AX fallback with ordinary Finder windows, menu overlays and icon hits. Use VoiceOver to restore Quick Hide and switch keyboard shortcuts rapidly; stale key releases must not toggle the new registration.
 
 - Run the exact-predecessor fixture: interrupt a group-only transaction after journal creation, simulate absent active Undo, and verify recovery restores the original serialized bytes. Reformat an active predecessor independently and verify recovery refuses it. Confirm legacy journal compatibility and oversized-journal refusal.
+
+- Trigger automatic rules, then create/replace an entry before the async read completes; the old authorization must be rejected. Restart the watcher and retarget a synthetic Desktop symlink; old stamps must be invalid. Check that normal Finder metadata writes do not trigger rearrangement. Tests remain unexecuted.
