@@ -156,7 +156,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopWatcher.canSchedule = { [weak self] in self?.canScheduleAutoOrganization == true }
         desktopWatcher.onChange = { [weak self] in self?.handleDesktopDirectoryChange() }
         desktopWatcher.onInvalidated = { [weak self] in
-            self?.fileOrganizationController?.invalidateOperationContext()
+            // A failed watcher owns only its automatic transaction, not
+            // a manual Arrange, Undo, recovery or native-drag publication.
+            self?.fileOrganizationController?.cancelAutomaticOrganization()
             self?.autoSortError = L10n.text("Desktop folder changed or became inaccessible.")
             self?.refreshMenuState()
         }
@@ -1253,9 +1255,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         scheduleQueuedDropIfIdle()
         // A display change may arrive while a reader is draining. Do not
         // restore a profile during a still-active native drag gesture.
-        if fileOrganizationController?.isBusy == false,
-           fileOrganizationController?.hasPendingRecovery == false,
-           !dragObserver.isTracking, !dropQueued, autoProfilesEnabled,
+        if fileOrganizationController?.isBusy != true,
+           fileOrganizationController?.hasPendingRecovery != true,
+           !loginItemManager.isUpdating, !dragObserver.isTracking, !dropQueued, autoProfilesEnabled,
            let topology = DisplayIdentity.topology, topology != lastTopology {
             scheduleOverlayRefresh(after: 0.25)
         }

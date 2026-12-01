@@ -19,6 +19,7 @@ final class ZoneView: NSView {
     var canAcceptDrop: ((String, [URL]) -> Bool)?
     var onToggleCollapse: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
+    var canInteract: ((String) -> Bool)?
 
     private let effectView = MouseTransparentVisualEffectView()
     private let wallpaperGlassView = WallpaperGlassView()
@@ -142,13 +143,14 @@ final class ZoneView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         cancelInteraction()
-        guard editing, let canvas = superview else { return }
+        guard editing, canInteract?(zone.id) == true, let canvas = superview else { return }
         dragStartPoint = canvas.convert(event.locationInWindow, from: nil)
         dragStartZone = zone
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard editing,
+        guard editing, canInteract?(zone.id) == true else { cancelInteraction(); return }
+        guard
               let canvas = superview,
               let startPoint = dragStartPoint,
               let startZone = dragStartZone else { return }
@@ -207,14 +209,16 @@ final class ZoneView: NSView {
         addSubview(renameButton)
 
         resizeHandle.onBegin = { [weak self] point in
-            guard let self, self.editing else { return }
+            guard let self else { return }
             self.cancelInteraction()
+            guard self.editing, self.canInteract?(self.zone.id) == true else { return }
             self.resizeStartPoint = point
             self.resizeStartZone = self.zone
         }
         resizeHandle.onChange = { [weak self] point in
-            guard let self, self.editing,
-                  let startPoint = self.resizeStartPoint,
+            guard let self else { return }
+            guard self.editing, self.canInteract?(self.zone.id) == true else { self.cancelInteraction(); return }
+            guard let startPoint = self.resizeStartPoint,
                   let startZone = self.resizeStartZone else { return }
             self.onResize?(
                 self.zone.id,
@@ -223,9 +227,10 @@ final class ZoneView: NSView {
             )
         }
         resizeHandle.onEnd = { [weak self] in
-            self?.resizeStartPoint = nil
-            self?.resizeStartZone = nil
-            self?.onOperationEnded?()
+            guard let self, self.resizeStartPoint != nil else { return }
+            self.resizeStartPoint = nil
+            self.resizeStartZone = nil
+            self.onOperationEnded?()
         }
         addSubview(resizeHandle)
     }

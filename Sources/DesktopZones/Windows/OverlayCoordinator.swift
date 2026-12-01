@@ -248,6 +248,10 @@ final class OverlayCoordinator {
     }
 
     private func configureEditCallbacks(_ canvas: OverlayCanvasView, displayID: String) {
+        canvas.canInteract = { [weak self, weak canvas] id in
+            guard let self, let zone = self.store.zones.first(where: { $0.id == id }) else { return false }
+            return self.canEdit(zone, canvas: canvas, displayID: displayID, verifyDisk: false)
+        }
         canvas.onMove = { [weak self, weak canvas] id, x, y in
             guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID, verifyDisk: false) else { return }
             self.store.move(id: id, x: x, y: y)

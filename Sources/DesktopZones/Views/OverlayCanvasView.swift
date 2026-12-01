@@ -11,6 +11,7 @@ final class OverlayCanvasView: NSView {
     var canAcceptDrop: ((String, [URL]) -> Bool)?
     var onToggleCollapse: ((String) -> Void)?
     var onOperationEnded: (() -> Void)?
+    var canInteract: ((String) -> Bool)?
 
     private var zoneViews: [String: ZoneView] = [:]
 
@@ -63,6 +64,10 @@ final class OverlayCanvasView: NSView {
                 zoneView = existing
             } else {
                 zoneView = ZoneView(zone: zone)
+                zoneView.canInteract = { [weak self, weak zoneView] id in
+                    guard let self, self.owns(zoneView, id: id) else { return false }
+                    return self.canInteract?(id) == true
+                }
                 zoneView.onMove = { [weak self, weak zoneView] id, x, y in
                     guard let self, self.owns(zoneView, id: id) else { return }
                     self.onMove?(id, x, y)

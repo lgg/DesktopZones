@@ -526,6 +526,9 @@ final class FileOrganizationController {
                 alert.addButton(withTitle: L10n.text("Reflow Icons"))
                 alert.addButton(withTitle: L10n.text("Continue Editing"))
                 guard alert.runModal() == .alertFirstButtonReturn else {
+                    // A cancelled dialog may have outlived its original
+                    // Space, session or display. Do not reactivate editing.
+                    try ensureCurrent(zones)
                     onBeginResizeReflow?()
                     return
                 }
@@ -545,7 +548,9 @@ final class FileOrganizationController {
             } catch {
                 if operationGeneration == contextGeneration {
                     NSAlert(error: error).runModal()
-                    if !executor.hasPendingRecovery { onBeginResizeReflow?() }
+                    if !executor.hasPendingRecovery, (try? ensureCurrent(zones)) != nil {
+                        onBeginResizeReflow?()
+                    }
                 }
             }
         }
