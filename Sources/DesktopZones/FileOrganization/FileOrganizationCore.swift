@@ -806,6 +806,10 @@ struct ZoneFileArrangement: Equatable, Sendable {
     let moves: [PlannedFinderMove]
 }
 
+enum ResizeMatrixOutcome: Equatable, Sendable {
+    case planned, safelyBlocked, failed
+}
+
 struct FileArrangementPreview: Equatable, Sendable {
     let zonePlans: [ZoneFileArrangement]
     let warnings: [String]
@@ -813,6 +817,13 @@ struct FileArrangementPreview: Equatable, Sendable {
     var iconMetrics: FinderIconMetrics? = nil
 
     var moves: [PlannedFinderMove] { zonePlans.flatMap(\.moves) }
+
+    func resizeMatrixOutcome(expectedCount: Int, permitsBlocked: Bool) -> ResizeMatrixOutcome {
+        guard expectedCount > 0 else { return .failed }
+        if warnings.isEmpty && moves.count == expectedCount { return .planned }
+        if permitsBlocked && !warnings.isEmpty && moves.isEmpty { return .safelyBlocked }
+        return .failed
+    }
 
     var report: String {
         var sections = [

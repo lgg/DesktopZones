@@ -2275,6 +2275,10 @@ enum DesktopZonesSelfTest {
             !constrainedPlan.warnings.isEmpty && constrainedPlan.moves.isEmpty,
             "capacity blocks seven items in the current-size Zone"
         )
+        require(constrainedPlan.resizeMatrixOutcome(expectedCount: 7, permitsBlocked: false) == .failed,
+            "blocked original matrix baseline must not pass acceptance")
+        require(constrainedPlan.resizeMatrixOutcome(expectedCount: 7, permitsBlocked: true) == .safelyBlocked,
+            "capacity-limited resized variant may safely block")
 
         let matrixZone = Zone(
             id: "matrix-zone",
@@ -2381,6 +2385,14 @@ enum DesktopZonesSelfTest {
             reflowPlan.warnings.isEmpty && reflowPlan.moves.count == 6,
             "Resize Reflow replans all captured members in a valid smaller Zone"
         )
+        require(reflowPlan.resizeMatrixOutcome(expectedCount: 6, permitsBlocked: false) == .planned,
+            "complete original matrix baseline passes")
+        require(reflowPlan.resizeMatrixOutcome(expectedCount: 7, permitsBlocked: true) == .failed,
+            "incomplete matrix plan is not a safe block")
+        let contradictoryPlan = FileArrangementPreview(zonePlans: reflowPlan.zonePlans,
+            warnings: ["unexpected warning"], typeGroupingEnabled: false)
+        require(contradictoryPlan.resizeMatrixOutcome(expectedCount: 6, permitsBlocked: true) == .failed,
+            "matrix plan with warnings and moves must fail")
         require(
             reflowPlan.moves.allSatisfy {
                 FileZoneGeometry(zone: resizedZone).rect.contains(

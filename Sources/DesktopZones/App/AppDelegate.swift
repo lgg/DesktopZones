@@ -297,13 +297,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.completeResizeReflow(zones: zones)
     }
 
+    private var canStartAddZone: Bool {
+        visibility.visible && !dropQueued && NSApp.modalWindow == nil &&
+            fileOrganizationController?.isPerformingOperation != true &&
+            fileOrganizationController?.hasPendingRecovery != true
+    }
+
     @objc func addZone() {
+        guard canStartAddZone else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.addZone()
     }
 
     @objc func addZoneOnDisplay(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
+        guard canStartAddZone, let id = sender.representedObject as? String else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.addZone(on: id)
     }
@@ -1357,8 +1364,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) async throws -> (report: String, successful: Bool) {
         let service = FinderMembershipService()
         let captured = try await service.scanAsync(zones: zones)
+        guard captured.supportsGeometryCapture else {
+            throw FileOrganizationError.invalidResizeReflow(["Original Finder geometry is unverified."])
+        }
         let session = try ResizeReflowSession(snapshot: captured)
         let observed = try await service.scanAsync(zones: [])
+        guard observed.supportsGeometryCapture, observed.iconMetrics == captured.iconMetrics else {
+            throw FileOrganizationError.invalidResizeReflow(["Finder geometry changed or became unverified between scans."])
+        }
         let observedItems = observed.outsideItems
 
         let variants: [(String, [Zone])] = [
@@ -1396,12 +1409,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "\($0.zone.id) \($0.columns)×\($0.rows) (\($0.moves.count) items)"
             }.joined(separator: ", ")
             let state: String
-            if preview.warnings.isEmpty && preview.moves.count == session.memberCount {
+            switch preview.resizeMatrixOutcome(expectedCount: session.memberCount, permitsBlocked: name != "Original") {
+            case .planned:
                 state = "PASS — same \(session.memberCount) members, all targets planned"
-            } else if !preview.warnings.isEmpty && preview.moves.isEmpty {
+            case .safelyBlocked:
                 state = "BLOCKED SAFELY — zero planned writes"
-            } else {
-                state = "FAIL — unexpected partial plan"
+            case .failed:
+                state = "FAIL — original baseline blocked or incomplete/partial plan"
                 successful = false
             }
             var detail = [
