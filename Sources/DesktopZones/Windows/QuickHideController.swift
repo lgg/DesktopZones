@@ -121,8 +121,9 @@ final class QuickHideController {
                 // An accessibility reference to a retired cover must not
                 // restore a different, subsequently created presentation.
                 guard let self, let cover,
-                      self.coverWindows.contains(where: { $0.contentView === cover }) else { return }
+                      self.coverWindows.contains(where: { $0.contentView === cover && $0.isVisible }) else { return false }
                 self.restore()
+                return true
             }
             window.backgroundColor = .black
             window.isOpaque = true
@@ -240,7 +241,7 @@ final class QuickHideController {
 }
 
 private final class QuickHideCoverView: NSImageView {
-    var onDoubleClick: (() -> Void)?
+    var onDoubleClick: (() -> Bool)?
     private var gesture = DesktopDoubleClickState()
     func resetGesture() { gesture.reset() }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -255,8 +256,7 @@ private final class QuickHideCoverView: NSImageView {
     override func accessibilityPerformPress() -> Bool {
         guard let onDoubleClick else { return false }
         gesture.reset()
-        onDoubleClick()
-        return true
+        return onDoubleClick()
     }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow !== window { gesture.reset() }
@@ -272,7 +272,7 @@ private final class QuickHideCoverView: NSImageView {
                 QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) &&
                 bounds.contains(convert(event.locationInWindow, from: nil)) &&
                 event.modifierFlags.intersection(modifiers).isEmpty, timestamp: event.timestamp) {
-            onDoubleClick?()
+            _ = onDoubleClick?()
         }
     }
 }

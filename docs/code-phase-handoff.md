@@ -82,3 +82,6 @@ Unified Finder scan and pasteboard drop URL checks, including batch name ambigui
 
 ### CLI context follow-up
 Coordinate-mutating acceptance commands now verify the exact migrated read-only layout baseline before and during the executor; reports use private state storage. Added source regressions. CI, compilation and execution remain frozen.
+
+### Transition provenance follow-up
+Bound conditional hide/restore requests to environment and expiry; blocked restore before hide issuance. Retired cover accessibility and auto-profile display guards tightened. No native adapter, compilation or execution.

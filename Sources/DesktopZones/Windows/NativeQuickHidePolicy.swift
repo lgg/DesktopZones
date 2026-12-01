@@ -298,6 +298,15 @@ struct NativeHideTransitionSession {
         let expected: NativeHidePreferenceSnapshot
         let anyHostValue: NativeHidePreferenceValue
         let journalBytes: Data
+        let topology: LayoutTopology
+        let finderPID: Int32
+        let expiresAt: TimeInterval
+
+        func matches(_ observation: NativeHideTransitionObservation, journal: Data?, now: TimeInterval) -> Bool {
+            observation.isValid && observation.topology == topology && observation.finderPID == finderPID &&
+                observation.preferences == expected && journal == journalBytes &&
+                now.isFinite && now >= 0 && now <= expiresAt
+        }
     }
 
     let pending: NativeHideJournalStore.Pending
@@ -306,6 +315,7 @@ struct NativeHideTransitionSession {
     private(set) var phase: Phase = .prepared
     private var deadline: TimeInterval?
     private var lastTime: TimeInterval
+    private var issuedHide = false
 
     init?(pending: NativeHideJournalStore.Pending, initial: NativeHideTransitionObservation,
           now: TimeInterval) {
@@ -354,8 +364,11 @@ struct NativeHideTransitionSession {
             requireRecovery()
             return nil
         }
+        guard let deadline else { requireRecovery(); return nil }
+        issuedHide = true
         phase = .awaitingHide
-        return WriteRequest(expected: pending.intent.original, anyHostValue: .hidden, journalBytes: pending.bytes)
+        return WriteRequest(expected: pending.intent.original, anyHostValue: .hidden, journalBytes: pending.bytes,
+            topology: topology, finderPID: finderPID, expiresAt: deadline)
     }
 
     /// Only known endpoint values (or effective-value propagation lag) may
@@ -410,16 +423,21 @@ struct NativeHideTransitionSession {
     mutating func authorizeRestore(confirmed: Bool, observed: NativeHideTransitionObservation,
                                    journalBytes: Data?, now: TimeInterval,
                                    timeout: TimeInterval = 5) -> WriteRequest? {
-        guard confirmed, [.hidden, .awaitingHide, .recoveryRequired].contains(phase) else { return nil }
+        // A conflict during preparation does not establish even provisional
+        // ownership. Do not restore a hide performed independently before
+        // this session issued a hide request.
+        guard confirmed, issuedHide, [.hidden, .awaitingHide, .recoveryRequired].contains(phase) else { return nil }
         guard matchesEnvironment(observed, journalBytes: journalBytes),
               observed.preferences == pending.intent.expectedHidden,
               setDeadline(now: now, timeout: timeout) else {
             requireRecovery()
             return nil
         }
+        guard let deadline else { requireRecovery(); return nil }
         phase = .awaitingRestore
         return WriteRequest(expected: pending.intent.expectedHidden,
-            anyHostValue: pending.intent.original.anyHost, journalBytes: pending.bytes)
+            anyHostValue: pending.intent.original.anyHost, journalBytes: pending.bytes,
+            topology: topology, finderPID: finderPID, expiresAt: deadline)
     }
 
     /// The journal store must still check exact bytes and the original

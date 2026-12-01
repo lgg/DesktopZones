@@ -1500,6 +1500,14 @@ enum DesktopZonesSelfTest {
             let request = session.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 10)
             require(request?.expected == original && request?.anyHostValue == .hidden && request?.journalBytes == bytes,
                 "write request binds exact original and journal")
+            require(request?.matches(visible, journal: bytes, now: 10) == true &&
+                request?.matches(visible, journal: bytes, now: 16) == false &&
+                request?.matches(observed(original, .visible, .visible, pid: 124), journal: bytes, now: 10) == false,
+                "conditional write request expires and binds Finder environment")
+            guard var unissued = NativeHideTransitionSession(pending: pending, initial: visible, now: 10) else { return }
+            require(unissued.observe(hidden, journalBytes: bytes, now: 11) == .recoveryRequired &&
+                unissued.authorizeRestore(confirmed: true, observed: hidden, journalBytes: bytes, now: 11) == nil,
+                "external hide before issuance cannot be restored by this session")
             require(session.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 10) == nil,
                 "hide request is not repeated")
             let propagation = observed(.init(anyHost: .hidden, currentHost: .absent, effective: originalValue), .visible, .visible)

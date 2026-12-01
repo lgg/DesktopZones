@@ -109,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quickHide.onGestureUnavailable = { [weak self] in self?.refreshMenuState() }
         quickHide.canHide = { [weak self, weak overlayCoordinator] in
             guard let self else { return false }
+            guard let topology = DisplayIdentity.topology, overlayCoordinator?.matchesTopology(topology) == true else { return false }
             return self.visibility.visible && !self.dropQueued && !self.dragObserver.isTracking && self.fileOrganizationController?.isBusy != true &&
                 overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
@@ -404,17 +405,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let topology = DisplayIdentity.topology else { return }
         guard autoProfilesEnabled else { lastTopology = topology; return }
         guard topology != lastTopology,
+              overlayCoordinator?.matchesTopology(topology) == true,
               overlayCoordinator?.mode == .locked, overlayCoordinator?.isSessionVisible == true,
               fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
               quickHide?.isHidden != true, NSApp.modalWindow == nil,
               !dropQueued, !dragObserver.isTracking,
               let store else { return }
         cancelDeferredOrganization()
-        lastTopology = topology
         do {
             if let profile = try profiles.automatic(for: topology) {
+                guard DisplayIdentity.topology == topology,
+                      overlayCoordinator?.matchesTopology(topology) == true else { return }
                 try store.restoreProfile(profile, topology: topology)
                 overlayCoordinator?.refreshScreen()
+            }
+            if DisplayIdentity.topology == topology,
+               overlayCoordinator?.matchesTopology(topology) == true {
+                lastTopology = topology
             }
         } catch {
             autoProfilesEnabled = false

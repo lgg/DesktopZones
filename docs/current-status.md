@@ -228,3 +228,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### CLI acceptance context and private reports audit
 - Diagnostic CLI now derives mapped zones from a single validated single-display topology, requires an unchanged already-migrated disk layout for opt-in coordinate writes, and passes the same context guard into Apply/Undo. Legacy read-only migration is allowed for inspection only. Reports are written through the private managed-state writer rather than unguarded text replacement; managed export refuses staged state paths. Added regression source for corrupt/legacy/external rewrite rejection. No commands or tests executed.
+
+### Native transition provenance and topology audit
+- Conditional Native Hide requests now carry the exact topology, Finder PID and expiry in addition to the preference and journal. A preparation conflict before any hide request cannot authorize restoration of another process's hide. The model still cannot prove ownership of identical external writes or act as a real adapter. Quick Hide cover accessibility now reports actual restoration rather than success for a retired cover. Auto-profile restoration and Quick Hide refuse stale display presentations. Synthetic regression sources added, unexecuted.
