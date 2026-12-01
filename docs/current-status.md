@@ -17,7 +17,7 @@ The branch `develop/macos-fences` is an unreleased development branch. No build,
 
 ## Latest static audit
 
-The final audit acceptance counters and pinned source checkpoints are maintained in [the static audit ledger](static-audit-log.md). Historical source passes below are not final clean audits.
+The final audit acceptance counters and pinned source checkpoints are maintained in [the static audit ledger](static-audit-log.md). Passes 11 and 12 are consecutive clean repository-wide static component reviews of the same source checkpoint (2/2). Native validation and compilation remain unperformed. Earlier entries below are historical.
 - Native drag tracking now captures pre-drop icon positions, file identities, group bytes, mapped zones and display topology. Only changed coordinates can update saved membership; cancellation, directory changes, ambiguous identities and collapsed/overlapping destinations do not rewrite groups. Tracking can use the existing experimental multi-display opt-in, pauses for hidden panels, and blocks background organization while active. Finder baseline reads now use a serialized asynchronous worker with a bounded native-drag path; actual event delivery, coordinate timing and main-thread latency remain unverified.
 - Gesture monitors cancel pending state on keyboard interaction; Quick Hide checks Accessibility revocation before its hidden-state early return. Finder hit classification rejects ordinary Finder windows for both icon and empty-desktop paths.
 - Group capture preserves unavailable assignments and validates the exact prior state across confirmation. Undo/recovery/archive likewise bind confirmation to the exact record bytes. Deferred background organization is canceled on input and lifecycle transitions; discarded events are not replayed.
@@ -31,7 +31,7 @@ The final audit acceptance counters and pinned source checkpoints are maintained
 - Preview rejects incomplete or ambiguous scans, occupied targets and overlapping zones, including newly created zones during reflow. Warnings leave no planned moves.
 - Layout writes stop on external file changes; explicit group capture backs up prior valid state and refuses unsupported formats.
 - Finder operations respect active session and resize state. Ambiguous screen topology blocks coordinate mapping; hidden locked windows release their crop images.
-- These are static source findings/fixes, not successful builds or tests. The audit is not declared complete; SDK compatibility, Finder scripting and native behavior remain unverified.
+- These historical entries are static source findings/fixes, not successful builds or tests. SDK compatibility, Finder scripting and native behavior remain unverified.
 
 ## Before native CI
 - Review all changed Swift/AppleScript paths for SDK/actor isolation, resource lifetime, state/permission transitions, race windows and backwards compatibility.
@@ -287,3 +287,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Final static audit pass 11 (clean static component review)
 - Reconfirmed all 64 tracked blob identities, independently traced side-effect boundaries, event ownership, permission gates, persistence, transaction interruption and recovery, rendering and package/test source paths. No new actionable source defect found and no production/test/script changes. Eleven completed component reviews; clean streak **1/2**. No SDK, compiler, test or native validation. See [audit ledger](static-audit-log.md).
+
+
+Static checkpoint: 12 completed component reviews, passes 11–12 consecutive clean, no source changes between them. The static component-review gate is satisfied; true native Quick Hide remains blocked on real-Mac evidence, and all execution and release gates remain frozen.
