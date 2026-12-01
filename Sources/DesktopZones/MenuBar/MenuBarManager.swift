@@ -402,6 +402,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             loginItem.title = L10n.text("Launch at Login (Unavailable)")
             loginItem.state = .off
             loginItem.isEnabled = false
+        case .updating:
+            loginItem.title = L10n.text("Updating Launch at Login…")
+            loginItem.state = .mixed
+            loginItem.isEnabled = false
         }
     }
 

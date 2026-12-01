@@ -878,18 +878,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleLaunchAtLogin() {
-        guard loginItemAvailable else { return }
-        do {
-            try loginItemManager.performMenuAction()
-        } catch {
-            let alert = NSAlert(error: error)
-            alert.runModal()
+        guard loginItemAvailable, !loginItemManager.isUpdating,
+              !dropQueued, fileOrganizationController?.isPerformingOperation != true,
+              NSApp.modalWindow == nil else { return }
+        Task { @MainActor [weak self] in
+            guard let self, !self.loginItemManager.isUpdating,
+                  self.fileOrganizationController?.isPerformingOperation != true,
+                  NSApp.modalWindow == nil else { return }
+            do {
+                try await self.loginItemManager.performMenuAction {
+                    self.refreshMenuState()
+                }
+            } catch {
+                if self.visibility.visible, NSApp.modalWindow == nil {
+                    NSAlert(error: error).runModal()
+                } else {
+                    NSLog("Desktop Zones login item update failed: %@", error.localizedDescription)
+                }
+            }
+            self.refreshMenuState()
         }
-        refreshMenuState()
     }
 
     @objc func quitApplication() {
         guard NSApp.modalWindow == nil else { return }
+        if loginItemManager.isUpdating {
+            let alert = NSAlert()
+            alert.messageText = L10n.text("Launch at Login is being updated.")
+            alert.informativeText = L10n.text("Quit after the system finishes the login item operation.")
+            alert.runModal()
+            return
+        }
         if fileOrganizationController?.isPerformingOperation == true {
             cancelFinderOperation()
             return

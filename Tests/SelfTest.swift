@@ -1140,6 +1140,7 @@ enum DesktopZonesSelfTest {
         require(unchanged == bytes, "lock symlink destination remains unchanged")
     }
 
+    @MainActor
     private static func testDirectoryEntrySignatures() throws {
         try withTemporaryLayout { url in
             let root = url.deletingLastPathComponent()

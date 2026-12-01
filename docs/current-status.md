@@ -175,3 +175,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Automatic organization directory authorization
 - The watcher retains the requested Desktop path as well as the resolved directory, and invalidates when that path changes targets. An event-generation/entry-revision stamp binds queued automatic arrangement and its final authorization to the triggering directory snapshot. Revalidation detects changes even before the filesystem event is delivered; stale work is discarded instead of replayed. File identity checks also reject a retargeted Desktop root. Added source regressions for entry changes, watcher restart and symlink retarget. No execution.
+
+### Login item operation lifecycle
+- Legacy launchctl bootstrap/bootout now waits outside the main actor. A single in-progress flag blocks duplicate menu actions and shows a disabled updating state. Explicit Quit is refused during the update rather than abandoning its uncertain result. Bootstrap requires the expected application bundle, the legacy fallback condition, and exact plist bytes before and after the system operation. Failed/uncertain operations retain the plist. ServiceManagement calls still use the public main-app API. No native launchctl invocation or build/test execution.

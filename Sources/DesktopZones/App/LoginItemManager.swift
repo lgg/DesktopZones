@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import Foundation
 import ServiceManagement
 
@@ -7,6 +8,7 @@ enum LoginItemState: Equatable, Sendable {
     case enabled
     case requiresApproval
     case unavailable
+    case updating
 }
 
 @MainActor
@@ -16,6 +18,7 @@ final class LoginItemManager {
     private let fileManager: FileManager
     private let appURL: URL
     private let launchAgentURL: URL
+    private(set) var isUpdating = false
 
     init(
         fileManager: FileManager = .default,
@@ -31,6 +34,7 @@ final class LoginItemManager {
     }
 
     var state: LoginItemState {
+        if isUpdating { return .updating }
         // A legacy plist must not be hidden by a newly available main-app
         // service after upgrading. Resolve it first, without creating a second registration.
         if ManagedStateFile.existsOrUncertain(launchAgentURL) { return legacyState }
@@ -40,13 +44,17 @@ final class LoginItemManager {
         return legacyState
     }
 
-    func performMenuAction() throws {
+    func performMenuAction(onActivityChanged: @MainActor () -> Void = {}) async throws {
+        guard !isUpdating else { return }
+        isUpdating = true
+        onActivityChanged()
+        defer { isUpdating = false; onActivityChanged() }
         if ManagedStateFile.existsOrUncertain(launchAgentURL) {
-            try performLegacyAction()
+            try await performLegacyAction()
         } else if SMAppService.mainApp.status != .notFound {
             try performServiceManagementAction()
         } else {
-            try performLegacyAction()
+            try await performLegacyAction()
         }
     }
 
@@ -106,25 +114,28 @@ final class LoginItemManager {
             try SMAppService.mainApp.register()
         case .requiresApproval:
             SMAppService.openSystemSettingsLoginItems()
-        case .unavailable:
+        case .unavailable, .updating:
             throw LoginItemError.unavailable
         }
     }
 
-    private func performLegacyAction() throws {
+    private func performLegacyAction() async throws {
         switch legacyState {
         case .disabled:
-            try installLegacyLaunchAgent()
+            try await installLegacyLaunchAgent()
         case .enabled:
-            try removeLegacyLaunchAgent()
+            try await removeLegacyLaunchAgent()
         case .requiresApproval:
             SMAppService.openSystemSettingsLoginItems()
-        case .unavailable:
+        case .unavailable, .updating:
             throw LoginItemError.unavailable
         }
     }
 
-    private func installLegacyLaunchAgent() throws {
+    private func installLegacyLaunchAgent() async throws {
+        guard appURL.isFileURL, appURL.pathExtension == "app",
+              Bundle(url: appURL)?.bundleIdentifier == "com.steven.DesktopZones",
+              SMAppService.mainApp.status == .notFound else { throw LoginItemError.unavailable }
         let directory = launchAgentURL.deletingLastPathComponent()
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try PropertyListSerialization.data(
@@ -136,30 +147,41 @@ final class LoginItemManager {
         let domain = "gui/\(getuid())"
         // A failed bootstrap may have partially registered the job. Keep the
         // exact plist for diagnosis rather than deleting uncertain state.
-        let exitCode = try runLaunchctl(["bootstrap", domain, launchAgentURL.path])
+        guard try ManagedStateFile.read(launchAgentURL) == data else { throw LoginItemError.unavailable }
+        let exitCode = try await Self.runLaunchctl(["bootstrap", domain, launchAgentURL.path])
         guard exitCode == 0 else { throw LoginItemError.launchctlFailed(exitCode) }
+        guard try ManagedStateFile.read(launchAgentURL) == data else { throw LoginItemError.unavailable }
     }
 
-    private func removeLegacyLaunchAgent() throws {
+    private func removeLegacyLaunchAgent() async throws {
         guard let original = try ManagedStateFile.read(launchAgentURL), Self.isOwnedLegacyPlist(original) else {
             throw LoginItemError.unavailable
         }
         let target = "gui/\(getuid())/\(Self.legacyLabel)"
-        let status = try runLaunchctl(["bootout", target])
+        let status = try await Self.runLaunchctl(["bootout", target])
         guard status == 0 else { throw LoginItemError.launchctlFailed(status) }
         guard try ManagedStateFile.read(launchAgentURL) == original else { throw LoginItemError.unavailable }
         try fileManager.removeItem(at: launchAgentURL)
     }
 
-    private func runLaunchctl(_ arguments: [String]) throws -> Int32 {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus
+    /// Keep a potentially slow launchctl operation off AppKit's main actor.
+    /// No cancellation claim: the service mutation may already have occurred.
+    private nonisolated static func runLaunchctl(_ arguments: [String]) async throws -> Int32 {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let result = Result<Int32, Error> {
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+                    process.arguments = arguments
+                    process.standardOutput = FileHandle.nullDevice
+                    process.standardError = FileHandle.nullDevice
+                    try process.run()
+                    process.waitUntilExit()
+                    return process.terminationStatus
+                }
+                continuation.resume(with: result)
+            }
+        }
     }
 
     private enum LoginItemError: LocalizedError {

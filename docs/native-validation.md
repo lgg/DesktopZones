@@ -103,3 +103,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Run the exact-predecessor fixture: interrupt a group-only transaction after journal creation, simulate absent active Undo, and verify recovery restores the original serialized bytes. Reformat an active predecessor independently and verify recovery refuses it. Confirm legacy journal compatibility and oversized-journal refusal.
 
 - Trigger automatic rules, then create/replace an entry before the async read completes; the old authorization must be rejected. Restart the watcher and retarget a synthetic Desktop symlink; old stamps must be invalid. Check that normal Finder metadata writes do not trigger rearrangement. Tests remain unexecuted.
+
+- Verify legacy login bootstrap/bootout with a staged app and no active SMAppService registration. During a slow operation the menu should stay responsive and show Updating; another toggle is ignored. Verify failed bootstrap retains diagnostic plist, and external plist edits are not removed. Check explicit Quit and normal logout independently.
