@@ -587,6 +587,27 @@ enum DesktopZonesSelfTest {
         require(outsideReplacement == saved, "same-name outside replacement cannot erase original saved identity")
         let expectedIdentity = try PersistentMembershipStore.identities(names: ["original.txt"]) { _ in identity }
         try PersistentMembershipStore.verify(expectedIdentity) { _ in identity }
+        require(PersistentMembershipStore.supportsIdentity(mode: mode_t(S_IFREG), links: 1),
+            "ordinary regular files and Finder alias files are eligible")
+        require(!PersistentMembershipStore.supportsIdentity(mode: mode_t(S_IFREG), links: 2),
+            "hard-linked files cannot identify a unique Finder icon")
+        require(PersistentMembershipStore.supportsIdentity(mode: mode_t(S_IFDIR), links: 3),
+            "directory link count does not imply hard-link ambiguity")
+        require(!PersistentMembershipStore.supportsIdentity(mode: mode_t(S_IFLNK), links: 1),
+            "symbolic links are not Finder alias files")
+        let invalidIdentity = DesktopFileIdentity(volume: "", inode: 0, created: identity.created)
+        do {
+            _ = try PersistentMembershipStore.identities(names: ["valid"]) { _ in invalidIdentity }
+            require(false, "invalid returned identity refused")
+        } catch {}
+        do {
+            _ = try PersistentMembershipStore.identities(names: ["same.txt", "SAME.txt"]) { _ in identity }
+            require(false, "ambiguous names refused before identity access")
+        } catch {}
+        do {
+            try PersistentMembershipStore.verify(["a": identity, "b": identity]) { _ in identity }
+            require(false, "ambiguous expected identities cannot authorize a write")
+        } catch {}
         do {
             try PersistentMembershipStore.verify(expectedIdentity) { _ in replacementIdentity }
             require(false, "same-name replacement must fail identity verification")

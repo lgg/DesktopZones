@@ -234,3 +234,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Common AppKit termination audit
 - All normal AppKit quit requests now share the same protection for modal dialogs, in-flight login updates and active Finder operations. Queued work and edit gestures are invalidated before the unsaved-layout confirmation. The termination callback no longer retries a save after explicit Quit Without Saving; scheduled saves are cancelled. Force quit/power loss are not intercepted; journal recovery remains necessary. Added pure decision regressions, unexecuted.
+
+### Stable identity ambiguity audit
+- A regular file with multiple hard links can have independently positioned Finder icons but shares the v1 volume/inode identity. Identity reads now fail closed for multi-link regular files (including links outside Desktop), while directories retain their normal link-count semantics and ordinary Finder alias files remain eligible. The link state is rechecked after metadata reads. Identity collection/verification rejects unsafe or folded-name-ambiguous keys, invalid identities and duplicate identities at the shared boundary. Added pure source regressions; real Finder aliases and hard-link transitions still require native verification.

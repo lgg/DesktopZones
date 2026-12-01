@@ -132,3 +132,6 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 ### Graceful termination acceptance
 - Verify menu Quit, Cmd-Q/system Quit and logout/shutdown requests during an active Finder read, login service mutation, modal confirmation and unsaved-layout failure. An active operation must not be reported finished merely because quit was requested; after the read drains, a new normal quit may proceed. Choosing Quit Without Saving must not retry a write during termination. Force quit and power loss remain journal-recovery cases. No execution yet.
+
+### Stable file identity acceptance
+- Verify ordinary files, folders and Finder-created aliases remain identifiable, while symbolic links, regular files with multiple hard links (including an alias outside Desktop), replacement and link-count changes fail closed. Existing saved membership for an unavailable identity must remain recoverable rather than being assigned to a different item. Native acceptance remains unexecuted.

@@ -88,3 +88,6 @@ Bound conditional hide/restore requests to environment and expiry; blocked resto
 
 ### Graceful termination follow-up
 Moved quit safety into the common AppKit termination delegate; cancelled queued actions and prevented retrying explicitly discarded saves. Added source regressions and acceptance cases. No build or test execution.
+
+### Stable identity follow-up
+Excluded hard-link ambiguity at the shared identity boundary and strengthened collection/verification. Finder alias files remain eligible as regular single-link files; native behavior not tested. No build/test execution.

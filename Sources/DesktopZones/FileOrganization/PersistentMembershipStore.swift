@@ -171,6 +171,15 @@ final class PersistentMembershipStore {
         name.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
+    /// A regular file with multiple hard links has one inode but can have
+    /// multiple independent Finder icons. The persisted v1 identity cannot
+    /// distinguish those names, even if only one appears in a scan.
+    nonisolated static func supportsIdentity(mode: mode_t, links: UInt64) -> Bool {
+        let kind = mode & mode_t(S_IFMT)
+        if kind == mode_t(S_IFREG) { return links == 1 }
+        return kind == mode_t(S_IFDIR) && links > 0
+    }
+
     func identity(for name: String) throws -> DesktopFileIdentity {
         guard let desktop, Self.isSafeName(name) else {
             throw PersistentMembershipError.unavailable(name)
@@ -182,7 +191,7 @@ final class PersistentMembershipStore {
         guard lstat(root.path, &rootBefore) == 0,
               (rootBefore.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
               lstat(item.path, &before) == 0, before.st_dev == rootBefore.st_dev,
-              [(mode_t(S_IFREG)), mode_t(S_IFDIR)].contains(before.st_mode & mode_t(S_IFMT)),
+              Self.supportsIdentity(mode: before.st_mode, links: UInt64(before.st_nlink)),
               let attrs = try? fileManager.attributesOfItem(atPath: item.path),
               let volume = try? root.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,
               !volume.isEmpty,
@@ -204,21 +213,27 @@ final class PersistentMembershipStore {
               desktop.resolvingSymlinksInPath().standardizedFileURL == root,
               before.st_dev == after.st_dev, before.st_ino == after.st_ino,
               before.st_mode == after.st_mode,
+              Self.supportsIdentity(mode: after.st_mode, links: UInt64(after.st_nlink)),
+              (before.st_mode & mode_t(S_IFMT) != mode_t(S_IFREG) || before.st_nlink == after.st_nlink),
               before.st_birthtimespec.tv_sec == after.st_birthtimespec.tv_sec,
               before.st_birthtimespec.tv_nsec == after.st_birthtimespec.tv_nsec else {
             throw PersistentMembershipError.unavailable(name)
         }
-        return DesktopFileIdentity(volume: volume, inode: inode.uint64Value, created: created)
+        let result = DesktopFileIdentity(volume: volume, inode: inode.uint64Value, created: created)
+        guard result.isValid else { throw PersistentMembershipError.unavailable(name) }
+        return result
     }
 
     static func identities(names: [String], identify: (String) throws -> DesktopFileIdentity) throws -> [String: DesktopFileIdentity] {
-        guard Set(names).count == names.count else { throw PersistentMembershipError.invalidDocument }
+        guard FileMembershipSnapshot.unambiguousNames(names), names.allSatisfy(Self.isSafeName) else {
+            throw PersistentMembershipError.invalidDocument
+        }
         var result: [String: DesktopFileIdentity] = [:]
         var seen = Set<DesktopFileIdentity>()
         for name in names {
             let identity = try identify(name)
-            guard seen.insert(identity).inserted else {
-                throw PersistentMembershipError.conflict(["Ambiguous file identity: \(name)"])
+            guard identity.isValid, seen.insert(identity).inserted else {
+                throw PersistentMembershipError.conflict(["Invalid or ambiguous file identity: \(name)"])
             }
             result[name] = identity
         }
@@ -226,6 +241,11 @@ final class PersistentMembershipStore {
     }
 
     static func verify(_ expected: [String: DesktopFileIdentity], identify: (String) throws -> DesktopFileIdentity) throws {
+        let names = Array(expected.keys)
+        guard FileMembershipSnapshot.unambiguousNames(names), names.allSatisfy(Self.isSafeName),
+              expected.values.allSatisfy(\.isValid), Set(expected.values).count == expected.count else {
+            throw PersistentMembershipError.invalidDocument
+        }
         for (name, identity) in expected {
             guard try identify(name) == identity else {
                 throw PersistentMembershipError.conflict(["File changed since preview: \(name)"])
