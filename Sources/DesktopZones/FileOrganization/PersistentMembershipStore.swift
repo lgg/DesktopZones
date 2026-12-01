@@ -80,7 +80,10 @@ struct NativeDragEvidence: Sendable {
     static func matchSource(at point: CGPoint, in snapshot: FileMembershipSnapshot,
                             selectedNames: Set<String>, accessibilityTitle: String? = nil) -> String? {
         guard snapshot.isComplete, let metrics = snapshot.iconMetrics,
-              metrics.supportsCoordinateWrites, point.x.isFinite, point.y.isFinite else { return nil }
+              metrics.supportsCoordinateWrites, point.x.isFinite, point.y.isFinite,
+              !selectedNames.isEmpty,
+              selectedNames.isSubset(of: Set(snapshot.allItems.map(\.name))),
+              snapshot.selectedNames.map({ $0 == selectedNames }) ?? true else { return nil }
         // Image geometry alone is sufficient only for one unambiguous icon.
         // A label hit additionally requires the exact Finder AX title, live
         // selection, direct Desktop provenance and a plausible footprint.
@@ -128,7 +131,11 @@ struct NativeDragEvidence: Sendable {
         // Finder drags a selection together. A selected item moving in an
         // unrelated direction is not evidence that it participated in this drag.
         for item in after.allItems {
-            guard let prior = old[item.name] else { return false }
+            guard let prior = old[item.name],
+                  prior.isDirectDesktopItem == item.isDirectDesktopItem,
+                  prior.finderURL == item.finderURL,
+                  prior.isFolder == item.isFolder,
+                  prior.nameExtension == item.nameExtension else { return false }
             if item.position == prior.position { continue }
             guard selectedNames.contains(item.name), item.isDirectDesktopItem,
                   abs(CGFloat(item.position[0]) - CGFloat(prior.position[0]) - actualX) <= tolerance,
@@ -295,7 +302,8 @@ final class PersistentMembershipStore {
     }
 
     func capture(_ snapshot: FileMembershipSnapshot, expectedBaseline: Data?,
-                 expectedIdentities: [String: DesktopFileIdentity]? = nil) throws -> Int {
+                 expectedIdentities: [String: DesktopFileIdentity]? = nil,
+                 validateContext: () throws -> Void = {}) throws -> Int {
         guard try stateBytes() == expectedBaseline else {
             throw PersistentMembershipError.conflict(["Saved groups changed after confirmation was opened."])
         }
@@ -313,7 +321,7 @@ final class PersistentMembershipStore {
         }
         try requireBaseline(expectedBaseline)
         if expectedBaseline != nil, Set(previous.members) == Set(document.members) { return document.members.count }
-        try write(document, replacing: expectedBaseline, backup: true)
+        try write(document, replacing: expectedBaseline, backup: true, validateContext: validateContext)
         return document.members.count
     }
 
@@ -385,7 +393,7 @@ final class PersistentMembershipStore {
     }
 
     func synchronizeDrag(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence,
-                         after: FileMembershipSnapshot) throws {
+                         after: FileMembershipSnapshot, validateContext: () throws -> Void = {}) throws {
         guard evidence.matches(before: baseline.snapshot, after: after, selectedNames: baseline.selectedNames) else { return }
         guard try stateBytes() == baseline.state else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the drag."])
@@ -405,7 +413,7 @@ final class PersistentMembershipStore {
             }
         }
         try requireBaseline(baseline.state)
-        try write(document, replacing: baseline.state, backup: false)
+        try write(document, replacing: baseline.state, backup: false, validateContext: validateContext)
     }
 
     /// Only actual coordinate changes can update membership; an aborted drag
@@ -434,7 +442,9 @@ final class PersistentMembershipStore {
         // same-name replacement and hard-link ambiguity must fail closed.
         for item in after.allItems {
             guard old[item.name]?.isDirectDesktopItem == item.isDirectDesktopItem,
-                  old[item.name]?.finderURL == item.finderURL else { return previous }
+                  old[item.name]?.finderURL == item.finderURL,
+                  old[item.name]?.isFolder == item.isFolder,
+                  old[item.name]?.nameExtension == item.nameExtension else { return previous }
             let actual = item.isDirectDesktopItem ? (try? identify(item.name)) : nil
             guard actual == identities[item.name] else {
                 throw PersistentMembershipError.conflict(["Desktop identity changed: \(item.name)"])
@@ -474,7 +484,8 @@ final class PersistentMembershipStore {
         try ManagedStateFile.read(url)
     }
 
-    private func write(_ document: PersistentZoneDocument, replacing baseline: Data?, backup: Bool) throws {
+    private func write(_ document: PersistentZoneDocument, replacing baseline: Data?, backup: Bool,
+                       validateContext: () throws -> Void = {}) throws {
         guard Self.valid(document), try stateBytes() == baseline else {
             throw PersistentMembershipError.conflict(["Saved groups changed on disk; retry after reviewing them."])
         }
@@ -489,6 +500,7 @@ final class PersistentMembershipStore {
         guard try stateBytes() == baseline else {
             throw PersistentMembershipError.conflict(["Saved groups changed on disk; no replacement was written."])
         }
+        try validateContext()
         try ManagedStateFile.replace(bytes, at: url, expected: baseline)
     }
 

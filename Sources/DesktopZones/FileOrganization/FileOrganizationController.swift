@@ -206,7 +206,13 @@ final class FileOrganizationController {
         guard try FinderMembershipService.runningFinderPID() == baseline.finderPID,
               AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID else { return }
-        try persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot)
+        try persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot) {
+            try self.ensureCurrent(zones)
+            guard try FinderMembershipService.runningFinderPID() == baseline.finderPID,
+                  AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID,
+                  FinderDesktopPreferenceEvidence.read() == .compatible else { throw CancellationError() }
+        }
     }
 
     func capturePersistentGroups(zones: [Zone]) {
@@ -234,7 +240,10 @@ final class FileOrganizationController {
             guard FinderDesktopPreferenceEvidence.read() == .compatible else {
                 throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
             }
-            let saved = try persistentGroups.capture(latest, expectedBaseline: baseline, expectedIdentities: expected)
+            let saved = try persistentGroups.capture(latest, expectedBaseline: baseline, expectedIdentities: expected) {
+                try self.ensureCurrent(zones)
+                guard FinderDesktopPreferenceEvidence.read() == .compatible else { throw CancellationError() }
+            }
             showReport(title: L10n.text("Saved Groups"), text: "Saved \(saved) file identities. No files or icons moved.")
             onStateChanged?()
         }

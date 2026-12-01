@@ -135,3 +135,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 ### Stable file identity acceptance
 - Verify ordinary files, folders and Finder-created aliases remain identifiable, while symbolic links, regular files with multiple hard links (including an alias outside Desktop), replacement and link-count changes fail closed. Existing saved membership for an unavailable identity must remain recoverable rather than being assigned to a different item. Native acceptance remains unexecuted.
+
+- During a native drag or manual group capture, change Finder view settings or restart Finder during identity enumeration; final publication must refuse stale evidence. Confirm changed file kind/URL and selection mismatch discard the gesture. These scenarios remain unexecuted.

@@ -454,6 +454,17 @@ enum DesktopZonesSelfTest {
         divergent.iconMetrics = evidenceBefore.iconMetrics
         require(!evidence.matches(before: evidenceBefore, after: divergent, selectedNames: Set(ids.keys)),
             "independently moved selected icon rejects native drag")
+        var changedKind = dragSnapshot([], [fileEnd,
+            FinderDesktopEntry(name: folderEnd.name, position: folderEnd.position, isFolder: false)])
+        changedKind.iconMetrics = evidenceBefore.iconMetrics
+        require(!evidence.matches(before: evidenceBefore, after: changedKind, selectedNames: Set(ids.keys)),
+            "changed Finder object type rejects gesture even at matching positions")
+        var selectedBefore = evidenceBefore
+        selectedBefore.selectedNames = [fileStart.name]
+        require(!evidence.matches(before: selectedBefore, after: evidenceAfter, selectedNames: Set(ids.keys)),
+            "caller cannot broaden captured native selection")
+        require(NativeDragEvidence.matchSource(at: start, in: evidenceBefore,
+            selectedNames: [fileStart.name, "not-present"]) == nil, "missing selected object rejects gesture")
         let multi = try PersistentMembershipStore.mergeDragged(previous: prior, before: multiBefore, after: multiAfter,
             zones: [defaultZone, secondZone], identities: ids, selectedNames: Set(ids.keys)) {
             guard let found = ids[$0] else { throw PersistentMembershipError.unavailable($0) }

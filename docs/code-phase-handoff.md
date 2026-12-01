@@ -94,3 +94,6 @@ Excluded hard-link ambiguity at the shared identity boundary and strengthened co
 
 ### Native hide dispatch boundary follow-up
 Added a one-shot request consumption gate, bounded timestamp/visibility revalidation and permanent invalidation on observed environment changes. No real preference writer; tests remain source-only and full acceptance remains open.
+
+### Native drag publication follow-up
+Added a final context guard before publishing group data, and tightened selection/provenance comparison. No native run or compilation; whole-project audit gate remains open.

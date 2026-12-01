@@ -240,3 +240,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Native hide one-shot dispatch audit
 - Distinguished conditional request issuance from consumption at the future write boundary. Requests are unique, expire, require the exact journal and current environment, and hide requests require all displays still visible. A never-consumed request, completed restoration or invalidated environment cannot authorize a subsequent restore of an independent hide. Added synthetic regression sources for replay, clock bounds and ownership transitions. No live adapter or native execution.
+
+### Native drag final publication audit
+- Native drag evidence now requires the passed selection to match a recorded selection, if present, and refuses metadata/provenance changes even on stationary entries. Persistent group writes accept a final context guard after encoding and backup preparation; native drag rechecks operation context, Finder PID/focus, Accessibility, buttons and independent view evidence at that boundary. Manual group capture also rechecks current context and view evidence. Added source regressions for selection mismatch and changed object kind. No execution; live preference propagation and Finder gesture delivery remain unverified.
