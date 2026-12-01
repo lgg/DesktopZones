@@ -17,6 +17,7 @@ enum DesktopZonesSelfTest {
         try testNativeHideRecoveryPolicy()
         try testNativeHideEvidenceAndJournal()
         try testNativeHideTransitionSession()
+        try testGroupPublicationContext()
         try testDirectoryEntrySignatures()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
@@ -1109,6 +1110,12 @@ enum DesktopZonesSelfTest {
             "collateral icon movement detected")
         require(!FileArrangementExecutor.postflightConflicts(items: [planned], before: decoded + [outside], after: [endpoint]).isEmpty,
             "concurrent removal detected")
+        let changedKind = FinderDesktopEntry(name: outside.name, position: outside.position, isFolder: true)
+        require(!FileArrangementExecutor.postflightConflicts(items: [planned], before: decoded + [outside],
+            after: [endpoint, changedKind]).isEmpty, "changed object kind detected despite unchanged position")
+        let caseAlias = FinderDesktopEntry(name: "OTHER.TXT", position: [700, 700])
+        require(!FileArrangementExecutor.postflightConflicts(items: [planned], before: decoded + [outside, caseAlias],
+            after: [endpoint, outside, caseAlias]).isEmpty, "folded-name ambiguity blocks postflight")
         let invalidMove = FileArrangementUndoItem(name: "bad", originalPosition: [], targetPosition: [1, 2])
         require(FileArrangementExecutor.appleScript(items: [invalidMove]).contains("7207"), "malformed script input fails safely")
         let invalid = list([list([name, list([name, coordinate])])])
@@ -1518,6 +1525,46 @@ enum DesktopZonesSelfTest {
         }
     }
 
+
+    @MainActor
+    private static func testGroupPublicationContext() throws {
+        try withTemporaryLayout { url in
+            let desktop = url.deletingLastPathComponent().appendingPathComponent("Desktop", isDirectory: true)
+            try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
+            let file = desktop.appendingPathComponent("item.txt")
+            try Data("fixture".utf8).write(to: file)
+            let store = PersistentMembershipStore(url: url, desktop: desktop)
+            let zone = ZoneLayout.defaultZones(in: CGSize(width: 1200, height: 800))[0]
+            let point = [Int(zone.x + zone.width / 2), Int(zone.y + zone.height / 2)]
+            let entry = FinderDesktopEntry(name: "item.txt", position: point, finderURL: file.absoluteString)
+            let snapshot = FileMembershipSnapshot(finderItemCount: 1,
+                memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: zone), items: [entry])],
+                outsideItems: [], failures: [], iconMetrics: .baseline)
+            var validationCalled = false
+            do {
+                _ = try store.capture(snapshot, expectedBaseline: nil) {
+                    validationCalled = true
+                    throw CancellationError()
+                }
+                require(false, "late group publication cancellation must abort")
+            } catch is CancellationError {}
+            let absent = try ManagedStateFile.read(url)
+            require(validationCalled && absent == nil, "final guard cancels publication without a new group file")
+            let count = try store.capture(snapshot, expectedBaseline: nil)
+            require(count == 1, "same group capture succeeds without cancellation")
+            let baseline = try store.captureBaseline()
+            let moved = FileMembershipSnapshot(finderItemCount: 1,
+                memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: zone), items: [])],
+                outsideItems: [FinderDesktopEntry(name: entry.name, position: [100, 100], finderURL: file.absoluteString)],
+                failures: [], iconMetrics: .baseline)
+            do {
+                _ = try store.capture(moved, expectedBaseline: baseline) { throw CancellationError() }
+                require(false, "late cancellation cannot replace prior groups")
+            } catch is CancellationError {}
+            let preserved = try ManagedStateFile.read(url)
+            require(preserved == baseline, "late cancellation preserves prior group bytes")
+        }
+    }
 
     private static func testNativeHideTransitionSession() throws {
         let topology = LayoutTopology(primaryID: "main", screens: [

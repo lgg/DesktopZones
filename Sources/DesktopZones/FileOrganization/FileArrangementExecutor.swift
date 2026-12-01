@@ -208,9 +208,12 @@ final class FileArrangementExecutor {
         try checkFinder(finderPID)
         guard snapshot.isComplete else { throw FileOrganizationError.unsafePreview(snapshot.failures + ["Incomplete Finder scan"]) }
         let affectedNames = Set(transaction.document.items.map(\.name))
-        guard snapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem) else {
-            throw PersistentMembershipError.conflict(["Recovery includes a virtual or unverified Finder item."])
+        let initialObjects = snapshot.outsideItems.filter { affectedNames.contains($0.name) }
+        guard initialObjects.count == affectedNames.count,
+              initialObjects.allSatisfy({ $0.isDirectDesktopItem && $0.finderURL != nil }) else {
+            throw PersistentMembershipError.conflict(["Recovery includes a missing, virtual or unverified Finder item."])
         }
+        let initialByName = Dictionary(uniqueKeysWithValues: initialObjects.map { ($0.name, $0) })
         guard let metrics = snapshot.iconMetrics,
               transaction.document.iconMetrics == nil || transaction.document.iconMetrics == metrics else {
             throw PersistentMembershipError.conflict(["Restore the original Finder view options before recovery."])
@@ -237,7 +240,11 @@ final class FileArrangementExecutor {
         let finalSnapshot = try await access.read()
         try checkFinder(finderPID)
         guard finalSnapshot.isComplete, finalSnapshot.iconMetrics == metrics,
-              finalSnapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy(\.isDirectDesktopItem),
+              finalSnapshot.outsideItems.filter({ affectedNames.contains($0.name) }).allSatisfy({ item in
+                  guard let original = initialByName[item.name] else { return false }
+                  return item.isDirectDesktopItem && item.finderURL != nil &&
+                      Self.sameObjectMetadata(original, item)
+              }),
               try transaction.recoveryMoves(observed: finalSnapshot.outsideItems, metrics: metrics).isEmpty else {
             throw FileOrganizationError.recoveryRequired("Not all recorded icons are at their original positions.")
         }
@@ -305,7 +312,10 @@ final class FileArrangementExecutor {
               items.allSatisfy({ !$0.name.isEmpty && $0.originalPosition.count == 2 && $0.targetPosition.count == 2 }) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
-        guard access.allowsCoordinateWrites || items.allSatisfy({ $0.originalPosition == $0.targetPosition }) else {
+        let changesCoordinates = items.contains { $0.originalPosition != $0.targetPosition }
+        guard !changesCoordinates || (access.allowsCoordinateWrites && preview.iconMetrics?.supportsCoordinateWrites == true) else {
+            // A preview produced without live icon metrics may be useful for
+            // diagnostics but must not authorize coordinate mutation.
             throw FileOrganizationError.invalidUndoSnapshot
         }
         let finderPID = try access.runningPID()
@@ -716,12 +726,20 @@ final class FileArrangementExecutor {
     }
 
     /// The caller retains the journal if the environment changes mid-operation.
+    private static func sameObjectMetadata(_ original: FinderDesktopEntry, _ current: FinderDesktopEntry) -> Bool {
+        original.name == current.name && original.finderURL == current.finderURL &&
+            original.isDirectDesktopItem == current.isDirectDesktopItem &&
+            original.isFolder == current.isFolder && original.nameExtension == current.nameExtension
+    }
+
     static func postflightConflicts(items: [FileArrangementUndoItem], before: [FinderDesktopEntry],
                                     after: [FinderDesktopEntry]) -> [String] {
-        guard Set(before.map(\.name)).count == before.count,
-              Set(after.map(\.name)).count == after.count,
-              Set(items.map(\.name)).count == items.count,
-              before.allSatisfy(\.hasValidPosition), after.allSatisfy(\.hasValidPosition) else {
+        guard FileMembershipSnapshot.unambiguousNames(before.map(\.name)),
+              FileMembershipSnapshot.unambiguousNames(after.map(\.name)),
+              FileMembershipSnapshot.unambiguousNames(items.map(\.name)),
+              before.allSatisfy(\.hasValidPosition), after.allSatisfy(\.hasValidPosition),
+              items.allSatisfy({ $0.targetPosition.count == 2 &&
+                  $0.targetPosition.allSatisfy { Int32(exactly: $0) != nil } }) else {
             return ["Malformed or duplicate Finder verification rows."]
         }
         let old = Dictionary(uniqueKeysWithValues: before.map { ($0.name, $0) })
@@ -733,7 +751,7 @@ final class FileArrangementExecutor {
         var issues: [String] = []
         for name in old.keys.sorted() {
             guard let original = old[name], let current = latest[name] else { continue }
-            if original.finderURL != current.finderURL || original.isDirectDesktopItem != current.isDirectDesktopItem {
+            if !sameObjectMetadata(original, current) {
                 issues.append("Finder object changed: " + name)
             }
             if current.position != (affected[name] ?? original.position) {

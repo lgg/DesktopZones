@@ -223,7 +223,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if showAlert {
                 let alert = NSAlert()
                 alert.messageText = L10n.text("Finder organization is unavailable for this layout.")
-                alert.informativeText = L10n.text("Use one display, or explicitly enable experimental multi-display Finder organization. Every zone must have a valid visible area.")
+                alert.informativeText = nativeHideJournal.hasPending
+                    ? L10n.text("Review the Native Hide recovery journal before hiding the desktop.")
+                    : L10n.text("Use one display, or explicitly enable experimental multi-display Finder organization. Every zone must have a valid visible area.")
                 alert.runModal()
             }
             return nil

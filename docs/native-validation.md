@@ -139,3 +139,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - During a native drag or manual group capture, change Finder view settings or restart Finder during identity enumeration; final publication must refuse stale evidence. Confirm changed file kind/URL and selection mismatch discard the gesture. These scenarios remain unexecuted.
 
 - With synthetic native-hide journals in the authorized validation environment, verify the review menu remains visible for malformed or conflicting journals, prevents Quick Hide and coordinate operations while unresolved, and archives only after user visibility confirmation and exact original preference/byte checks. A preference change during the confirmation must retain the journal. No native system-setting writes should occur.
+
+- Verify coordinate Apply cannot start from a metrics-less diagnostic preview and that recovery retains a journal when any affected object's URL or kind becomes unverifiable, including already-restored items. Test cancellation at the final group publication guard; prior group bytes must remain intact. Added test sources, not executed.
