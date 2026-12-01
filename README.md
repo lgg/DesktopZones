@@ -1,4 +1,25 @@
-# Desktop Zones Native
+<div align="center">
+
+<img src="Resources/AppIcon.svg" width="88" height="88" alt="Desktop Zones Native icon">
+
+<h1>Desktop Zones Native</h1>
+
+**Your desktop. Your zones.**
+
+A native macOS menu bar app for organizing desktop space with glass zones.<br>Multi-display layouts, layout profiles and experimental Finder icon management in this fork.
+
+[![VIEW DEVELOPMENT STATUS](https://img.shields.io/badge/VIEW%20DEVELOPMENT%20STATUS-4d86ed?style=for-the-badge)](docs/current-status.md)
+
+![Platform macOS](https://img.shields.io/badge/platform-macOS-4d86ed)
+![Swift](https://img.shields.io/badge/language-Swift-F05138)
+![Fork status in development](https://img.shields.io/badge/fork-in%20development-555)
+![Native validation pending](https://img.shields.io/badge/native%20validation-pending-d97706)
+
+[Roadmap](ROADMAP.md) · [Current status](docs/current-status.md) · [User guide (RU)](USER_GUIDE.ru.md) · [Native validation](docs/native-validation.md) · [Upstream](https://github.com/wrj525315338-source/DesktopZones)
+
+</div>
+
+---
 
 **Fork code-phase status:** see [current status](docs/current-status.md) and [remaining work / audit handoff](docs/code-phase-handoff.md) and [final static audit ledger](docs/static-audit-log.md). Native Finder drag observation and journaled explicit drops have source implementations, not macOS acceptance results. Quick Hide still uses a visual cover; preserving dynamic wallpaper during actual native icon hiding remains unresolved.
 
