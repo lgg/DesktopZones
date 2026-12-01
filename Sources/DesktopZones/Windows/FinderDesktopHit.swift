@@ -5,6 +5,7 @@ import CoreGraphics
 @MainActor
 enum FinderDesktopHit {
     struct Result {
+        let finderPID: pid_t
         let role: String
         let subrole: String?
         let desktopAncestor: Bool
@@ -70,7 +71,7 @@ enum FinderDesktopHit {
         guard ProcessInfo.processInfo.systemUptime < deadline,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
               AXIsProcessTrusted() else { return nil }
-        return Result(role: hitRole, subrole: hitSubrole, desktopAncestor: desktop,
+        return Result(finderPID: pid, role: hitRole, subrole: hitSubrole, desktopAncestor: desktop,
             ordinaryWindowAncestor: ordinaryWindow, verifiedDesktopLayer: verifiedLayer)
     }
 

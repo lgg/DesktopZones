@@ -116,7 +116,13 @@ final class QuickHideController {
             cover.setAccessibilityElement(true)
             cover.setAccessibilityRole(.button)
             cover.setAccessibilityLabel(L10n.text("Restore desktop icons and zones"))
-            cover.onDoubleClick = { [weak self] in self?.restore() }
+            cover.onDoubleClick = { [weak self, weak cover] in
+                // An accessibility reference to a retired cover must not
+                // restore a different, subsequently created presentation.
+                guard let self, let cover,
+                      self.coverWindows.contains(where: { $0.contentView === cover }) else { return }
+                self.restore()
+            }
             window.backgroundColor = .black
             window.isOpaque = true
             window.contentView = cover
@@ -145,6 +151,11 @@ final class QuickHideController {
         coverWindows.removeAll()
         gesture.reset()
         onVisibilityChanged?(false)
+    }
+
+    func cancelGestures() {
+        gesture.reset()
+        for window in coverWindows { (window.contentView as? QuickHideCoverView)?.resetGesture() }
     }
 
     func stop() {
@@ -195,8 +206,7 @@ final class QuickHideController {
         if isHidden {
             // Global events belong to another window/application, not our
             // covers. They invalidate an incomplete local double-click.
-            for window in coverWindows { (window.contentView as? QuickHideCoverView)?.resetGesture() }
-            gesture.reset()
+            cancelGestures()
             return
         }
         guard canHide?() == true,
@@ -212,14 +222,14 @@ final class QuickHideController {
         guard let point = event.cgEvent?.location else { gesture.reset(); return }
         switch event.type {
         case .leftMouseDown:
-            let empty = !modified && (event.clickCount == 1 || event.clickCount == 2) &&
+            let empty = !modified && NSEvent.pressedMouseButtons == 1 && (event.clickCount == 1 || event.clickCount == 2) &&
                 FinderDesktopHit.at(point)?.isEmptyDesktop == true
             gesture.down(count: event.clickCount, point: point, eligible: empty,
                 timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
         case .leftMouseDragged:
             gesture.reset()
         case .leftMouseUp:
-            let empty = !modified && gesture.hasPendingPress && FinderDesktopHit.at(point)?.isEmptyDesktop == true
+            let empty = !modified && NSEvent.pressedMouseButtons == 0 && gesture.hasPendingPress && FinderDesktopHit.at(point)?.isEmptyDesktop == true
             if gesture.up(count: event.clickCount, point: point, eligible: empty, timestamp: event.timestamp),
                NSEvent.pressedMouseButtons == 0 { _ = toggle() }
         default: gesture.reset()
@@ -236,7 +246,9 @@ private final class QuickHideCoverView: NSImageView {
     override func mouseDown(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         gesture.down(count: event.clickCount, point: event.locationInWindow,
-            eligible: event.modifierFlags.intersection(modifiers).isEmpty,
+            eligible: NSEvent.pressedMouseButtons == 1 &&
+                QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) &&
+                event.modifierFlags.intersection(modifiers).isEmpty,
             timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
     }
     override func accessibilityPerformPress() -> Bool {
@@ -255,7 +267,10 @@ private final class QuickHideCoverView: NSImageView {
     override func mouseUp(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         if gesture.up(count: event.clickCount, point: event.locationInWindow,
-            eligible: bounds.contains(convert(event.locationInWindow, from: nil)) && event.modifierFlags.intersection(modifiers).isEmpty, timestamp: event.timestamp) {
+            eligible: NSEvent.pressedMouseButtons == 0 &&
+                QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) &&
+                bounds.contains(convert(event.locationInWindow, from: nil)) &&
+                event.modifierFlags.intersection(modifiers).isEmpty, timestamp: event.timestamp) {
             onDoubleClick?()
         }
     }

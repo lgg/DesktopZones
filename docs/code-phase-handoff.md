@@ -37,3 +37,6 @@ All Finder snapshot reads in UI planning, native drag, transactional pre/postfli
 An explicit cancellation menu and operation-state diagnostics are implemented. Cancellation is cooperative; no new work is accepted until the active reader drains, and an existing journal is preserved. The coordinate-write script remains synchronous.
 
 Added a deterministic zero-coordinate-change transaction fixture using injected read/identity/PID providers; tests cover early cancellation, pending-journal retention, recovery, group-only commit and Undo. Real coordinate writes remain the live production implementation. No tests have been executed.
+
+### Gesture provenance follow-up
+Pinned native drag to the original Finder PID, canceled drag on other-app activation, restored idle notification after cancellation, and hardened cover gesture timing/ownership. These are source-only corrections. Continue with complete repository audit, native drag event and coordinate validation, and native Quick Hide investigation; no final audit gate has been satisfied.

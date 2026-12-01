@@ -70,6 +70,15 @@ enum DesktopZonesSelfTest {
         _ = click.up(count: 1, point: point, eligible: true, timestamp: 29)
         click.down(count: 2, point: point, eligible: true, timestamp: 30.1, maximumInterval: 0.5)
         require(!click.up(count: 2, point: point, eligible: true, timestamp: 30.2), "out of order timestamps rejected")
+        click.down(count: 1, point: point, eligible: true, timestamp: 40, maximumInterval: 0.5)
+        _ = click.up(count: 1, point: point, eligible: true, timestamp: 40.4)
+        click.down(count: 2, point: point, eligible: true, timestamp: 40.7, maximumInterval: 0.5)
+        require(!click.up(count: 2, point: point, eligible: true, timestamp: 40.8), "first hold cannot extend double-click interval")
+        click.down(count: 1, point: point, eligible: true, timestamp: 50, maximumInterval: 0.5)
+        _ = click.up(count: 1, point: point, eligible: true, timestamp: 50.1)
+        click.down(count: 2, point: point, eligible: true, timestamp: 50.2, maximumInterval: 0.5)
+        click.down(count: 2, point: point, eligible: true, timestamp: 50.3, maximumInterval: 0.5)
+        require(!click.up(count: 2, point: point, eligible: true, timestamp: 50.4), "duplicate second press invalidates gesture")
         let preferenceSuite = "DesktopZonesGeneralTests." + UUID().uuidString
         let preferenceDefaults = UserDefaults(suiteName: preferenceSuite)!
         defer { preferenceDefaults.removePersistentDomain(forName: preferenceSuite) }

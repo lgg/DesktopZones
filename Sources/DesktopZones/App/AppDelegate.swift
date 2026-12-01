@@ -996,6 +996,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
+        workspaceObservers.append(
+            workspaceCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                let isFinder = app?.bundleIdentifier == "com.apple.finder"
+                let isOwnApp = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if !isFinder { self.dragObserver.cancelPending() }
+                    if !isFinder && !isOwnApp { self.quickHide?.cancelGestures() }
+                }
+            }
+        )
+
         for name in [
             NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification,

@@ -121,6 +121,7 @@ struct NativeDragEvidence: Sendable {
 
 /// Immutable evidence captured before a native Finder drag completes.
 struct NativeDragBaseline {
+    let finderPID: pid_t
     let zones: [Zone]
     let topology: LayoutTopology
     let snapshot: FileMembershipSnapshot

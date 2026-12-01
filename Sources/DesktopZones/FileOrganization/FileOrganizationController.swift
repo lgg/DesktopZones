@@ -166,8 +166,10 @@ final class FileOrganizationController {
             onBackgroundActivityChanged?()
         }
         onBackgroundActivityChanged?()
+        let finderPID = try FinderMembershipService.runningFinderPID()
         let state = try persistentGroups.captureBaseline()
         let snapshot = try await requireEnabledScanAsync(zones: zones, includeSelection: true)
+        guard try FinderMembershipService.runningFinderPID() == finderPID else { return nil }
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
         guard let selected = snapshot.selectedNames, !selected.isEmpty else { return nil }
         var identities: [String: DesktopFileIdentity] = [:]
@@ -180,7 +182,7 @@ final class FileOrganizationController {
         try ensureCurrent(zones)
         try persistentGroups.requireBaseline(state)
         guard selected.isSubset(of: Set(identities.keys)) else { return nil }
-        return NativeDragBaseline(zones: zones, topology: topology, snapshot: snapshot,
+        return NativeDragBaseline(finderPID: finderPID, zones: zones, topology: topology, snapshot: snapshot,
             identities: identities, selectedNames: selected, state: state)
     }
 
@@ -197,10 +199,12 @@ final class FileOrganizationController {
             onBackgroundActivityChanged?()
         }
         onBackgroundActivityChanged?()
+        guard try FinderMembershipService.runningFinderPID() == baseline.finderPID else { return }
         let snapshot = try await requireEnabledScanAsync(zones: zones)
         try ensureCurrent(zones)
-        guard AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
-              NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" else { return }
+        guard try FinderMembershipService.runningFinderPID() == baseline.finderPID,
+              AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID else { return }
         try persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot)
     }
 

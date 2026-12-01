@@ -83,7 +83,7 @@ struct DesktopDoubleClickState {
         if count == 1 {
             reset()
             press = (count, point, timestamp, maximumInterval)
-        } else if count == 2, let first, near(first.point, point),
+        } else if count == 2, press == nil, let first, near(first.point, point),
                   timestamp >= first.timestamp, timestamp - first.timestamp <= maximumInterval {
             press = (count, point, timestamp, maximumInterval)
         } else { reset() }
@@ -94,7 +94,8 @@ struct DesktopDoubleClickState {
         guard eligible, timestamp.isFinite, let press, press.count == count, near(press.point, point),
               timestamp >= press.timestamp, timestamp - press.timestamp <= press.maximumInterval else { reset(); return false }
         self.press = nil
-        if count == 1 { first = (point, timestamp); return false }
+        // Measure the interval between presses; a long first hold cannot extend it.
+        if count == 1 { first = (press.point, press.timestamp); return false }
         reset()
         return count == 2
     }
