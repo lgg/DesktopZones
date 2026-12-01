@@ -1924,6 +1924,25 @@ enum DesktopZonesSelfTest {
         foreign["ProgramArguments"] = ["/bin/sh", "-c", "echo unrelated"]
         let foreignBytes = try PropertyListSerialization.data(fromPropertyList: foreign, format: .xml, options: 0)
         require(!LoginItemManager.isOwnedLegacyPlist(foreignBytes), "unrelated launch agent is not owned")
+        require(LoginItemManager.permitsLegacyPlistRemoval(bootoutStatus: 0),
+            "successful bootout permits cleanup of the unchanged owned plist")
+        for missing in [Int32(ESRCH), 113] {
+            require(LoginItemManager.permitsLegacyPlistRemoval(bootoutStatus: missing,
+                domainStatus: 0, serviceStatus: 113), "corroborated missing legacy service permits cleanup")
+            require(!LoginItemManager.permitsLegacyPlistRemoval(bootoutStatus: missing),
+                "missing bootout status alone is not proof of absence")
+            require(!LoginItemManager.permitsLegacyPlistRemoval(bootoutStatus: missing,
+                domainStatus: 113, serviceStatus: 113), "missing GUI domain cannot prove service absence")
+            require(!LoginItemManager.permitsLegacyPlistRemoval(bootoutStatus: missing,
+                domainStatus: 0, serviceStatus: 0), "registered service prevents plist cleanup")
+            require(!LoginItemManager.permitsLegacyPlistRemoval(bootoutStatus: missing,
+                domainStatus: 0, serviceStatus: 1), "unknown service-query failure prevents cleanup")
+        }
+        let otherFailures: [Int32] = [1, 5, 64, 150]
+        for failure in otherFailures {
+            require(!LoginItemManager.permitsLegacyPlistRemoval(bootoutStatus: failure,
+                domainStatus: 0, serviceStatus: 113), "unrelated bootout failure never authorizes cleanup")
+        }
     }
 
     @MainActor

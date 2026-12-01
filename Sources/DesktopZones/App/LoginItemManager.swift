@@ -157,11 +157,42 @@ final class LoginItemManager {
         guard let original = try ManagedStateFile.read(launchAgentURL), Self.isOwnedLegacyPlist(original) else {
             throw LoginItemError.unavailable
         }
-        let target = "gui/\(getuid())/\(Self.legacyLabel)"
+        let domain = "gui/\(getuid())"
+        let target = "\(domain)/\(Self.legacyLabel)"
         let status = try await Self.runLaunchctl(["bootout", target])
-        guard status == 0 else { throw LoginItemError.launchctlFailed(status) }
+        if status != 0 {
+            // A failed bootstrap or an interruption after bootout can leave
+            // our plist behind with no registered job. Never treat a generic
+            // bootout failure as successful removal. Corroborate the missing
+            // service in the actual GUI domain using read-only queries.
+            guard Self.isMissingLegacyServiceStatus(status),
+                  try ManagedStateFile.read(launchAgentURL) == original else {
+                throw LoginItemError.launchctlFailed(status)
+            }
+            let domainStatus = try await Self.runLaunchctl(["print", domain])
+            guard domainStatus == 0 else { throw LoginItemError.launchctlFailed(domainStatus) }
+            let serviceStatus = try await Self.runLaunchctl(["print", target])
+            guard Self.permitsLegacyPlistRemoval(bootoutStatus: status,
+                domainStatus: domainStatus, serviceStatus: serviceStatus) else {
+                throw LoginItemError.launchctlFailed(status)
+            }
+        }
         guard try ManagedStateFile.read(launchAgentURL) == original else { throw LoginItemError.unavailable }
         try fileManager.removeItem(at: launchAgentURL)
+        guard !ManagedStateFile.existsOrUncertain(launchAgentURL) else { throw LoginItemError.unavailable }
+    }
+
+    // launchctl's numeric missing-service statuses are empirical, not a
+    // stable ServiceManagement API. Accept only the narrowly corroborated
+    // combination; unexpected macOS versions retain the plist for review.
+    private static func isMissingLegacyServiceStatus(_ status: Int32) -> Bool {
+        status == ESRCH || status == 113
+    }
+
+    static func permitsLegacyPlistRemoval(bootoutStatus: Int32, domainStatus: Int32? = nil,
+                                          serviceStatus: Int32? = nil) -> Bool {
+        bootoutStatus == 0 || (isMissingLegacyServiceStatus(bootoutStatus) &&
+            domainStatus == 0 && serviceStatus == 113)
     }
 
     /// Keep a potentially slow launchctl operation off AppKit's main actor.
@@ -177,6 +208,8 @@ final class LoginItemManager {
                     process.standardError = FileHandle.nullDevice
                     try process.run()
                     process.waitUntilExit()
+                    // A signal number is not a launchctl exit status.
+                    guard process.terminationReason == .exit else { throw LoginItemError.unavailable }
                     return process.terminationStatus
                 }
                 continuation.resume(with: result)
