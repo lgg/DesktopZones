@@ -2191,6 +2191,12 @@ enum DesktopZonesSelfTest {
         for (name, source) in scripts {
             if !checkAppleScriptCompilation(source, name: name) { failures += 1 }
         }
+        // Keep all supported text considerations in every guarded variant.
+        let comparison = "considering case, diacriticals, hyphens, punctuation and white space"
+        for (name, source) in scripts where name != "arrangement script" {
+            require(source.contains(comparison) && !source.contains("diacriticals, expansion"),
+                "supported text comparison attributes: \(name)")
+        }
         require(failures == 0, "Finder AppleScript compilation (\(failures) of \(scripts.count) failed)")
     }
 

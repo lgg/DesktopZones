@@ -433,7 +433,7 @@ final class FinderMembershipService {
         end repeat
         if ((current date) - scanStarted) > 15 then error "Desktop scan time budget exceeded." number 7210
         set itemNamesAfter to name of every item of desktop
-        considering case, diacriticals, expansion, hyphens, punctuation and white space
+        considering case, diacriticals, hyphens, punctuation and white space
             if itemNamesAfter is not equal to itemNames then error "Desktop contents changed during scan." number 7211
         end considering
         set viewOptions to icon view options of container window of desktop
@@ -467,7 +467,7 @@ final class FinderMembershipService {
             set end of selectedURLsAfter to (URL of (contents of selectedItem)) as text
         end repeat
         if ((current date) - scanStarted) > 15 then error "Finder selection scan time budget exceeded." number 7210
-        considering case, diacriticals, expansion, hyphens, punctuation and white space
+        considering case, diacriticals, hyphens, punctuation and white space
             if selectedURLsBefore is not equal to selectedURLsAfter then error "Finder selection changed during scan." number 7206
         end considering
         return {count of itemNames, resultRows, failureRows, metricsBefore, selectedURLsBefore}
@@ -511,7 +511,7 @@ final class FinderMembershipService {
             if (class of bulkNames is not list) or (class of bulkPositions is not list) or (class of bulkExtensions is not list) or (class of bulkClasses is not list) or (class of bulkURLs is not list) then error "Unexpected bulk Finder response." number 7207
             set bulkCount to count of itemNames
             if (count of bulkNames) is not equal to bulkCount or (count of bulkPositions) is not equal to bulkCount or (count of bulkExtensions) is not equal to bulkCount or (count of bulkClasses) is not equal to bulkCount or (count of bulkURLs) is not equal to bulkCount then error "Unexpected bulk Finder response." number 7207
-            considering case, diacriticals, expansion, hyphens, punctuation and white space
+            considering case, diacriticals, hyphens, punctuation and white space
                 if bulkNames is not equal to itemNames then error "Desktop changed during bulk scan." number 7211
             end considering
             repeat with rowIndex from 1 to bulkCount
@@ -523,7 +523,7 @@ final class FinderMembershipService {
                 set end of resultRows to {item rowIndex of bulkNames, item rowIndex of bulkPositions, extensionText as text, (item rowIndex of bulkClasses is folder), itemURL as text}
             end repeat
             set namesAndURLsAfter to {name, URL} of every item of desktop
-            considering case, diacriticals, expansion, hyphens, punctuation and white space
+            considering case, diacriticals, hyphens, punctuation and white space
                 if namesAndURLsAfter is not equal to {bulkNames, bulkURLs} then error "Desktop changed during bulk scan." number 7211
             end considering
         on error errorMessage number errorNumber

@@ -791,7 +791,7 @@ final class FileArrangementExecutor {
         func checkURL(_ item: FileArrangementUndoItem) -> String {
             guard let url = expectedURLs[item.name] else { return "" }
             return """
-            considering case, diacriticals, expansion, hyphens, punctuation and white space
+            considering case, diacriticals, hyphens, punctuation and white space
                 if (URL of item \(quote(item.name)) of desktop as text) is not equal to \(quote(url)) then error "Finder item URL changed." number 7205
             end considering
             """

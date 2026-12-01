@@ -1,6 +1,6 @@
 # Current fork status — local SDK validation started
 
-The branch `develop/macos-fences` is an unreleased development branch. Owner compiled and ran the self-test on macOS 26.6.2 / Swift 6.3.3 at revision 1685bc8. Swift compilation succeeded with warnings; test execution stopped at Finder AppleScript compilation. The enhanced compile-only diagnostics and warning correction await a rerun. GitHub Actions, release and merge remain frozen. No checklist item below claims runtime verification.
+The branch `develop/macos-fences` is an unreleased development branch. Owner compiled and ran the self-test on macOS 26.6.2 / Swift 6.3.3 at revision 1685bc8. Swift compilation succeeded with warnings; test execution stopped at Finder AppleScript compilation. The rerun at 828dc1f showed no Swift warnings in the supplied output; four of five AppleScript variants failed at the obsolete expansion consideration. All affected templates have been corrected; rerun required. GitHub Actions, release and merge remain frozen. No checklist item below claims runtime verification.
 
 | Area | Source status | Remaining acceptance |
 |---|---|---|
