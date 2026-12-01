@@ -1626,6 +1626,21 @@ enum DesktopZonesSelfTest {
         let selectionCompiles = NSAppleScript(source: FinderMembershipService.scanScriptWithSelection)?
             .compileAndReturnError(&selectionCompileError) == true
         require(selectionCompiles, "Finder selection scan compiles")
+        var completionCompileError: NSDictionary?
+        let completionScript = FinderMembershipService.scanScriptForDragCompletion
+        let completionCompiles = NSAppleScript(source: completionScript)?
+            .compileAndReturnError(&completionCompileError) == true
+        require(completionCompiles, "bounded native drag completion scan compiles")
+        require(completionScript.contains("set bulkData to") &&
+            completionScript.contains("with timeout of 1 second") &&
+            !completionScript.contains("get selection") && !completionScript.contains("set desktop position"),
+            "release scan is bounded, bulk, read-only and selection-independent")
+        require(FileOrganizationError.finder(message: "timeout", number: -1712).isTransientNativeDragFailure &&
+            FileOrganizationError.finder(message: "changed", number: 7211).isTransientNativeDragFailure,
+            "transient Finder error abandons a single gesture")
+        require(!FileOrganizationError.finder(message: "denied", number: -1743).isTransientNativeDragFailure &&
+            !FileOrganizationError.malformedFinderResult.isTransientNativeDragFailure,
+            "permission and malformed response errors are not silently retried")
         let optimizedSelection = FinderMembershipService.scanScriptWithSelection
         require(optimizedSelection.contains("{name, desktop position, name extension, class, URL} of every item of desktop"),
             "native drag uses one grouped item property request")

@@ -118,3 +118,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 ### Capture and resize geometry acceptance
 - With Stacks/sorting enabled, group capture and resize capture must refuse rather than preserve stale coordinates. Change the Desktop selection/positions during the confirmation dialog; resize must rescan and refuse stale membership. Collapse a populated group, move another icon outside, and save expanded groups; verify concealed assignments remain unchanged and only explicitly observed expanded memberships update. Test virtual icons in collapsed panels. Source regressions remain unexecuted.
+
+- Verify both native drag scan variants independently: completion must not depend on Finder retaining the selected items, must reject changed/ambiguous results, and must leave tracking enabled after a transient timeout while discarding that gesture. Permission denial/malformed responses must not be silently retried. Measure actual end-to-end delay; the cooperative budget is not a hard deadline for in-flight AppleEvents.

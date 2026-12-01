@@ -61,3 +61,6 @@ Added a grouped Finder property read in the selection scan, strict ordered name/
 
 ### Group and resize capture follow-up
 Require supported live geometry for group/resize capture, rescan resize members after confirmation, and avoid inferring new or removed memberships from collapsed-panel contents. Read-only reports flag uncertain geometry. Tests added, not run; full audits and native acceptance remain open.
+
+### Native release scan follow-up
+Both baseline and completion now use bounded grouped reads; completion does not query selection. Known transient scan failures abandon only the affected gesture. Source-only compilation assertions added, but no builds/tests/AppleEvents were executed. Native hardware timing, permissions, and final audits remain open.

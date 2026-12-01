@@ -201,7 +201,7 @@ final class FileOrganizationController {
         }
         onBackgroundActivityChanged?()
         guard try FinderMembershipService.runningFinderPID() == baseline.finderPID else { return }
-        let snapshot = try await requireEnabledScanAsync(zones: zones)
+        let snapshot = try await requireEnabledScanAsync(zones: zones, nativeDragCompletion: true)
         try ensureCurrent(zones)
         guard try FinderMembershipService.runningFinderPID() == baseline.finderPID,
               AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
@@ -606,13 +606,15 @@ final class FileOrganizationController {
         }
     }
 
-    private func requireEnabledScanAsync(zones: [Zone], includeSelection: Bool = false) async throws -> FileMembershipSnapshot {
+    private func requireEnabledScanAsync(zones: [Zone], includeSelection: Bool = false,
+                                         nativeDragCompletion: Bool = false) async throws -> FileMembershipSnapshot {
         try checkOperationContext()
         guard settings.isEnabled else { throw FileOrganizationError.disabled }
         guard let topology = operationTopology, currentTopology?() == topology else { throw CancellationError() }
         let snapshot: FileMembershipSnapshot
         do {
-            snapshot = try await membershipService.scanAsync(zones: zones, includeSelection: includeSelection)
+            snapshot = try await membershipService.scanAsync(zones: zones, includeSelection: includeSelection,
+                nativeDragCompletion: nativeDragCompletion)
         } catch {
             // A stale request may fail while draining; do not report that
             // old failure as an error belonging to the current session.

@@ -210,6 +210,13 @@ enum FileOrganizationError: LocalizedError {
     case noResizeReflowMembers
     case invalidResizeReflow([String])
 
+    // These errors reflect an interrupted or inconclusive gesture rather
+    // than a disabled integration. They must not be retried automatically.
+    var isTransientNativeDragFailure: Bool {
+        guard case let .finder(_, number) = self, let number else { return false }
+        return [-1712, 7206, 7208, 7209, 7210, 7211].contains(number)
+    }
+
     var errorDescription: String? {
         switch self {
         case .disabled:
@@ -417,6 +424,24 @@ final class FinderMembershipService {
         end considering
         return {count of itemNames, resultRows, failureRows, metricsBefore, selectedURLsBefore}
         """
+        let withSelection = bulkScanScript.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)
+            .replacingOccurrences(of: "return {count of itemNames, resultRows, failureRows, metricsBefore}", with: selectionAfter)
+        return boundedNativeDragScript(withSelection)
+    }
+
+    /// The release scan needs the same bounded bulk path but does not depend
+    /// on the selection still being present after Finder completes the drop.
+    nonisolated static var scanScriptForDragCompletion: String {
+        boundedNativeDragScript(bulkScanScript)
+    }
+
+    private nonisolated static func boundedNativeDragScript(_ source: String) -> String {
+        source.replacingOccurrences(of: "with timeout of 5 seconds", with: "with timeout of 1 second")
+            .replacingOccurrences(of: "(count of itemNames) > 4096", with: "(count of itemNames) > 256")
+            .replacingOccurrences(of: "scanStarted) > 15", with: "scanStarted) > 1")
+    }
+
+    private nonisolated static var bulkScanScript: String {
         // Prefer a grouped property read to per-icon AppleEvent round trips.
         // Fall back only for unsupported-response errors within the same budget.
         let first = "repeat with itemNameReference in itemNames"
@@ -435,6 +460,7 @@ final class FinderMembershipService {
             set bulkExtensions to item 3 of bulkData
             set bulkClasses to item 4 of bulkData
             set bulkURLs to item 5 of bulkData
+            if (class of bulkNames is not list) or (class of bulkPositions is not list) or (class of bulkExtensions is not list) or (class of bulkClasses is not list) or (class of bulkURLs is not list) then error "Unexpected bulk Finder response." number 7207
             set bulkCount to count of itemNames
             if (count of bulkNames) is not equal to bulkCount or (count of bulkPositions) is not equal to bulkCount or (count of bulkExtensions) is not equal to bulkCount or (count of bulkClasses) is not equal to bulkCount or (count of bulkURLs) is not equal to bulkCount then error "Unexpected bulk Finder response." number 7207
             considering case, diacriticals, expansion, hyphens, punctuation and white space
@@ -460,12 +486,7 @@ final class FinderMembershipService {
             \(fallback)
         end try
         """
-        let optimized = scanScript.replacingCharacters(in: loopRange, with: batch)
-        return optimized.replacingOccurrences(of: "set itemNames to name of every item of desktop", with: selectionBefore)
-            .replacingOccurrences(of: "return {count of itemNames, resultRows, failureRows, metricsBefore}", with: selectionAfter)
-            .replacingOccurrences(of: "with timeout of 5 seconds", with: "with timeout of 1 second")
-            .replacingOccurrences(of: "(count of itemNames) > 4096", with: "(count of itemNames) > 256")
-            .replacingOccurrences(of: "scanStarted) > 15", with: "scanStarted) > 1")
+        return scanScript.replacingCharacters(in: loopRange, with: batch)
     }
 
     static func runningFinderPID() throws -> pid_t {
@@ -492,7 +513,8 @@ final class FinderMembershipService {
 
     /// Keep the gate until the worker actually finishes, even if the caller
     /// invalidates its result. Cancellation cannot stop a live AppleEvent.
-    func scanAsync(zones: [Zone], includeSelection: Bool = false) async throws -> FileMembershipSnapshot {
+    func scanAsync(zones: [Zone], includeSelection: Bool = false,
+                   nativeDragCompletion: Bool = false) async throws -> FileMembershipSnapshot {
         try Task.checkCancellation()
         guard Self.readGate.acquire() else {
             throw FileOrganizationError.finder(message: "Another Finder read is still in progress.", number: nil)
@@ -502,7 +524,8 @@ final class FinderMembershipService {
         let snapshot: FileMembershipSnapshot = try await withCheckedThrowingContinuation { continuation in
             Self.readQueue.async {
                 let result = autoreleasepool {
-                    Result { try Self.readSnapshot(zones: zones, includeSelection: includeSelection) }
+                    Result { try Self.readSnapshot(zones: zones, includeSelection: includeSelection,
+                        nativeDragCompletion: nativeDragCompletion) }
                 }
                 continuation.resume(with: result)
             }
@@ -514,9 +537,12 @@ final class FinderMembershipService {
         return snapshot
     }
 
-    private nonisolated static func readSnapshot(zones: [Zone], includeSelection: Bool) throws -> FileMembershipSnapshot {
+    private nonisolated static func readSnapshot(zones: [Zone], includeSelection: Bool,
+                                                 nativeDragCompletion: Bool = false) throws -> FileMembershipSnapshot {
         let preferenceBefore = FinderDesktopPreferenceEvidence.read()
-        let script = NSAppleScript(source: includeSelection ? Self.scanScriptWithSelection : Self.scanScript)
+        let source = includeSelection ? Self.scanScriptWithSelection :
+            (nativeDragCompletion ? Self.scanScriptForDragCompletion : Self.scanScript)
+        let script = NSAppleScript(source: source)
         var errorInfo: NSDictionary?
         guard let descriptor = script?.executeAndReturnError(&errorInfo) else {
             let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"

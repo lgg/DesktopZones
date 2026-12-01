@@ -696,6 +696,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard canTrackNativeDrag, let zones = currentOrganizationZones() else { return }
         do { try await fileOrganizationController?.synchronizeDraggedGroups(baseline, evidence: evidence, zones: zones) }
         catch is CancellationError { return }
+        catch let error as FileOrganizationError where error.isTransientNativeDragFailure {
+            // A read timeout or changed view/content abandons just this
+            // gesture. Never replay it, but allow a new independent drag.
+            NSLog("Desktop Zones native drag observation discarded: %@", error.localizedDescription)
+        }
         catch {
             dragObserver.stop()
             NSLog("Desktop Zones native drag tracking stopped: %@", error.localizedDescription)

@@ -207,3 +207,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Capture and resize geometry audit
 - Geometry-derived group capture and resize capture now require a complete, supported Finder snapshot, recheck after confirmation, and recheck read-only sort/Stacks evidence at publication. Resize capture refreshes the entire snapshot before entering edit mode rather than only verifying file identity. Read-only reports indicate untrusted geometry. Explicit visible group capture does not infer new memberships or removals from icons concealed by collapsed panels; collapsed/disconnected assignments survive an outside item unless explicitly captured in an expanded zone. Added source regressions and Russian UI explanations. No execution.
+
+### Native drag release scan and transient failure handling
+- Native drag completion now uses the same bounded grouped read as baseline capture without requiring selection to persist after release. Explicit list-shape checks precede column conversion. Finder timeouts and known selection/view/content/budget changes discard only the current gesture without disabling tracking or retrying old work. Permission failures and malformed responses remain non-transient. Source tests compile both script variants during later authorized testing and assert fallback limits and error policy; nothing executed.
