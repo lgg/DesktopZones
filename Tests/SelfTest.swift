@@ -2262,6 +2262,19 @@ enum DesktopZonesSelfTest {
         )
         let conflict = FileArrangementExecutor.positionConflicts(items: undoItems, observed: items + [FinderDesktopEntry(name: "unrelated", position: undoItems[0].targetPosition)], topology: nil, checkTargetOverlap: true)
         require(!conflict.isEmpty, "occupied target blocks arrangement")
+        let reversibleTopology = LayoutTopology(primaryID: "main", screens: [
+            .init(id: "main", x: 0, y: 0, width: 1200, height: 800, scale: 1)
+        ])
+        let offscreenMove = FileArrangementUndoItem(name: "offscreen.txt",
+            originalPosition: [-100, 100], targetPosition: [300, 300])
+        let offscreenSource = FinderDesktopEntry(name: offscreenMove.name, position: offscreenMove.originalPosition)
+        let offscreenIssues = FileArrangementExecutor.positionConflicts(items: [offscreenMove],
+            observed: [offscreenSource], topology: reversibleTopology, checkTargetOverlap: true)
+        require(offscreenIssues.contains(where: { $0.contains("Original position is outside connected displays") }),
+            "new arrangement refuses a source anchor that Undo could not restore")
+        let legacyRescue = FileArrangementExecutor.positionConflicts(items: [offscreenMove],
+            observed: [offscreenSource], topology: reversibleTopology, checkTargetOverlap: false)
+        require(legacyRescue.isEmpty, "legacy recovery may still rescue an offscreen source to a valid anchor")
         let observed = undoItems.map {
             FinderDesktopEntry(name: $0.name, position: $0.targetPosition)
         }

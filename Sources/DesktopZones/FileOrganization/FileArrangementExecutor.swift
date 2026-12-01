@@ -626,6 +626,12 @@ final class FileArrangementExecutor {
             if let frames, !frames.accepts(position: item.targetPosition) {
                 issues.append("Target is outside connected displays: " + item.name)
             }
+            // A new ARRANGE must also be reversible. Never create an Undo
+            // whose original anchor would be refused by the same topology.
+            // Legacy Undo/recovery may still rescue a valid destination.
+            if checkTargetOverlap, let frames, !frames.accepts(position: item.originalPosition) {
+                issues.append("Original position is outside connected displays: " + item.name)
+            }
             if checkTargetOverlap, let frames,
                !frames.containsFootprint(position: item.targetPosition, metrics: metrics) {
                 issues.append("Planned icon footprint crosses display boundary: " + item.name)
