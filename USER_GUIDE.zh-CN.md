@@ -1,5 +1,7 @@
 # Desktop Zones 用户手册
 
+> 本文主要记录上游 0.7.0 的历史用法，不代表当前开发分支已发布或通过验证。开发分支新增功能仍未编译、未测试；未经所有者明确批准，请勿执行构建、安装、测试或 CI 命令。当前状态见 [开发状态](docs/current-status.md)、[俄语分支指南](USER_GUIDE.ru.md) 和 [验证清单](docs/native-validation.md)。
+
 ## 1. 下载、安装与首次运行
 
 普通用户从 [GitHub Releases](https://github.com/wrj525315338-source/DesktopZones/releases/latest) 下载 macOS Apple Silicon DMG 即可，不需要使用终端，也不需要安装 Xcode、Swift 或其他开发环境。

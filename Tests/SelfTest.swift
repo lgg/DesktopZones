@@ -1439,6 +1439,12 @@ enum DesktopZonesSelfTest {
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: secondDirectory)
             require(!watcher.start(url: link) && !watcher.running, "repeated start detects retargeted original Desktop path")
             require(!watcher.matches(fresh), "invalidated watch rejects old stamp")
+            require(watcher.start(url: link), "restart after retargeting")
+            guard let retargeted = watcher.stamp else { require(false, "retargeted stamp available"); return }
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: firstDirectory)
+            require(!watcher.matches(retargeted) && !watcher.running,
+                "stamp authorization independently rejects a retargeted Desktop before event delivery")
         }
     }
 

@@ -1,5 +1,7 @@
 # Desktop Zones Release Notes
 
+> Historical upstream release notes. The development fork has no validated release; the upstream rollback/permission claims below do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
+
 ## 0.7.0
 
 - 新增显式启用、默认关闭的 Finder 集成，仅使用公开 Finder Automation。
