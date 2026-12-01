@@ -1199,6 +1199,15 @@ enum DesktopZonesSelfTest {
         let scan = list([NSAppleEventDescriptor(int32: 1), list([scanRow]), list([])])
         let actual = try FinderMembershipService.decode(scan, desktop: desktop)
         require(actual.items.first?.isDirectDesktopItem == true && actual.items.first?.finderURL == direct, "Finder scan preserves direct URL evidence")
+        let folderName = NSAppleEventDescriptor(string: "folder.pkg")
+        let folderWithExtension = list([folderName, point, NSAppleEventDescriptor(string: "pkg"),
+            NSAppleEventDescriptor(boolean: true), NSAppleEventDescriptor(string: "")])
+        let folderWithoutExtension = list([folderName, point, NSAppleEventDescriptor(string: ""),
+            NSAppleEventDescriptor(boolean: true), NSAppleEventDescriptor(string: "")])
+        let bulkFolder = try FinderMembershipService.decode(list([NSAppleEventDescriptor(int32: 1), list([folderWithExtension]), list([])]))
+        let fallbackFolder = try FinderMembershipService.decode(list([NSAppleEventDescriptor(int32: 1), list([folderWithoutExtension]), list([])]))
+        require(bulkFolder.items == fallbackFolder.items && bulkFolder.items.first?.isFolder == true,
+            "folder metadata normalized across bulk and fallback scans")
         require(FinderMembershipService.selectedNames(urls: [direct], items: actual.items) == ["test.txt"], "exact selected Finder URL matches direct item")
         require(FinderMembershipService.selectedNames(urls: [direct, direct], items: actual.items) == nil, "ambiguous duplicate selection rejected")
         require(FinderMembershipService.selectedNames(urls: ["file:///Volumes/test.txt"], items: actual.items) == nil, "external Finder selection rejected")

@@ -329,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func resetLayout() {
         guard canStartManualCommand, fileOrganizationController?.isBusy != true,
               fileOrganizationController?.hasPendingRecovery != true else { return }
+        cancelDeferredOrganization()
         quickHide?.restore()
         let alert = NSAlert()
         let layoutBaseline = store?.zones
@@ -353,6 +354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func saveLayoutProfile() {
         guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
+        cancelDeferredOrganization()
         let profileBaseline: LayoutProfileStore.Baseline
         do { profileBaseline = try profiles.captureBaseline() }
         catch { NSAlert(error: error).runModal(); return }
@@ -381,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func restoreLayoutProfile() {
         guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
+        cancelDeferredOrganization()
         quickHide?.restore()
         do {
             let layoutBaseline = store.zones
@@ -462,8 +465,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func exportLayout() {
-        guard canStartManualCommand else { return }
-        guard let store else { return }
+        guard canStartManualCommand, let store else { return }
+        cancelDeferredOrganization()
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "DesktopZones-layout.json"
@@ -475,6 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func importLayout() {
         guard canStartManualCommand, fileOrganizationController?.isBusy != true,
               fileOrganizationController?.hasPendingRecovery != true else { return }
+        cancelDeferredOrganization()
         quickHide?.restore()
         guard let store else { return }
         let panel = NSOpenPanel()
@@ -732,6 +736,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleFileOrganization() {
         guard canStartManualCommand else { return }
+        cancelDeferredOrganization()
         fileOrganizationController?.toggleEnabled()
         if fileOrganizationController?.isEnabled != true { desktopWatcher.stop(); dragObserver.stop() }
         refreshMenuState()
@@ -763,12 +768,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         guard canTrackNativeDrag else { return }
+        cancelDeferredOrganization()
+        let generation = dropGeneration
         let alert = NSAlert()
         alert.messageText = L10n.text("Remember groups after native Finder drags?")
         alert.informativeText = L10n.text("For this session, a native Finder drag updates saved groups only for confirmed selected Desktop items whose positions actually changed. This never moves icons or files. Ambiguous or cancelled drags leave saved groups unchanged. Accessibility is required.")
         alert.addButton(withTitle: L10n.text("Enable"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn, canTrackNativeDrag else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, canTrackNativeDrag,
+              dropGeneration == generation else { return }
         if !AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) || !dragObserver.start() {
             let error = NSAlert()
             error.messageText = L10n.text("Grant Accessibility access and enable again.")
@@ -829,13 +837,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let zones = currentOrganizationZones(),
               zones.contains(where: { !($0.extensionRules ?? []).isEmpty }),
               let directory = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return }
+        cancelDeferredOrganization()
+        let generation = dropGeneration
         let alert = NSAlert()
         alert.messageText = L10n.text("Enable automatic icon organization for this session?")
         alert.informativeText = L10n.text("When Desktop folder entries change, matching outside icons and existing members of their target zones may be rearranged. Files never move. Keep Finder Stacks off and Sort By set to None. Automation pauses during editing, sleep, Quick Hide and multiple displays; on an error it disables itself.")
         alert.addButton(withTitle: L10n.text("Enable"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn, fileOrganizationController?.isEnabled == true,
-              fileOrganizationController?.isBusy == false, fileOrganizationController?.hasPendingRecovery == false,
+        guard alert.runModal() == .alertFirstButtonReturn, canStartManualCommand, dropGeneration == generation,
+              fileOrganizationController?.isEnabled == true, fileOrganizationController?.isBusy == false,
+              fileOrganizationController?.hasPendingRecovery == false,
               NSScreen.screens.count == 1, currentOrganizationZones() == zones else { return }
         autoSortError = nil
         if !desktopWatcher.start(url: directory) {

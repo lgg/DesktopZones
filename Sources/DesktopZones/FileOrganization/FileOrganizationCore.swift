@@ -670,7 +670,9 @@ final class FinderMembershipService {
                 items.append(FinderDesktopEntry(
                     name: name,
                     position: [x, y],
-                    nameExtension: extensionText,
+                    // Folder type is authoritative; normalize its extension
+                    // across the bulk and per-item fallback paths.
+                    nameExtension: folderDescriptor.booleanValue ? "" : extensionText,
                     isFolder: folderDescriptor.booleanValue,
                     finderURL: rawURL.isEmpty ? nil : rawURL,
                     isDirectDesktopItem: Self.directDesktopURL(rawURL, name: name, desktop: desktop)
