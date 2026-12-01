@@ -324,6 +324,42 @@ struct ResizeReflowSession: Equatable, Sendable {
     }
 }
 
+/// Shared URL provenance rules for Finder scan rows and explicit pasteboard
+/// drops. Reject remote authorities and URL metadata before resolving the
+/// parent path. File identity is verified separately before any mutation.
+enum DesktopItemURLPolicy {
+    private static func localName(_ url: URL) -> String? {
+        guard url.isFileURL, url.path.hasPrefix("/"),
+              (url.host == nil || url.host == "" || url.host?.lowercased() == "localhost"),
+              url.user == nil, url.password == nil, url.port == nil,
+              url.query == nil, url.fragment == nil,
+              PersistentMembershipStore.isSafeName(url.lastPathComponent) else { return nil }
+        return url.lastPathComponent
+    }
+
+    static func directName(_ url: URL, desktop: URL) -> String? {
+        guard let name = localName(url), desktop.isFileURL,
+              url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path ==
+                desktop.resolvingSymlinksInPath().standardizedFileURL.path else { return nil }
+        return name
+    }
+
+    static func dropNames(_ urls: [URL], desktop: URL) -> [String]? {
+        guard (1...512).contains(urls.count), desktop.isFileURL else { return nil }
+        var names: [String] = []
+        var parents = Set<URL>()
+        for url in urls {
+            guard let name = localName(url) else { return nil }
+            names.append(name)
+            parents.insert(url.deletingLastPathComponent())
+        }
+        guard FileMembershipSnapshot.unambiguousNames(names) else { return nil }
+        let root = desktop.resolvingSymlinksInPath().standardizedFileURL.path
+        guard parents.allSatisfy({ $0.resolvingSymlinksInPath().standardizedFileURL.path == root }) else { return nil }
+        return names
+    }
+}
+
 /// Main-actor-owned single-flight gate. A cancelled caller must still wait
 /// for the reserved AppleScript call to finish before releasing the slot.
 struct FinderReadGate {
@@ -578,12 +614,8 @@ final class FinderMembershipService {
     }
 
     nonisolated static func directDesktopURL(_ raw: String, name: String, desktop: URL?) -> Bool {
-        guard let desktop, PersistentMembershipStore.isSafeName(name),
-              let url = URL(string: raw), url.isFileURL,
-              (url.host == nil || url.host == "" || url.host == "localhost"),
-              url.query == nil, url.fragment == nil, url.lastPathComponent == name else { return false }
-        return url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path ==
-            desktop.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let desktop, let url = URL(string: raw) else { return false }
+        return DesktopItemURLPolicy.directName(url, desktop: desktop) == name
     }
 
     nonisolated static func selectedNames(urls: [String], items: [FinderDesktopEntry]) -> Set<String>? {

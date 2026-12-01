@@ -222,3 +222,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Native hide transition state machine
 - Added a source-only conditional transition session that binds requests to the original journal, Finder PID and topology, and requires independently verified visible/hidden evidence for every display. It distinguishes propagation lag, timeouts, partial hiding, Show Desktop reveal, external conflicts and explicit restore; it never issues system writes or polls on its own. Retirement needs verified restoration and unchanged journal. Synthetic regression cases cover both absent and false originals. No live adapter/watchdog is connected, and real native Quick Hide remains unimplemented/unverified.
+
+### Shared Finder/drop URL provenance audit
+- Finder scan and explicit drop now share local direct-item URL validation. Both reject remote authorities, credentials/ports, query/fragment metadata and non-Desktop parents; drop batches additionally reject ambiguous case/diacritic names and enforce the existing count bound before filesystem work. Parent resolution is deduplicated within each batch. Preview and actual drop use the same policy; stable identity verification remains separate. Regression sources added; no native pasteboard or compilation tests executed.

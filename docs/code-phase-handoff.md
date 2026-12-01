@@ -76,3 +76,6 @@ Used one screen snapshot with final topology verification, prevented Finder orga
 
 ### Native transition state-machine preparation
 A pure journal-bound transition session now models explicit conditional hide and restore requests, deadline/ownership checks and independent all-display verification. It cannot change system settings and is not connected to production. Real visibility evidence, a safe authorized adapter, restart/watchdog policy and native validation remain unresolved. Added synthetic regression sources; unexecuted.
+
+### Explicit drop provenance follow-up
+Unified Finder scan and pasteboard drop URL checks, including batch name ambiguity and nonlocal URLs. Added synthetic regression assertions, unexecuted. Native pasteboard behavior and whole-repository final audits remain open.

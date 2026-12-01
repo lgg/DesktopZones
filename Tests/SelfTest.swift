@@ -1079,6 +1079,26 @@ enum DesktopZonesSelfTest {
         require(FinderMembershipService.directDesktopURL(direct, name: "test.txt", desktop: desktop), "direct Finder URL accepted")
         require(!FinderMembershipService.directDesktopURL("file:///Volumes/test.txt", name: "test.txt", desktop: desktop), "same-name mounted volume is not a Desktop file")
         require(!FinderMembershipService.directDesktopURL("file://remote/tmp/example-desktop/test.txt", name: "test.txt", desktop: desktop), "remote file URL rejected")
+        let folderURL = desktop.appendingPathComponent("folder", isDirectory: true)
+        let localURL = desktop.appendingPathComponent("test.txt")
+        require(DesktopItemURLPolicy.dropNames([localURL, folderURL], desktop: desktop) == ["test.txt", "folder"],
+            "direct file and folder drop names preserve order")
+        require(DesktopItemURLPolicy.dropNames([localURL, localURL], desktop: desktop) == nil,
+            "duplicate drop URLs rejected before identity reads")
+        require(DesktopItemURLPolicy.dropNames([localURL, desktop.appendingPathComponent("TEST.txt")], desktop: desktop) == nil,
+            "case-ambiguous drop names rejected")
+        require(DesktopItemURLPolicy.dropNames(Array(repeating: localURL, count: 513), desktop: desktop) == nil,
+            "drop count bounded before validation")
+        for raw in ["file://remote/tmp/example-desktop/test.txt",
+                    "file:///tmp/example-desktop/test.txt?metadata=1",
+                    "file:///tmp/example-desktop/test.txt#fragment",
+                    "file:///tmp/example-desktop/folder/test.txt",
+                    "https://example.com/tmp/example-desktop/test.txt"] {
+            guard let url = URL(string: raw) else { require(false, "URL rejection fixture parses"); continue }
+            require(DesktopItemURLPolicy.dropNames([url], desktop: desktop) == nil,
+                "remote, annotated or non-direct drop refused")
+        }
+        require(DesktopItemURLPolicy.dropNames([], desktop: desktop) == nil, "empty drop rejected")
         let scanRow = list([name, point, NSAppleEventDescriptor(string: "txt"), NSAppleEventDescriptor(boolean: false), NSAppleEventDescriptor(string: direct)])
         let scan = list([NSAppleEventDescriptor(int32: 1), list([scanRow]), list([])])
         let actual = try FinderMembershipService.decode(scan, desktop: desktop)

@@ -332,17 +332,11 @@ final class FileOrganizationController {
 
     func assignDroppedItems(urls: [URL], targetID: String, zones: [Zone], expectedDrop: [String: DesktopFileIdentity]) {
         performAsync { [self] in
-            let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            guard let desktop else { throw PersistentMembershipError.invalidDocument }
-            let root = desktop.resolvingSymlinksInPath().standardizedFileURL.path
-            guard !urls.isEmpty, urls.allSatisfy({
-                $0.isFileURL && $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == root
-            }) else {
+            guard let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first,
+                  let validatedNames = DesktopItemURLPolicy.dropNames(urls, desktop: desktop) else {
                 throw PersistentMembershipError.conflict(["Drag items that already exist directly on the Desktop. External files are never copied."])
             }
-            let names = Set(urls.map(\.lastPathComponent))
-            guard names.count == urls.count, FileMembershipSnapshot.unambiguousNames(Array(names)),
-                  urls.count <= 512 else { throw PersistentMembershipError.invalidDocument }
+            let names = Set(validatedNames)
             guard Set(expectedDrop.keys) == names else { throw PersistentMembershipError.invalidDocument }
             try PersistentMembershipStore.verify(expectedDrop, identify: persistentGroups.identity(for:))
             let identities = expectedDrop

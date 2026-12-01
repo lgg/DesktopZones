@@ -849,13 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let topology = DisplayIdentity.topology,
               let zones = currentOrganizationZones(), zones.contains(where: { $0.id == id && $0.collapsed != true }),
               let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return nil }
-        let root = desktop.resolvingSymlinksInPath().standardizedFileURL.path
-        guard !urls.isEmpty, urls.count <= 512,
-              Set(urls.map(\.lastPathComponent)).count == urls.count,
-              urls.allSatisfy({
-                $0.isFileURL && PersistentMembershipStore.isSafeName($0.lastPathComponent) &&
-                $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == root
-              }) else { return nil }
+        guard DesktopItemURLPolicy.dropNames(urls, desktop: desktop) != nil else { return nil }
         return (zones, coordinator.mode, topology)
     }
 
