@@ -25,6 +25,7 @@ final class OverlayCoordinator {
     private(set) var panelsHidden = false
     private var desktopCovered = false
     private var sessionVisible = true
+    private var editContextGeneration: UInt64 = 0
     var isSessionVisible: Bool { sessionVisible }
 
     func matchesTopology(_ topology: LayoutTopology) -> Bool {
@@ -114,6 +115,7 @@ final class OverlayCoordinator {
     }
 
     func cancelEditInteractions() {
+        editContextGeneration &+= 1
         displays.values.forEach { $0.canvas.cancelInteractions() }
         cancelCollapsedGestures()
     }
@@ -263,6 +265,7 @@ final class OverlayCoordinator {
         }
         canvas.onRename = { [weak self, weak canvas] id in
             guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
+            let generation = self.editContextGeneration
             let alert = NSAlert()
             alert.messageText = L10n.text("Name Zone")
             let input = NSTextField(string: zone.name ?? "")
@@ -270,7 +273,8 @@ final class OverlayCoordinator {
             alert.accessoryView = input
             alert.addButton(withTitle: L10n.text("Save"))
             alert.addButton(withTitle: L10n.text("Cancel"))
-            if alert.runModal() == .alertFirstButtonReturn, self.canEdit(zone, canvas: canvas, displayID: displayID) {
+            if alert.runModal() == .alertFirstButtonReturn, generation == self.editContextGeneration,
+               self.canEdit(zone, canvas: canvas, displayID: displayID) {
                 self.store.rename(id: id, name: input.stringValue)
                 self.store.flushSave()
                 self.render()
@@ -283,6 +287,7 @@ final class OverlayCoordinator {
                 return (display, screen.localizedName)
             }
             guard !candidates.isEmpty else { return }
+            let generation = self.editContextGeneration
             let alert = NSAlert()
             alert.messageText = L10n.text("Move Zone to Display")
             let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
@@ -292,7 +297,7 @@ final class OverlayCoordinator {
             alert.accessoryView = choices
             alert.addButton(withTitle: L10n.text("Move"))
             alert.addButton(withTitle: L10n.text("Cancel"))
-            if alert.runModal() == .alertFirstButtonReturn,
+            if alert.runModal() == .alertFirstButtonReturn, generation == self.editContextGeneration,
                self.canEdit(zone, canvas: canvas, displayID: displayID), DisplayIdentity.topology?.displayIDs.contains(candidates.indices.contains(choices.indexOfSelectedItem) ? candidates[choices.indexOfSelectedItem].id : "") == true,
                candidates.indices.contains(choices.indexOfSelectedItem),
                self.store.transfer(id: id, to: candidates[choices.indexOfSelectedItem].id) {
@@ -302,6 +307,7 @@ final class OverlayCoordinator {
         }
         canvas.onConfigure = { [weak self, weak canvas] id in
             guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
+            let generation = self.editContextGeneration
             let alert = NSAlert()
             alert.messageText = L10n.text("Zone Settings")
             alert.informativeText = L10n.text("Transparency: blank for global, otherwise 0–100. Extensions: comma-separated, use <folder> for folders and <none> for extensionless files. Exclusions: exact names, comma-separated.")
@@ -321,7 +327,8 @@ final class OverlayCoordinator {
             alert.accessoryView = stack
             alert.addButton(withTitle: L10n.text("Save"))
             alert.addButton(withTitle: L10n.text("Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn, self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
+            guard alert.runModal() == .alertFirstButtonReturn, generation == self.editContextGeneration,
+                  self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             let raw = transparency.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             let value = raw.isEmpty ? nil : Double(raw)
             guard raw.isEmpty || (value.map { $0.isFinite && (0...100).contains($0) } == true) else {
@@ -344,6 +351,7 @@ final class OverlayCoordinator {
         }
         canvas.onToggleCollapse = { [weak self, weak canvas] id in
             guard let self, let zone = self.store.zones.first(where: { $0.id == id }), self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
+            let generation = self.editContextGeneration
             if zone.collapsed != true {
                 let alert = NSAlert()
                 alert.messageText = L10n.text("Collapse this zone in Locked Layout?")
@@ -352,7 +360,8 @@ final class OverlayCoordinator {
                 alert.addButton(withTitle: L10n.text("Cancel"))
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
             }
-            guard self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
+            guard generation == self.editContextGeneration,
+                  self.canEdit(zone, canvas: canvas, displayID: displayID) else { return }
             self.store.setCollapsed(id: id, collapsed: zone.collapsed != true)
             self.store.flushSave()
             self.render()

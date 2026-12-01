@@ -868,6 +868,7 @@ enum DesktopZonesSelfTest {
         try testFinderDescriptorDecoding()
         try await testChangedRecoveryConfirmation()
         try await testAsyncGroupTransactionCancellation()
+        try await testLegacyUndoMetricChange()
         try testManagedStateSafety()
         testAppearancePersistence()
         testFileOrganizationCore()
@@ -926,6 +927,47 @@ enum DesktopZonesSelfTest {
             require(unchanged == bytes, "managed symlink destination unchanged")
             let destination = try FileManager.default.destinationOfSymbolicLink(atPath: managed.path)
             require(destination == sentinel.path, "managed symlink remains intact")
+        }
+    }
+
+    @MainActor
+    private static func testLegacyUndoMetricChange() async throws {
+        try await withTemporaryLayoutAsync { undoURL in
+            let groupsURL = undoURL.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
+            let identity = DesktopFileIdentity(volume: "fixture-volume", inode: 99, created: Date(timeIntervalSince1970: 1))
+            let name = "legacy.txt"
+            let point = [100, 100]
+            let groups = PersistentZoneDocument(version: 1, members: [
+                PersistentZoneMember(identity: identity, zoneID: "zone-legacy")
+            ])
+            let groupBytes = try JSONEncoder().encode(groups)
+            let transition = PersistentGroupTransition(before: nil, after: groupBytes)
+            let document = FileArrangementUndoDocument(version: 1, createdAt: "legacy",
+                items: [FileArrangementUndoItem(name: name, originalPosition: point, targetPosition: point, identity: identity)],
+                groupChange: transition)
+            let undoBytes = try document.encodedForStorage()
+            try ManagedStateFile.createExclusive(groupBytes, at: groupsURL)
+            try ManagedStateFile.createExclusive(undoBytes, at: undoURL)
+            let entry = FinderDesktopEntry(name: name, position: point, finderURL: "file:///fixture/Desktop/legacy.txt")
+            let changedMetrics = FinderIconMetrics(iconSize: 64, textSize: 12, labelsBelow: true, showsInfo: false, freeArrangement: true)
+            var reads = 0
+            let access = FinderTransactionAccess(read: {
+                reads += 1
+                return FileMembershipSnapshot(finderItemCount: 1, memberships: [], outsideItems: [entry],
+                    failures: [], iconMetrics: reads == 1 ? .baseline : changedMetrics)
+            }, identify: { requested in
+                guard requested == name else { throw PersistentMembershipError.unavailable(requested) }
+                return identity
+            }, runningPID: { 1234 })
+            let executor = FileArrangementExecutor(undoURL: undoURL, access: access)
+            do {
+                _ = try await executor.undo()
+                require(false, "legacy Undo refuses changed live metrics before publication")
+            } catch PersistentMembershipError.conflict { }
+            let activeUndo = try ManagedStateFile.read(undoURL)
+            let activeGroups = try ManagedStateFile.read(groupsURL)
+            require(reads == 2 && !executor.hasPendingRecovery && activeUndo == undoBytes && activeGroups == groupBytes,
+                "legacy metric change preserves exact group and Undo endpoints")
         }
     }
 
@@ -2427,6 +2469,13 @@ enum DesktopZonesSelfTest {
             zones: [FileZoneGeometry(zone: constrainedZone)]
         )
         let session = try ResizeReflowSession(snapshot: capturedSnapshot)
+        let virtualCapture = FinderMembershipService.assign(
+            items: [FinderDesktopEntry(name: "volume", position: [120, 170], isDirectDesktopItem: false)],
+            finderItemCount: 1, failures: [], zones: [FileZoneGeometry(zone: constrainedZone)])
+        do {
+            _ = try ResizeReflowSession(snapshot: virtualCapture)
+            require(false, "Resize Reflow refuses virtual captured members before entering edit mode")
+        } catch FileOrganizationError.invalidResizeReflow { }
         require(
             session.memberCount == 6 && session.capturedZoneCount == 1,
             "Resize Reflow captures the explicit member set"

@@ -257,6 +257,9 @@ struct ResizeReflowSession: Equatable, Sendable {
         guard snapshot.memberships.allSatisfy({ $0.items.isEmpty || !$0.zone.isCollapsed }) else {
             throw FileOrganizationError.invalidResizeReflow(["Expand populated zones before capturing resize members."])
         }
+        guard snapshot.memberships.allSatisfy({ $0.items.allSatisfy(\.isDirectDesktopItem) }) else {
+            throw FileOrganizationError.invalidResizeReflow(["Captured members include a virtual or unverified Finder item."])
+        }
         let memberCount = snapshot.memberships.reduce(0) { $0 + $1.items.count }
         guard memberCount > 0 else { throw FileOrganizationError.noResizeReflowMembers }
         capturedZones = snapshot.memberships.map(\.zone)

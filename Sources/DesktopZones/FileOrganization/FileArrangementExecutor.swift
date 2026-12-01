@@ -446,7 +446,9 @@ final class FileArrangementExecutor {
             FileArrangementUndoItem(name: $0.name, originalPosition: $0.targetPosition,
                 targetPosition: $0.originalPosition, identity: $0.identity)
         }
-        let verified = try await preflight(items: reversed, topology: baseline, action: "UNDO", expectedMetrics: document.iconMetrics)
+        // Even a legacy record without stored metrics has a live baseline
+        // from the first Undo scan. Do not silently adopt new view options.
+        let verified = try await preflight(items: reversed, topology: baseline, action: "UNDO", expectedMetrics: metrics)
         try checkFinder(finderPID)
         try validateContext()
         let pending = FileArrangementUndoDocument(version: document.version,

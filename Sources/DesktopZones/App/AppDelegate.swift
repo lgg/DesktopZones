@@ -189,6 +189,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             loginUpdating: loginItemManager.isUpdating)
     }
 
+    private func manualConsentIsCurrent(_ generation: UInt64) -> Bool {
+        ManualCommandPolicy.consentStillCurrent(captured: generation, current: dropGeneration,
+            allowed: canStartManualCommand)
+    }
+
     @objc func togglePanelsHidden() {
         guard canStartManualCommand, let coordinator = overlayCoordinator, coordinator.mode == .locked else { return }
         // The visibility callback invalidates background work after an accepted change.
@@ -248,6 +253,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // another Finder transaction is draining. Restoration stays available.
         guard quickHide.isHidden || canStartManualCommand else { return }
         if !quickHide.toggle() {
+            guard canStartManualCommand else { return }
+            cancelDeferredOrganization()
+            overlayCoordinator?.cancelEditInteractions()
             let alert = NSAlert()
             alert.messageText = L10n.text("Quick Hide unavailable")
             switch quickHide.lastFailure {
@@ -268,6 +276,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleQuickHideHotKey() {
         guard canStartManualCommand else { return }
+        cancelDeferredOrganization()
+        overlayCoordinator?.cancelEditInteractions()
         if quickHotKey.enabled {
             quickHotKey.stop()
             general.shortcutEnabled = false
@@ -285,6 +295,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleQuickHideGesture() {
         guard canStartManualCommand else { return }
+        cancelDeferredOrganization()
+        overlayCoordinator?.cancelEditInteractions()
         let requested = quickHide?.gestureEnabled != true
         quickHide?.toggleGesture()
         if requested, quickHide?.gestureEnabled != true {
@@ -331,6 +343,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               fileOrganizationController?.hasPendingRecovery != true else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
+        overlayCoordinator?.cancelEditInteractions()
+        let generation = dropGeneration
         let alert = NSAlert()
         let layoutBaseline = store?.zones
         let topology = DisplayIdentity.topology
@@ -338,9 +352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = L10n.text("This also removes zones belonging to disconnected displays. Files remain unchanged.")
         alert.addButton(withTitle: L10n.text("Reset"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn, visibility.visible,
+        guard alert.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
               fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
-              !dropQueued, store?.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
+              store?.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.cancelEditInteractions()
         overlayCoordinator?.resetLayout()
@@ -355,6 +369,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
         cancelDeferredOrganization()
+        overlayCoordinator?.cancelEditInteractions()
+        let generation = dropGeneration
         let profileBaseline: LayoutProfileStore.Baseline
         do { profileBaseline = try profiles.captureBaseline() }
         catch { NSAlert(error: error).runModal(); return }
@@ -372,8 +388,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.accessoryView = stack
         alert.addButton(withTitle: L10n.text("Save"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn, DisplayIdentity.topology == topology,
-              visibility.visible, !dropQueued, fileOrganizationController?.isBusy != true,
+        guard alert.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
+              DisplayIdentity.topology == topology, fileOrganizationController?.isBusy != true,
               store.zones == layoutBaseline, store.confirmDiskBaseline() else { return }
         do { try profiles.save(name: field.stringValue, topology: topology, zones: layoutBaseline,
             automatic: automatic.state == .on, expected: profileBaseline) }
@@ -385,6 +401,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let topology = DisplayIdentity.topology else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
+        overlayCoordinator?.cancelEditInteractions()
+        let generation = dropGeneration
         do {
             let layoutBaseline = store.zones
             let profileBaseline = try profiles.captureBaseline()
@@ -405,7 +423,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: L10n.text("Cancel"))
             alert.addButton(withTitle: L10n.text("Remove Profile"))
             let choice = alert.runModal()
-            guard available.indices.contains(choices.indexOfSelectedItem), DisplayIdentity.topology == topology else { return }
+            guard manualConsentIsCurrent(generation), available.indices.contains(choices.indexOfSelectedItem),
+                  DisplayIdentity.topology == topology else { return }
             let profile = available[choices.indexOfSelectedItem]
             if choice == .alertFirstButtonReturn {
                 guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
@@ -421,8 +440,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 confirm.messageText = L10n.text("Remove saved profile?")
                 confirm.addButton(withTitle: L10n.text("Remove"))
                 confirm.addButton(withTitle: L10n.text("Cancel"))
-                if confirm.runModal() == .alertFirstButtonReturn, visibility.visible,
-                   try profiles.captureBaseline().bytes == profileBaseline.bytes {
+                if confirm.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
+                   DisplayIdentity.topology == topology, try profiles.captureBaseline().bytes == profileBaseline.bytes {
                     try profiles.remove(id: profile.id, expected: profile, expectedCatalog: profileBaseline)
                 }
             }
@@ -468,10 +487,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func exportLayout() {
         guard canStartManualCommand, let store else { return }
         cancelDeferredOrganization()
+        overlayCoordinator?.cancelEditInteractions()
+        let generation = dropGeneration
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "DesktopZones-layout.json"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, manualConsentIsCurrent(generation), let url = panel.url else { return }
         do { try store.exportLayout(to: url) }
         catch { NSAlert(error: error).runModal() }
     }
@@ -482,11 +503,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cancelDeferredOrganization()
         quickHide?.restore()
         guard let store else { return }
+        overlayCoordinator?.cancelEditInteractions()
+        let generation = dropGeneration
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, manualConsentIsCurrent(generation), let url = panel.url else { return }
         let input: Data
         do { input = try store.readImportData(from: url) }
         catch { NSAlert(error: error).runModal(); return }
@@ -497,7 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         confirmation.informativeText = L10n.text("A backup of the current layout is saved before importing. Files remain unchanged.")
         confirmation.addButton(withTitle: L10n.text("Import"))
         confirmation.addButton(withTitle: L10n.text("Cancel"))
-        guard confirmation.runModal() == .alertFirstButtonReturn, visibility.visible, !dropQueued,
+        guard confirmation.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
               fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
               store.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
         cancelDeferredOrganization()
@@ -570,6 +593,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
+        overlayCoordinator?.cancelEditInteractions()
+        let generation = dropGeneration
         let topology = DisplayIdentity.topology
         let screens = topology?.screens ?? []
         let nativeHide = NativeHidePreferenceSnapshot.readForDiagnostics()
@@ -625,18 +650,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if response == .alertSecondButtonReturn {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(summary, forType: .string)
-        } else if response == .alertThirdButtonReturn {
+        } else if response == .alertThirdButtonReturn, manualConsentIsCurrent(generation) {
             let prompt = NSAlert()
             prompt.messageText = L10n.text("Desktop hit diagnostic")
             prompt.informativeText = L10n.text("After clicking Start, move the pointer over an empty part of the desktop. A local diagnostic result appears after three seconds. No file names are collected.")
             prompt.addButton(withTitle: L10n.text("Start"))
             prompt.addButton(withTitle: L10n.text("Cancel"))
-            guard prompt.runModal() == .alertFirstButtonReturn else { return }
+            guard prompt.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation) else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, self.visibility.visible, !self.dropQueued,
-                          self.fileOrganizationController?.isPerformingOperation != true,
-                          let primary = DisplayIdentity.primary, NSApp.modalWindow == nil else { return }
+                    guard let self, self.manualConsentIsCurrent(generation),
+                          let primary = DisplayIdentity.primary else { return }
+                    self.cancelDeferredOrganization()
+                    self.overlayCoordinator?.cancelEditInteractions()
                     let pointer = NSEvent.mouseLocation
                     let point = CGPoint(x: pointer.x - primary.frame.minX, y: primary.frame.maxY - pointer.y)
                     let hit = FinderDesktopHit.at(point)
@@ -655,6 +681,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard canStartManualCommand else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
+        overlayCoordinator?.cancelEditInteractions()
+        let generation = dropGeneration
         let alert = NSAlert()
         alert.messageText = L10n.text("General Settings")
         alert.informativeText = L10n.text("Quick Hide does not change Finder settings. The solid fallback temporarily covers unsupported wallpaper and icons; it is not a privacy feature.")
@@ -681,8 +709,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.accessoryView = stack
         alert.addButton(withTitle: L10n.text("Save"))
         alert.addButton(withTitle: L10n.text("Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn, visibility.visible,
-              !dropQueued, fileOrganizationController?.isPerformingOperation != true,
+        guard alert.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
               QuickHideShortcut.allCases.indices.contains(shortcut.indexOfSelectedItem),
               AppLanguage.allCases.indices.contains(language.indexOfSelectedItem) else { return }
         general.lockedDropTargets = drops.state == .on
@@ -725,11 +752,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showAppearance() {
+        guard canStartManualCommand else { return }
         quickHide?.restore()
         appearancePanelController?.show()
     }
 
     @objc func refreshWallpaper() {
+        guard canStartManualCommand else { return }
         quickHide?.restore()
         overlayCoordinator?.refreshWallpaper()
     }
