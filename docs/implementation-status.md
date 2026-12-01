@@ -1,5 +1,7 @@
 # Code-first implementation status
 
+> Historical source-development log; each pass describes its state at the time. For the actual current implementation and audit acceptance counters, see [current status](current-status.md) and [static audit ledger](static-audit-log.md). None of these entries claims native acceptance.
+
 ## First source pass — not built or tested
 - Per-display zone assignment using Core Graphics display UUIDs; migration from legacy unassigned zones.
 - Per-display editor windows and cached wallpaper snapshots; zones for disconnected displays remain stored.
