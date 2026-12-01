@@ -155,3 +155,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - While an organization transaction is active or recovery is pending, invoke Add Zone / Add Zone on Display through an already-open menu: no mutation or cancellation of the active transaction.
 
 - Optimized Release entrypoint: after launch, verify the status item, overlay, hotkey, lifecycle notifications, and the single-instance lock remain owned throughout the event loop. Confirm a second invocation cannot initialize another menu or replace the lock. This is a manual native validation item, not an executed test.
+
+- Enable automatic organization, then start an explicit Arrange/Undo/recovery. While its read or transaction is pending, disable the automatic watcher. Its stamp is revoked, but the explicit operation must not receive cancellation solely because the watcher was disabled. Repeat during an actual automatic operation: cancellation must become pending until the read drains, and any published recovery journal must be preserved. Not executed.

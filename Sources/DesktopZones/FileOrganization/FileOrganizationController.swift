@@ -23,6 +23,7 @@ final class FileOrganizationController {
     private var resizeReflowSession: ResizeReflowSession?
     private var performingOperation = false
     private var capturingNativeDrag = false
+    private var performingAutomaticOrganization = false
 
     // An explicit strip drop may supersede only a native drag's read-only
     // baseline. Never admit it during a coordinate transaction, a group
@@ -41,6 +42,11 @@ final class FileOrganizationController {
     private var operationGeneration: UInt64?
 
     func invalidateOperationContext() { contextGeneration &+= 1 }
+
+    func cancelAutomaticOrganization() {
+        guard performingAutomaticOrganization else { return }
+        invalidateOperationContext()
+    }
 
     private func checkOperationContext() throws {
         try Task.checkCancellation()
@@ -396,9 +402,11 @@ final class FileOrganizationController {
     func autoOrganize(zones: [Zone], stillAllowed: @MainActor () -> Bool) async throws {
         guard settings.isEnabled, !isBusy, !executor.hasPendingRecovery else { return }
         performingOperation = true
+        performingAutomaticOrganization = true
         operationTopology = currentTopology?()
         operationGeneration = contextGeneration
         defer {
+            performingAutomaticOrganization = false
             performingOperation = false
             operationTopology = nil
             operationGeneration = nil

@@ -802,7 +802,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleAutoOrganization() {
         if desktopWatcher.running {
             desktopWatcher.stop()
-            fileOrganizationController?.invalidateOperationContext()
+            // Stopping the watcher revokes automatic work only. An explicit
+            // Arrange, Undo or recovery may be draining its own transaction.
+            fileOrganizationController?.cancelAutomaticOrganization()
             autoSortError = nil
             refreshMenuState()
             return
