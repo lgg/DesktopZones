@@ -1,13 +1,13 @@
 # Final static audit ledger — 2026-12-01
 
-Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: d8b5f91e9d885793d215b13cf77902829fbb5567.
+Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Source checkpoint: 73ce2d00eb7f2aa1227b765af15a5818626270d4.
 
 ## Acceptance counters
 
-- Complete final repository-wide audits: 4 (all non-clean).
+- Complete final repository-wide audits: 5 (all non-clean).
 - Consecutive clean full audits: 0.
 - Native Quick Hide: blocked on real macOS evidence, not implemented as native visibility control. See quick-hide-native-research.md and native-validation.md.
-- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for both source commits below. The branch contains no workflow files.
+- No build, test, native experiment, release, merge, or Actions dispatch performed. The Actions runs API returned zero runs for the three source-changing commits in Pass 5. The branch contains no workflow files.
 
 ## Pass 1 — completed, non-clean
 
@@ -93,7 +93,7 @@ scripts/verify-release.sh
 
 ## Next steps
 
-The minimum of three repository-wide passes is reached, but all found material defects. Regenerate inventory for pass 5 and repeat until two consecutive clean full passes; reset the clean streak whenever material defects are found or production changes made. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
+The minimum of three repository-wide passes is reached, but all found material defects. Regenerate inventory for pass 6 and repeat until two consecutive clean full passes; reset the clean streak whenever material defects are found or production changes made. No CI/build/test until explicit owner authorization. A clean static pass is not proof of native correctness.
 
 ## Pass 2 — completed (non-clean), 2026-12-01
 
@@ -125,7 +125,7 @@ Pinned starting revision: `dc1dc5a1bbc3e41903073f8e4c0f94b49fdf463f`. Fresh recu
 
 Reviewed all tracked components from the fresh inventory, including window/view lifecycle, entrypoint, persistence, transaction and coordinate guards, drag and watcher scheduling, localization/menu bindings, package/resources, native probe, packaging, self-test source and historical/current documentation. Cross-checked the newly published cancellation patch against `autoOrganize`'s defer, the single-operation guard, watcher stamp validation, and all operation-generation assignments. Final inspected source revision: `d8b5f91e9d885793d215b13cf77902829fbb5567`. This pass remains non-clean. The clean streak is zero; next pass must start from a fresh inventory. No native build, test, experiment or workflow execution.
 
-## Pass 5 — in progress (non-clean), 2026-12-01
+## Pass 5 — completed (non-clean), 2026-12-01
 
 Pinned starting revision: `e61d8de98f3000138d442786d0c19a4e79014699`. Fresh untruncated recursive inventory: 64 tracked files, no workflow files. Focus: cross-command admission, asynchronous lifecycle and preview evidence. No build/test/native experiment.
 
@@ -138,3 +138,5 @@ Pinned starting revision: `e61d8de98f3000138d442786d0c19a4e79014699`. Fresh untr
 
 - After tracing modal entry rather than only final confirmation, invalidate pending background authorization before the admitted reset/profile/import/export dialogs and Finder-integration toggle. Previously a callback already dispatched before a dialog could survive cancellation of that dialog if it ran afterward. Native-drag and auto-organization opt-in dialogs also invalidate prior work and require the same lifecycle generation before enabling. The new admission check prevents these cancellations from touching an already-active explicit operation.
 - Normalize folder extensions on decoding: the bulk read can return an extension for a folder, whereas the per-item fallback skips it. Without normalization an ordinary switch between read paths could look like object replacement. Added equivalent descriptor fixtures.
+
+Reviewed all production areas against the pinned tree, with deeper checks on admission, menu enablement, deferred work, scan/identity evidence, persistence and recovery, native-hide boundaries and resize completion. Checked the packaging/test harness inputs, documentation claims and diagnostic probe; checked all 36 menu selector names, both reused retry localization keys, 25 named self-test entry points and 23 production paths in the self-test compilation list. Regression fixtures and published patches were inspected as source, not executed. This is a repository-wide non-clean review, not an exhaustive fresh line-by-line reread of every historical document or a verified SDK/behavior audit. Final inspected source revision: `73ce2d00eb7f2aa1227b765af15a5818626270d4`. The three source commits returned zero Actions runs. No workflow files in the tree. Clean streak remains zero; the next independent full pass must inspect the new baseline. Native Quick Hide remains blocked on real macOS evidence.

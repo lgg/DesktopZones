@@ -263,3 +263,6 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 ### Final static audit pass 4 (non-clean)
 - Stopping automatic organization no longer cancels unrelated manual Finder operations. Only active automatic work is invalidated, with the watcher stamp independently revoked. Recovery evidence remains intact; added frozen manual regression scenarios. Four full static passes have found defects; no clean pass is credited. See [audit ledger](static-audit-log.md).
+
+### Final static audit pass 5 (non-clean)
+- Guard manual UI commands against active Finder work and stale modal/session contexts; revoke queued background authorization before admitted dialogs. Make locked pending Resize Reflow retry available without another edit transition. Reject same-name changed object metadata and ambiguous/malformed scan evidence in reflow, verify stable CLI capture identities, and refuse unknown extension metadata while normalizing folder extensions across scan paths. Added regression source assertions and deferred native validation cases. Five repository-wide static passes, all non-clean; zero consecutive clean passes. See [audit ledger](static-audit-log.md). No build/test/CI/native execution or release; native hiding remains unimplemented pending evidence.
