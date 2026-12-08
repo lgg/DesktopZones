@@ -3,8 +3,9 @@
 Goal: a lightweight native macOS desktop organizer with real Finder icons, reliable double-click Quick Hide, and multiple displays. PecoFence and Stardock Fences are UX references, not source dependencies.
 
 ## Execution policy
+- On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
 - Code-first phase: no GitHub Actions, GitHub-hosted runners, self-hosted runners, workflow dispatch, CI reruns or automatic release workflows until the owner explicitly lifts the freeze.
-- Write implementation and test sources now; defer execution of macOS builds/tests and CI to the final validation phase.
+- Owner-authorized local compilation and self-tests may be used for validation; native experiments and CI remain subject to separate approval.
 - Preserve upstream attribution; upstream currently has no explicit license. Obtain permission or an appropriate upstream license before distributing modified builds or representing the fork as open source. Do not invent a license for upstream code.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
 

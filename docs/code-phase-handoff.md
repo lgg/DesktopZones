@@ -2,7 +2,7 @@
 
 > Historical implementation checkpoints follow. For the current audit counters and remaining acceptance gates, use [the final static audit ledger](static-audit-log.md) and [current status](current-status.md). Twelve completed repository-wide static component reviews are recorded; passes 11 and 12 are consecutive clean reviews at the unchanged source checkpoint. The historical static component-review streak was 2/2; a real SDK compile error reopened the gate (current 0/2). Local self-tests, all six AppleScript compilation checks and the production app build with local ad-hoc signing passed at 12595a8 on arm64 macOS 26.6.2 / Swift 6.3.3. Native launch and behavior evidence remain outstanding.
 
-Owner-directed local compilation and tests have started; CI, runners, releases and merge to main remain prohibited. This is not a release or completion certificate.
+At this historical checkpoint, owner-directed local compilation and tests had started. On 2026-12-08 the owner authorized consolidating source into main as a development preview; CI, runners and releases remain unauthorized. This is not a release or completion certificate.
 
 ## Implemented in this session
 - Native Finder drag observation: compare before/after positions, identities, layout/topology and group state; only changed icons alter membership. Cancel or fail closed for interrupted/ambiguous gestures. Experimental multi-display opt-in remains.
