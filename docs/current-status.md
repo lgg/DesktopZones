@@ -1,5 +1,9 @@
 # Current fork status — development preview
 
+## 2026-12-11 hosted CI follow-up
+
+The owner authorized GitHub-hosted CI. The proposed workflow builds on standard macOS 15 arm64 and Intel runners, runs the existing full self-test, verifies the extracted signed ZIP and produces DMG and SHA-256 files. CI evidence is pending; real Finder/AX and multi-display validation are still required. Upstream redistribution permission is not established (upstream repository metadata reports no license), so public package upload and release publication remain separately gated. The earlier freeze statements below describe historical checkpoints.
+
 As of 2026-12-08, the owner authorized integrating `develop/macos-fences` into `main` as an unreleased development preview. The latest source is not fully validated. The audit entries below are historical checkpoints. Owner-provided terminal output confirms that at revision 12595a8904be499b51ffb2854299b351c106b6a2 on arm64 macOS 26.6.2 (25G83) / Swift 6.3.3 all six AppleScript compilation checks and the full self-test passed, the production build linked successfully in 24.66 seconds, and build-app.sh completed local ad-hoc signing and bundle verification. Owner subsequently confirmed launch and menu-based visual Quick Hide/restore; enabled global double-click failed to hide. A targeted gesture correction and diagnostics are committed at 07e8f3d; compilation and native confirmation of that revision are pending. Zone movement report still needs edit-mode confirmation. GitHub Actions and release publication remain frozen; the owner explicitly authorized this source consolidation only. No checklist item below claims runtime verification.
 
 | Area | Source status | Remaining acceptance |

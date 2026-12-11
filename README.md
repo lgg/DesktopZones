@@ -59,7 +59,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ### Hosted CI
 
-Pull requests to `main` run the full self-test and archive verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. No native Finder interaction is claimed from CI. Downloadable preview publication is separately gated by documented upstream redistribution permission; builds are ad-hoc signed, not notarized.
+Pull requests to `main` run the full self-test and archive verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. No native Finder interaction is claimed from CI. Downloadable preview publication is separately gated by documented upstream redistribution permission. Once obtained, a maintainer records the permission in the repository Actions variable `UPSTREAM_REDISTRIBUTION_PERMISSION`, then dispatches the macOS workflow on `main` with `publish` enabled. Both architecture builds must pass before publishing ZIP and DMG packages with SHA-256 checksums. Builds are ad-hoc signed, not notarized.
 
 ### Requirements
 

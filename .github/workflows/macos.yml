@@ -66,6 +66,7 @@ jobs:
           staging=$(mktemp -d)
           trap 'rm -rf "$staging"' EXIT
           ditto "$app" "$staging/Desktop Zones.app"
+          codesign --verify --deep --strict "$staging/Desktop Zones.app"
           ln -s /Applications "$staging/Applications"
           hdiutil create -volname "Desktop Zones" -srcfolder "$staging" -format UDZO "dist/Desktop-Zones-$version-$EXPECTED_ARCH.dmg"
           hdiutil verify "dist/Desktop-Zones-$version-$EXPECTED_ARCH.dmg"
@@ -78,6 +79,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 1
+          compression-level: 0
 
   publish:
     needs: build
@@ -112,6 +114,11 @@ jobs:
             test -s "Desktop-Zones-$version-$arch.zip"
             test -s "Desktop-Zones-$version-$arch.dmg"
           done
+          # Refuse reuse of a pre-existing tag, which could identify different source.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" --silent 2>/dev/null; then
+            echo "::error::Release tag already exists; choose a new version."
+            exit 1
+          fi
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Desktop Zones $version (preview)" \
             --notes "Hosted macOS build and self-tests passed on Apple Silicon and Intel. Ad-hoc signed, not notarized. Native Finder, Accessibility, Quick Hide and multi-display acceptance remains pending." \
