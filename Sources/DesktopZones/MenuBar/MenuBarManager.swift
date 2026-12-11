@@ -26,6 +26,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private var applyRulesItem: NSMenuItem?
     private var autoRulesItem: NSMenuItem?
     private var automaticProfilesItem: NSMenuItem?
+    private var profileCommandItems: [NSMenuItem] = []
     private var multiFinderItem: NSMenuItem?
     private var recoveryItem: NSMenuItem?
     private var archiveRecoveryItem: NSMenuItem?
@@ -163,7 +164,7 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = target
             menu.addItem(item)
-            manualItems.append(item)
+            profileCommandItems.append(item)
         }
         let autoProfiles = NSMenuItem(title: L10n.text("Automatic Profiles (This Session)"), action: #selector(AppDelegate.toggleAutomaticProfiles), keyEquivalent: "")
         autoProfiles.target = target
@@ -364,6 +365,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     }
 
     func update(multiDisplayFinder: Bool) { multiFinderItem?.state = multiDisplayFinder ? .on : .off }
+
+    func update(profileCommandsAvailable: Bool) {
+        for item in profileCommandItems { item.isEnabled = profileCommandsAvailable }
+    }
 
     func update(automaticProfiles: Bool) {
         automaticProfilesItem?.state = automaticProfiles ? .on : .off

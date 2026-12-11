@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var deferredDrop: (@MainActor () -> Void)?
     private let profiles = LayoutProfileStore()
     private var automaticProfileReadActive = false
+    private var manualProfileCommandActive = false
     private var lastTopology: LayoutTopology?
     private var autoProfilesEnabled = false
     private var multiDisplayFinderEnabled = false
@@ -408,17 +409,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc func saveLayoutProfile() {
-        defer { reconsiderAutomaticProfile() }
-        guard canStartManualCommand, !profiles.isWriting, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
-              let topology = DisplayIdentity.topology else { return }
+    private var profileCommandAvailable: Bool {
+        canStartManualCommand && !manualProfileCommandActive && !automaticProfileReadActive &&
+            !profiles.isWriting && store?.writesBlocked == false &&
+            fileOrganizationController?.isBusy != true
+    }
+
+    @objc func saveLayoutProfile() { startProfileCommand(save: true) }
+
+    @objc func restoreLayoutProfile() { startProfileCommand(save: false) }
+
+    private func startProfileCommand(save: Bool) {
+        guard profileCommandAvailable, let store, let topology = DisplayIdentity.topology else { return }
+        manualProfileCommandActive = true
         cancelDeferredOrganization()
+        if !save { quickHide?.restore() }
         overlayCoordinator?.cancelEditInteractions()
         let generation = dropGeneration
-        let profileBaseline: LayoutProfileStore.Baseline
-        do { profileBaseline = try profiles.captureBaseline() }
-        catch { NSAlert(error: error).runModal(); return }
         let layoutBaseline = store.zones
+        refreshMenuState()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.manualProfileCommandActive = false
+                self.refreshMenuState()
+                self.reconsiderAutomaticProfile()
+            }
+            do {
+                let profileBaseline = try await self.profiles.captureBaselineAsync()
+                guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
+                      self.fileOrganizationController?.isBusy != true, !store.writesBlocked,
+                      store.zones == layoutBaseline else { throw CancellationError() }
+                try self.profiles.requireBaseline(profileBaseline)
+                if save {
+                    await self.confirmProfileSave(store: store, topology: topology, generation: generation,
+                        layoutBaseline: layoutBaseline, profileBaseline: profileBaseline)
+                } else {
+                    try await self.confirmProfileRestoreOrRemoval(store: store, topology: topology, generation: generation,
+                        layoutBaseline: layoutBaseline, profileBaseline: profileBaseline)
+                }
+            } catch { self.reportLayoutOperationFailure(error) }
+        }
+    }
+
+    private func confirmProfileSave(store: LayoutStore, topology: LayoutTopology, generation: UInt64,
+                                    layoutBaseline: [Zone], profileBaseline: LayoutProfileStore.Baseline) async {
         let alert = NSAlert()
         alert.messageText = L10n.text("Save profile for connected displays")
         alert.informativeText = L10n.text("An existing profile with the same name and display configuration is replaced. Other displays remain independent.")
@@ -437,103 +472,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               store.zones == layoutBaseline, store.confirmDiskBaseline() else { return }
         let name = field.stringValue
         let isAutomatic = automatic.state == .on
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.reconsiderAutomaticProfile() }
-            do {
-                try await self.profiles.save(name: name, topology: topology, zones: layoutBaseline,
-                    automatic: isAutomatic, expected: profileBaseline) {
-                    guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
-                          self.fileOrganizationController?.isBusy != true, store.zones == layoutBaseline,
-                          store.confirmDiskBaseline() else { throw CancellationError() }
-                }
-            } catch is CancellationError {
-                NSLog("Desktop Zones canceled profile save because the confirmed context changed.")
-            } catch {
-                if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
-                else { NSLog("Desktop Zones profile save failed: %@", error.localizedDescription) }
+        do {
+            try await self.profiles.save(name: name, topology: topology, zones: layoutBaseline,
+                automatic: isAutomatic, expected: profileBaseline) {
+                guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
+                      self.fileOrganizationController?.isBusy != true, store.zones == layoutBaseline,
+                      store.confirmDiskBaseline() else { throw CancellationError() }
             }
+        } catch is CancellationError {
+            NSLog("Desktop Zones canceled profile save because the confirmed context changed.")
+        } catch {
+            if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
+            else { NSLog("Desktop Zones profile save failed: %@", error.localizedDescription) }
         }
     }
 
-    @objc func restoreLayoutProfile() {
-        defer { reconsiderAutomaticProfile() }
-        guard canStartManualCommand, !profiles.isWriting, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
-              let topology = DisplayIdentity.topology else { return }
-        cancelDeferredOrganization()
-        quickHide?.restore()
-        overlayCoordinator?.cancelEditInteractions()
-        let generation = dropGeneration
-        do {
-            let layoutBaseline = store.zones
-            let profileBaseline = try profiles.captureBaseline()
-            let available = try profiles.matching(topology, baseline: profileBaseline)
-            guard !available.isEmpty else {
-                let alert = NSAlert()
-                alert.messageText = L10n.text("No profile saved for this display configuration.")
-                alert.runModal()
-                return
-            }
+    private func confirmProfileRestoreOrRemoval(store: LayoutStore, topology: LayoutTopology, generation: UInt64,
+                                                layoutBaseline: [Zone], profileBaseline: LayoutProfileStore.Baseline) async throws {
+        let available = try profiles.matching(topology, baseline: profileBaseline)
+        guard !available.isEmpty else {
             let alert = NSAlert()
-            alert.messageText = L10n.text("Restore or remove layout profile")
-            alert.informativeText = L10n.text("Restoring replaces the zones on connected displays and creates a backup. Disconnected-display zones remain stored.")
-            let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26), pullsDown: false)
-            for (index, profile) in available.enumerated() { choices.addItem(withTitle: "\(index + 1). \(profile.name)") }
-            alert.accessoryView = choices
-            alert.addButton(withTitle: L10n.text("Restore"))
-            alert.addButton(withTitle: L10n.text("Cancel"))
-            alert.addButton(withTitle: L10n.text("Remove Profile"))
-            let choice = alert.runModal()
-            guard manualConsentIsCurrent(generation), available.indices.contains(choices.indexOfSelectedItem),
-                  DisplayIdentity.topology == topology else { return }
-            let profile = available[choices.indexOfSelectedItem]
-            if choice == .alertFirstButtonReturn {
-                guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
-                      visibility.visible, !dropQueued, store.zones == layoutBaseline else { return }
-                try profiles.requireBaseline(profileBaseline)
-                cancelDeferredOrganization()
-                overlayCoordinator?.cancelEditInteractions()
-                let token = dropGeneration
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
-                    do {
-                        try await store.restoreProfile(profile, topology: topology) {
-                            guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true), DisplayIdentity.topology == topology,
-                                  self.fileOrganizationController?.isBusy != true,
-                                  self.fileOrganizationController?.hasPendingRecovery != true,
-                                  store.zones == layoutBaseline else { throw CancellationError() }
-                            try self.profiles.requireBaseline(profileBaseline)
-                        }
-                        self.overlayCoordinator?.refreshScreen()
-                        self.markExplicitLayoutChange(for: topology)
-                    } catch { self.reportLayoutOperationFailure(error) }
-                }
-            } else if choice == .alertThirdButtonReturn {
-                let confirm = NSAlert()
-                confirm.messageText = L10n.text("Remove saved profile?")
-                confirm.addButton(withTitle: L10n.text("Remove"))
-                confirm.addButton(withTitle: L10n.text("Cancel"))
-                if confirm.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
-                   DisplayIdentity.topology == topology {
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        defer { self.reconsiderAutomaticProfile() }
-                        do {
-                            try await self.profiles.remove(id: profile.id, expected: profile, expectedCatalog: profileBaseline) {
-                                guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
-                                      self.fileOrganizationController?.isBusy != true else { throw CancellationError() }
-                            }
-                        } catch is CancellationError {
-                            NSLog("Desktop Zones canceled profile removal because the confirmed context changed.")
-                        } catch {
-                            if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
-                            else { NSLog("Desktop Zones profile removal failed: %@", error.localizedDescription) }
-                        }
+            alert.messageText = L10n.text("No profile saved for this display configuration.")
+            alert.runModal()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = L10n.text("Restore or remove layout profile")
+        alert.informativeText = L10n.text("Restoring replaces the zones on connected displays and creates a backup. Disconnected-display zones remain stored.")
+        let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26), pullsDown: false)
+        for (index, profile) in available.enumerated() { choices.addItem(withTitle: "\(index + 1). \(profile.name)") }
+        alert.accessoryView = choices
+        alert.addButton(withTitle: L10n.text("Restore"))
+        alert.addButton(withTitle: L10n.text("Cancel"))
+        alert.addButton(withTitle: L10n.text("Remove Profile"))
+        let choice = alert.runModal()
+        guard manualConsentIsCurrent(generation), available.indices.contains(choices.indexOfSelectedItem),
+              DisplayIdentity.topology == topology else { return }
+        let profile = available[choices.indexOfSelectedItem]
+        if choice == .alertFirstButtonReturn {
+            guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
+                  visibility.visible, !dropQueued, store.zones == layoutBaseline else { return }
+            try profiles.requireBaseline(profileBaseline)
+            cancelDeferredOrganization()
+            overlayCoordinator?.cancelEditInteractions()
+            let token = dropGeneration
+            do {
+                    try await store.restoreProfile(profile, topology: topology) {
+                        guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true), DisplayIdentity.topology == topology,
+                              self.fileOrganizationController?.isBusy != true,
+                              self.fileOrganizationController?.hasPendingRecovery != true,
+                              store.zones == layoutBaseline else { throw CancellationError() }
+                        try self.profiles.requireBaseline(profileBaseline)
                     }
-                }
+                    self.overlayCoordinator?.refreshScreen()
+                    self.markExplicitLayoutChange(for: topology)
+                } catch { self.reportLayoutOperationFailure(error) }
+        } else if choice == .alertThirdButtonReturn {
+            let confirm = NSAlert()
+            confirm.messageText = L10n.text("Remove saved profile?")
+            confirm.addButton(withTitle: L10n.text("Remove"))
+            confirm.addButton(withTitle: L10n.text("Cancel"))
+            if confirm.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
+               DisplayIdentity.topology == topology {
+                do {
+                        try await self.profiles.remove(id: profile.id, expected: profile, expectedCatalog: profileBaseline) {
+                            guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
+                                  self.fileOrganizationController?.isBusy != true else { throw CancellationError() }
+                        }
+                    } catch is CancellationError {
+                        NSLog("Desktop Zones canceled profile removal because the confirmed context changed.")
+                    } catch {
+                        if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
+                        else { NSLog("Desktop Zones profile removal failed: %@", error.localizedDescription) }
+                    }
             }
-        } catch { NSAlert(error: error).runModal() }
+        }
     }
 
     @objc func toggleAutomaticProfiles() {
@@ -545,7 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var automaticProfileContextAvailable: Bool {
-        autoProfilesEnabled && !profiles.isWriting && store?.isReplacing != true && AutomaticProfilePolicy.canRestore(
+        autoProfilesEnabled && !manualProfileCommandActive && !profiles.isWriting && store?.isReplacing != true && AutomaticProfilePolicy.canRestore(
             manualAllowed: canStartManualCommand, locked: overlayCoordinator?.mode == .locked,
             sessionVisible: overlayCoordinator?.isSessionVisible == true,
             finderBusy: fileOrganizationController?.isBusy,
@@ -1348,7 +1361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancelDeferredOrganization()
             return .terminateCancel
         }
-        if profiles.isWriting || store?.isReplacing == true || store?.isExporting == true {
+        if manualProfileCommandActive || profiles.isWriting || store?.isReplacing == true || store?.isExporting == true {
             // A confirmed layout/profile write is still being prepared.
             // Do not exit until it reaches its publication or cancellation boundary.
             if NSApp.modalWindow == nil {
@@ -1514,6 +1527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true &&
             fileOrganizationController?.canQueueExplicitDrop == true && !dropQueued && !loginItemManager.isUpdating)
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
+        menuBarManager?.update(profileCommandsAvailable: profileCommandAvailable)
         menuBarManager?.update(nativeHideRecoveryPending: nativeHideJournal.hasPending,
             available: canStartManualCommand)
         menuBarManager?.update(quickHotKeyEnabled: quickHotKey.enabled, shortcut: general.shortcut.displayName)
