@@ -30,3 +30,7 @@ Actual promotion has not been dispatched. Native acceptance is separate from hos
 ### Promotion integrity follow-up
 
 The promotion verifier now requires a non-duplicated complete job listing, artifact run/branch/commit provenance, the API-reported archive SHA-256 and exact size, and a matching API-reported digest for every draft asset. Missing metadata fails closed. Six local Python tests passed against the exact repository blobs (Git blob hashes verified), including missing digests, mismatched origins, expired artifacts, duplicate jobs, corrupted payloads and unexpected archive paths. Live download and draft creation are still untested; no publication was attempted. Build 25 is unchanged at the application-source level.
+
+## Build 27 CI policy
+
+The main `push` trigger is removed, eliminating automatic duplicate builds after PR integration. PR checks remain; `workflow_dispatch` on main verifies and packages the intended exact revision after owner approval. Do not dispatch again if that exact main revision already has a successful unexpired package run. An already checked PR is not automatically equivalent to a main run: distinct SHA, runner environment and provenance may require verification. Cross-SHA PR artifact reuse is not implemented. Promotion still validates historical successful push runs and newly authorized main dispatch runs without rebuilding.

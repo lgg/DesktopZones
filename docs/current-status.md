@@ -1,6 +1,6 @@
 # Current fork status — development preview
 
-> **Current gate:** 0.7.3 build 24 passed both hosted macOS architectures on exact commit `15ef84e51b5428b5606e423198f56ebf6069ad83` ([run 48856306867, attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867)); line/function/region coverage 43.67% / 50.26% / 43.88%. Build 26 contains post-CI corrections, including backup identity and cancelled watcher restart fixes, and remains unvalidated by hosted Swift tests. Six offline promotion tests passed. No new release or intermediate CI; native acceptance and upstream permission remain open.
+> **Current gate:** 0.7.3 build 24 passed both hosted macOS architectures on exact commit `15ef84e51b5428b5606e423198f56ebf6069ad83` ([run 48856306867, attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867)); line/function/region coverage 43.67% / 50.26% / 43.88%. Build 27 consolidates A01–A11; thirteen offline Python tests passed (six promotion, seven installer), with one Darwin-specific test and all new Swift tests pending. No new release or intermediate CI; native acceptance and upstream permission remain open.
 
 ## 2026-12-11 hosted CI follow-up
 
@@ -295,3 +295,7 @@ No Finder preference writes, no file moves/copies/deletes, no screen capture, no
 
 
 Historical static checkpoint: 12 completed component reviews, passes 11–12 consecutive clean, no source changes between them. Subsequent SDK and gesture corrections reopened the static gate (0/2). The current revision needs a repeat build, self-tests and native acceptance. True native Quick Hide remains blocked on real-Mac evidence; CI and release publication remain frozen.
+
+## Build 27 consolidated audit
+
+All eleven findings have source corrections and [tracked regression gates](audit-ledger-build27.md). The last successful hosted run is build 24 only. Native acceptance, latency measurements, live promotion and upstream authorization remain open.

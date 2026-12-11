@@ -209,3 +209,13 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Routine backups use eight slots per category. Invalid, foreign, historical, abandoned and unresolved evidence is not automatically deleted. An owner can archive the entire state folder while the app is closed and review routine slots separately from recovery evidence; no blanket cleanup is supported. Preserve originals before any manual reconciliation.
 - Idempotent watcher restart now checks authorization generation and task cancellation after its asynchronous read. An already-running valid watcher remains active when the restart alone is cancelled.
 - Added Swift regression sources for hard links, same-byte replacement during validation, and cancelled restart. These have not been executed on macOS. No CI or release was started in this pass.
+
+## Build 27 — A01–A11 native acceptance
+
+- Exercise same-byte independent replacement after publication and across launchctl awaits, hard links and a replacement directory; preserve unknown objects. Verify exact group endpoints, archive source absence, prior Undo and recovery after refused publication. Collect actual synchronous I/O timing.
+- On macOS exercise installer success, final signature failure, interrupted pre/post move (INT/TERM), fresh install failure and independently replaced destination. Verify the prior bundle identity/signature or clear manual recovery instructions. The Darwin exclusive rename test is part of final CI; offline fixtures inject deterministic private-directory moves only.
+- Exercise rapid queued first/second clicks on collapsed zones, modifiers and drag; verify no premature expansion. Confirm seven localized dynamic dialogs in English/Russian, including counts 0, 1, 2, 5 and 4096.
+- Validate 512 zones, 256 rules per zone and 4096 items with unmatched rules, collisions and saved assignments. Compare actual planning latency and bounded conflict output; never apply partial conflicting plans.
+- Exercise delayed helper exit after timeout without a subsequent call, concurrent next run, stale directory and denied permit. Verify the child drains before clearing its lease; measure descriptors, temporary directories and recovery retention.
+- Inject errors in revoked/canceled and current idempotent restart. Stale failure must preserve the valid watcher; current failure must invalidate it. Verify repeated stop/start and retarget detection.
+- Exercise overlapping zones, mixed Retina displays, edit/lock transitions and hotplug. The 128-million-pixel/256-window estimate must refuse excessive locked presentation, retain editing, warn and block hidden zone organization. Measure RSS/WindowServer/IOSurface; the estimate is not a hard memory cap or proof of leak absence.

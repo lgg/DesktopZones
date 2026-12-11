@@ -55,11 +55,11 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 26 includes follow-up reliability and backup-identity corrections and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 27 consolidates A01–A11 and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
 ### Hosted CI
 
-The **macOS CI and packages** workflow runs the full self-test and package verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. Dispatch it on `main` for final verification; the resulting architecture-specific ZIP, DMG and SHA-256 files remain available as artifacts for seven days. No native Finder interaction is claimed from CI.
+The **macOS CI and packages** workflow runs the full self-test and package verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. Pull requests retain checks; main pushes no longer trigger duplicate builds. Explicitly dispatch the final exact main revision once when authorized; the resulting architecture-specific ZIP, DMG and SHA-256 files remain available as artifacts for seven days. No native Finder interaction is claimed from CI.
 
 To distribute a verified preview, use the separate [Publish verified macOS preview workflow](https://github.com/lgg/DesktopZones/actions/workflows/publish-preview.yml) with the successful run ID, its exact source SHA and confirmed owner/upstream distribution authorization. It promotes existing artifacts without rebuilding and refuses missing provenance or SHA-256 digests. The published tag identifies the verified source, not a newer untested commit. See [promotion instructions](docs/hosted-ci-audit.md#preview-promotion). Builds are ad-hoc signed, not notarized.
 
@@ -127,3 +127,9 @@ DesktopZones is a development fork of [Desktop Zones Native](https://github.com/
 - [Chinese user guide](USER_GUIDE.zh-CN.md) — historical upstream usage.
 - [Upstream release notes](RELEASE_NOTES.md) — historical releases, not fork releases.
 - [Development documentation](docs/current-status.md) — implementation status and validation evidence.
+
+## Build 27 reliability and resource limits
+
+See [the consolidated audit ledger](docs/audit-ledger-build27.md). Locked presentation estimates a maximum of 128 million backing pixels and 256 buffered windows, including editor surfaces, padding and reserved drop strips. If exceeded, locked panels and their Finder organization commands are unavailable; the menu warns and editing remains available. The saved layout is not changed. The estimate is not a measured total memory limit.
+
+The local installer requires Python 3 for exclusive, identity-checked bundle moves. On failure it restores the prior bundle when safe, verifies its signature and preserves uncertain or failed staging paths for review.

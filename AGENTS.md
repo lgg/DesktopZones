@@ -19,7 +19,7 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 
 ## Current audit cadence (owner instruction, 2026-12-11)
 
-- Build 24 passed hosted CI at `15ef84e`. The owner requested post-CI audit fixes consolidated without intermediate CI; build 26 is unverified until explicitly dispatched. Retain all assertions and strict Swift checks. During final verification, retry an infrastructure-canceled architecture job on each status check; do not interrupt queued/running jobs or repeat successful architecture jobs. Preview promotion is separate, uses exact verified artifacts, and requires owner/upstream distribution authorization.
+- Build 24 passed hosted CI at `15ef84e`. The owner requested post-CI audit fixes consolidated without intermediate CI; build 27 is unverified until explicitly dispatched. Retain all assertions and strict Swift checks. During final verification, retry an infrastructure-canceled architecture job on each status check; do not interrupt queued/running jobs or repeat successful architecture jobs. Preview promotion is separate, uses exact verified artifacts, and requires owner/upstream distribution authorization.
 - The owner authorized code-only consolidation into the default branch `main` during this cycle. Use a separate working branch and a compare-and-swap fast-forward after reviewing its diff. Do not represent an unbuilt revision as a verified release; the next audit must review the exact merged SHA.
 - Recheck authorization generations after every suspension. Test denied and canceled operations by observing state, not just error type. Avoid shared non-Sendable contexts, and do not suppress Swift isolation diagnostics as a shortcut.
 
@@ -28,3 +28,6 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Debounced persistence must coalesce actual edits, stage on a bounded worker and revoke stale publication on explicit flush, reset, import or quit. Profile catalog consent binds the exact source bytes and store. Verify changed paths and late cancellation in regression tests; preserve explicit no-op success semantics.
 
 - Explicit layout replacement (reset, import, profile restore) uses one staged publication path. While it is active, ordinary edits and Finder authorization are blocked; the initiating command must revalidate its own consent, topology, source and disk baseline before publication. Cancellation must not discard earlier unsaved edits. Imported documents bind the exact selected source bytes and store; export refuses changed targets. Do not retry cancelled automatic restores in a tight loop.
+
+- Main push CI is disabled to avoid an automatic repeat after integration. Keep PR checks; explicitly dispatch final main verification only when authorized. Never treat a different SHA or a PR artifact as verified main provenance. Promotion consumes exact-main artifacts without rebuilding.
+- Locked-window admission accounts for native scale, retained editor surfaces, shadow padding and potential drop strips. Refusal preserves the editable layout and blocks organization against omitted locked panels.

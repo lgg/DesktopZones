@@ -89,3 +89,7 @@ A second targeted pass tightened the promotion contract to reject absent artifac
 ## Build 26 — retention and watcher correction
 
 Bind rotating backup slots and displaced-file cleanup to file identity as well as exact data; reject multiply linked active state, preserve independently replaced slots, and reject success from revoked watcher restarts. Added Swift regressions, not yet executed. Build 26 supersedes build 25; the successful hosted result remains build 24 only.
+
+## Build 27 — consolidated independent audit corrections
+
+Four read-only passes produced A01–A11. All eleven have source changes; see [detailed ledger and remaining gates](audit-ledger-build27.md). Thirteen exact-blob offline Python tests passed; one Darwin-specific test and the Swift suite await macOS. No new CI or release.
