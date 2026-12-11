@@ -1917,6 +1917,12 @@ enum DesktopZonesSelfTest {
             require(fullMatch, "full background observation matches initial stamp")
             let startedWatch2 = await watcher.start(url: link)
             require(startedWatch2, "idempotent start for unchanged watched path")
+            let cancelledRestart = Task { @MainActor in await watcher.start(url: link) }
+            cancelledRestart.cancel()
+            let cancelledResult = await cancelledRestart.value
+            require(!cancelledResult, "cancelled idempotent restart cannot report success")
+            require(watcher.running && watcher.matches(stamp),
+                "cancelled idempotent restart preserves the existing watch")
             let startedWatch3 = await watcher.start(url: secondDirectory)
             require(!startedWatch3, "active watch cannot authorize a different requested directory")
             require(watcher.matches(stamp), "rejected different path preserves original watch")

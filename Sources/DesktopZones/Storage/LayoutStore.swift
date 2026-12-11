@@ -133,8 +133,10 @@ enum ManagedStateFile {
         }
     }
 
-    static func publishReplacement(_ prepared: PreparedExclusive, expected: Data?) throws {
+    static func publishReplacement(_ prepared: PreparedExclusive, expected: Data?,
+                                   validateDestination: () throws -> Void = {}) throws {
         guard try read(prepared.destination) == expected else { throw CocoaError(.fileWriteUnknown) }
+        try validateDestination()
         if expected == nil {
             try publishExclusive(prepared)
         } else {
@@ -188,13 +190,15 @@ enum ManagedStateFile {
     /// Move an exact app-owned endpoint to a fresh sibling archive. The
     /// postcondition covers both the preserved bytes and source absence.
     /// This is not a filesystem CAS against a non-cooperating process.
-    static func archive(_ url: URL, to destination: URL, expected: Data) throws {
+    static func archive(_ url: URL, to destination: URL, expected: Data,
+                        validateSource: () throws -> Void = {}) throws {
         guard url.isFileURL, destination.isFileURL,
               url.standardizedFileURL.deletingLastPathComponent() == destination.standardizedFileURL.deletingLastPathComponent(),
               url.standardizedFileURL != destination.standardizedFileURL,
               !existsOrUncertain(destination), try read(url) == expected else {
             throw CocoaError(.fileWriteUnknown)
         }
+        try validateSource()
         // The exclusive Darwin rename is atomic within this directory and
         // cannot overwrite a destination created after the preflight check.
         guard renamex_np(url.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
@@ -271,9 +275,7 @@ enum RoutineBackupStore {
     }
 
     private static func requireCurrent(_ slot: Slot) throws {
-        guard try identity(at: slot.url) == slot.identity,
-              try ManagedStateFile.read(slot.url) == slot.expected,
-              try identity(at: slot.url) == slot.identity else {
+        guard try identity(at: slot.url) == slot.identity else {
             throw CocoaError(.fileWriteUnknown)
         }
     }
@@ -342,7 +344,9 @@ enum RoutineBackupStore {
         let prepared = try ManagedStateFile.prepareExclusive(bytes, at: slot.url)
         defer { ManagedStateFile.discardPrepared(prepared) }
         try requireCurrent(slot)
-        try ManagedStateFile.publishReplacement(prepared, expected: slot.expected)
+        try ManagedStateFile.publishReplacement(prepared, expected: slot.expected) {
+            try requireCurrent(slot)
+        }
         try ManagedStateFile.verifyExclusive(prepared)
         return slot.url
     }
@@ -358,22 +362,29 @@ enum RoutineBackupStore {
         guard slot.url.standardizedFileURL != source.standardizedFileURL else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
+        try requireCurrent(active)
         var displaced: Slot?
         if let old = slot.expected {
             let temporary = directory.appendingPathComponent(".routine-rotation-\(UUID().uuidString).tmp")
             try requireCurrent(slot)
-            try ManagedStateFile.archive(slot.url, to: temporary, expected: old)
+            try ManagedStateFile.archive(slot.url, to: temporary, expected: old) {
+                try requireCurrent(slot)
+            }
             displaced = try requireMoved(slot, to: temporary)
         }
         do {
             try requireCurrent(active)
-            try ManagedStateFile.archive(source, to: slot.url, expected: expected)
+            try ManagedStateFile.archive(source, to: slot.url, expected: expected) {
+                try requireCurrent(active)
+            }
             _ = try requireMoved(active, to: slot.url)
         } catch {
             if let displaced, let old = displaced.expected, !ManagedStateFile.existsOrUncertain(slot.url) {
                 do {
                     try requireCurrent(displaced)
-                    try ManagedStateFile.archive(displaced.url, to: slot.url, expected: old)
+                    try ManagedStateFile.archive(displaced.url, to: slot.url, expected: old) {
+                        try requireCurrent(displaced)
+                    }
                     _ = try requireMoved(displaced, to: slot.url)
                 } catch { NSLog("Desktop Zones retained displaced backup after failed archive: %@", error.localizedDescription) }
             }
@@ -381,6 +392,10 @@ enum RoutineBackupStore {
         }
         if let displaced {
             do {
+                try requireCurrent(displaced)
+                guard try ManagedStateFile.read(displaced.url) == displaced.expected else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
                 try requireCurrent(displaced)
                 guard Darwin.unlink(displaced.url.path) == 0 else {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
