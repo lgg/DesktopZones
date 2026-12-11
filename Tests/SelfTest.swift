@@ -23,7 +23,7 @@ enum DesktopZonesSelfTest {
         try testNativeHideEvidenceAndJournal()
         try testNativeHideTransitionSession()
         try testGroupPublicationContext()
-        try testDirectoryEntrySignatures()
+        try await testDirectoryEntrySignatures()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
         require(!visibility.set(.systemSleep, active: true), "additional blocker doesn't show")
@@ -1623,8 +1623,8 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
-    private static func testDirectoryEntrySignatures() throws {
-        try withTemporaryLayout { url in
+    private static func testDirectoryEntrySignatures() async throws {
+        try await withTemporaryLayoutAsync { url in
             let root = url.deletingLastPathComponent()
             let fd = Darwin.open(root.path, O_EVTONLY | O_CLOEXEC)
             require(fd >= 0, "test directory opened")
@@ -1656,12 +1656,15 @@ enum DesktopZonesSelfTest {
             try FileManager.default.createDirectory(at: secondDirectory, withIntermediateDirectories: false)
             let link = root.appendingPathComponent("DesktopLink")
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: firstDirectory)
-            require(watcher.start(url: link), "watch resolved Desktop directory")
+            let startedWatch1 = await watcher.start(url: link)
+            require(startedWatch1, "watch resolved Desktop directory")
             defer { watcher.stop() }
             guard let stamp = watcher.stamp else { require(false, "watcher stamp available"); return }
             require(watcher.matches(stamp), "unchanged directory matches triggering stamp")
-            require(watcher.start(url: link), "idempotent start for unchanged watched path")
-            require(!watcher.start(url: secondDirectory), "active watch cannot authorize a different requested directory")
+            let startedWatch2 = await watcher.start(url: link)
+            require(startedWatch2, "idempotent start for unchanged watched path")
+            let startedWatch3 = await watcher.start(url: secondDirectory)
+            require(!startedWatch3, "active watch cannot authorize a different requested directory")
             require(watcher.matches(stamp), "rejected different path preserves original watch")
             watcher.cancelPending()
             require(!watcher.matches(stamp), "cancellation revokes a previously dispatched directory stamp")
@@ -1671,14 +1674,17 @@ enum DesktopZonesSelfTest {
             try Data("new".utf8).write(to: firstDirectory.appendingPathComponent("new.txt"))
             require(!watcher.matches(renewed), "new directory entry invalidates old authorization before event delivery")
             watcher.stop()
-            require(watcher.start(url: link), "restart watcher")
+            let startedWatch4 = await watcher.start(url: link)
+            require(startedWatch4, "restart watcher")
             guard let fresh = watcher.stamp else { require(false, "fresh stamp available"); return }
             require(fresh != stamp, "restarted watcher rejects old stamp")
             try FileManager.default.removeItem(at: link)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: secondDirectory)
-            require(!watcher.start(url: link) && !watcher.running, "repeated start detects retargeted original Desktop path")
+            let startedWatch5 = await watcher.start(url: link)
+            require(!startedWatch5 && !watcher.running, "repeated start detects retargeted original Desktop path")
             require(!watcher.matches(fresh), "invalidated watch rejects old stamp")
-            require(watcher.start(url: link), "restart after retargeting")
+            let startedWatch6 = await watcher.start(url: link)
+            require(startedWatch6, "restart after retargeting")
             guard let retargeted = watcher.stamp else { require(false, "retargeted stamp available"); return }
             try FileManager.default.removeItem(at: link)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: firstDirectory)

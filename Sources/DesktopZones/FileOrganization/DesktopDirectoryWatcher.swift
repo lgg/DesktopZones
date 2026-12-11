@@ -13,8 +13,36 @@ struct DesktopDirectoryEntries: Equatable, Sendable {
         let kind: UInt32
     }
 
+    struct Version: Equatable, Sendable {
+        let root: Entry
+        let modifiedSeconds: Int64
+        let modifiedNanoseconds: Int64
+        let changedSeconds: Int64
+        let changedNanoseconds: Int64
+    }
+
     let root: Entry
     let entries: [String: Entry]
+    let version: Version
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.root == rhs.root && lhs.entries == rhs.entries
+    }
+
+    private static func version(_ info: stat) -> Version {
+        Version(root: signature(info), modifiedSeconds: Int64(info.st_mtimespec.tv_sec),
+            modifiedNanoseconds: Int64(info.st_mtimespec.tv_nsec),
+            changedSeconds: Int64(info.st_ctimespec.tv_sec),
+            changedNanoseconds: Int64(info.st_ctimespec.tv_nsec))
+    }
+
+    static func currentVersion(at url: URL) throws -> Version {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        return version(info)
+    }
 
     private static func signature(_ info: stat) -> Entry {
         Entry(device: Int64(info.st_dev), inode: UInt64(info.st_ino),
@@ -55,7 +83,7 @@ struct DesktopDirectoryEntries: Equatable, Sendable {
               before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else {
             throw CocoaError(.fileReadUnknown)
         }
-        return Self(root: expectedRoot, entries: entries)
+        return Self(root: expectedRoot, entries: entries, version: version(after))
     }
 }
 
@@ -67,6 +95,7 @@ final class DesktopDirectoryWatcher {
     private var watchedURL: URL?
     private var baseline: DesktopDirectoryEntries?
     private var entryRevision: UInt64 = 0
+    private(set) var isStarting = false
     private var observationRunning = false
     private var observationRequested = false
     private var deliveryGeneration: Int?
@@ -86,15 +115,6 @@ final class DesktopDirectoryWatcher {
             authorizationGeneration: debounceGeneration)
     }
 
-    /// Revalidate the original Desktop path rather than only the directory
-    /// descriptor. A symlink retarget can leave the old directory alive.
-    private func readCurrent() throws -> DesktopDirectoryEntries {
-        guard let requestedURL, let watchedURL, let baseline else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        return try Self.readCurrent(requestedURL: requestedURL, watchedURL: watchedURL, root: baseline.root)
-    }
-
     private nonisolated static func readCurrent(requestedURL: URL, watchedURL: URL,
                                                  root: DesktopDirectoryEntries.Entry) throws -> DesktopDirectoryEntries {
         guard requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
@@ -107,12 +127,42 @@ final class DesktopDirectoryWatcher {
         return current
     }
 
-    /// A background arrangement is authorized only for the entry set that
-    /// triggered it. No deferred event is replayed after an invalidation.
     func matches(_ expected: Stamp) -> Bool {
-        guard stamp == expected else { return false }
-        do { return try readCurrent() == baseline }
-        catch { invalidate(); return false }
+        guard stamp == expected, let requestedURL, let watchedURL, let baseline else { return false }
+        do {
+            guard requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
+                invalidate()
+                return false
+            }
+            // Final authorization must be synchronous, but must not enumerate
+            // thousands of directory entries. A changed root version vetoes
+            // the operation until a new full background observation completes.
+            return try DesktopDirectoryEntries.currentVersion(at: watchedURL) == baseline.version
+        } catch { invalidate(); return false }
+    }
+
+    func matchesFull(_ expected: Stamp) async -> Bool {
+        guard stamp == expected, let requestedURL, let watchedURL, let baseline else { return false }
+        let result = await Self.readAsync(requestedURL: requestedURL, watchedURL: watchedURL, root: baseline.root)
+        guard stamp == expected, !Task.isCancelled else { return false }
+        switch result {
+        case let .success(current):
+            return current == baseline && current.version == baseline.version && matches(expected)
+        case .failure:
+            invalidate()
+            return false
+        }
+    }
+
+    private nonisolated static func readAsync(requestedURL: URL, watchedURL: URL,
+        root: DesktopDirectoryEntries.Entry) async -> Result<DesktopDirectoryEntries, Error> {
+        await withCheckedContinuation { continuation in
+            observationQueue.async {
+                continuation.resume(returning: Result {
+                    try Self.readCurrent(requestedURL: requestedURL, watchedURL: watchedURL, root: root)
+                })
+            }
+        }
     }
     private var pending: DispatchWorkItem?
     private var generation = 0
@@ -122,23 +172,56 @@ final class DesktopDirectoryWatcher {
     var canSchedule: (() -> Bool)?
     var running: Bool { source != nil }
 
-    @discardableResult
-    func start(url: URL) -> Bool {
-        guard url.isFileURL else { return false }
-        if source != nil {
-            // An existing descriptor is not authorization for a different
-            // requested path, nor for a replaced/retargeted Desktop directory.
-            guard requestedURL == url.standardizedFileURL else { return false }
-            do { _ = try readCurrent(); return true }
-            catch { invalidate(); return false }
+    private struct PreparedWatch: Sendable {
+        let resolved: URL
+        let fd: Int32
+        let entries: DesktopDirectoryEntries
+    }
+
+    private nonisolated static func prepare(_ url: URL) async -> PreparedWatch? {
+        await withCheckedContinuation { continuation in
+            observationQueue.async {
+                let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+                let fd = open(resolved.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
+                guard fd >= 0 else { continuation.resume(returning: nil); return }
+                do {
+                    let root = try DesktopDirectoryEntries.directoryIdentity(fd)
+                    let entries = try Self.readCurrent(requestedURL: url, watchedURL: resolved, root: root)
+                    continuation.resume(returning: PreparedWatch(resolved: resolved, fd: fd, entries: entries))
+                } catch {
+                    _ = close(fd)
+                    continuation.resume(returning: nil)
+                }
+            }
         }
-        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-        let fd = open(resolved.path, O_EVTONLY | O_CLOEXEC | O_NOFOLLOW)
-        guard fd >= 0 else { return false }
-        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
-            eventMask: [.write, .rename, .delete, .revoke], queue: .main)
+    }
+
+    @discardableResult
+    func start(url: URL) async -> Bool {
+        guard url.isFileURL, !isStarting else { return false }
+        let requested = url.standardizedFileURL
+        if source != nil {
+            guard requestedURL == requested, let watchedURL, let baseline else { return false }
+            let token = generation
+            let result = await Self.readAsync(requestedURL: requested, watchedURL: watchedURL, root: baseline.root)
+            guard generation == token, running else { return false }
+            if case .success = result { return true }
+            invalidate()
+            return false
+        }
         generation += 1
         let token = generation
+        let authorization = debounceGeneration
+        isStarting = true
+        defer { if generation == token { isStarting = false } }
+        guard let prepared = await Self.prepare(requested) else { return false }
+        guard generation == token, debounceGeneration == authorization, !Task.isCancelled else {
+            _ = close(prepared.fd)
+            return false
+        }
+        let fd = prepared.fd
+        let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
+            eventMask: [.write, .rename, .delete, .revoke], queue: .main)
         watch.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.generation == token, let current = self.source else { return }
@@ -151,20 +234,24 @@ final class DesktopDirectoryWatcher {
         }
         watch.setCancelHandler { _ = close(fd) }
         source = watch
-        requestedURL = url.standardizedFileURL
-        watchedURL = resolved
+        requestedURL = requested
+        watchedURL = prepared.resolved
+        baseline = prepared.entries
         entryRevision &+= 1
-        // Resume before reading the baseline so an entry change cannot fall
-        // into a gap between enumeration and registration.
         watch.resume()
-        do {
-            let root = try DesktopDirectoryEntries.directoryIdentity(fd)
-            baseline = try DesktopDirectoryEntries.read(url: resolved, expectedRoot: root)
-            guard try readCurrent() == baseline else { throw CocoaError(.fileReadUnknown) }
-        } catch {
+        // Close the registration gap with a second full observation.
+        let result = await Self.readAsync(requestedURL: requested, watchedURL: prepared.resolved,
+            root: prepared.entries.root)
+        guard generation == token else { return false }
+        guard debounceGeneration == authorization, !Task.isCancelled,
+              case let .success(current) = result, current == prepared.entries,
+              current.version == prepared.entries.version else {
             stop()
             return false
         }
+        baseline = current
+        isStarting = false
+        scheduleObservation()
         return true
     }
 
@@ -180,20 +267,15 @@ final class DesktopDirectoryWatcher {
     }
 
     private func scheduleObservation() {
-        guard observationRequested, !observationRunning, running,
+        guard observationRequested, !observationRunning, !isStarting, running,
               let requestedURL, let watchedURL, let baseline else { return }
         observationRequested = false
         observationRunning = true
         let token = generation
+        let authorization = debounceGeneration
         let root = baseline.root
         Task { @MainActor [weak self] in
-            let result: Result<DesktopDirectoryEntries, Error> = await withCheckedContinuation { continuation in
-                Self.observationQueue.async {
-                    continuation.resume(returning: Result {
-                        try Self.readCurrent(requestedURL: requestedURL, watchedURL: watchedURL, root: root)
-                    })
-                }
-            }
+            let result = await Self.readAsync(requestedURL: requestedURL, watchedURL: watchedURL, root: root)
             guard let self else { return }
             self.observationRunning = false
             defer { self.scheduleObservation() }
@@ -205,9 +287,11 @@ final class DesktopDirectoryWatcher {
             case .failure:
                 self.invalidate()
             case let .success(current):
-                if current != self.baseline {
-                    self.baseline = current
-                    self.entryRevision &+= 1
+                let changed = current != self.baseline
+                self.baseline = current
+                if changed { self.entryRevision &+= 1 }
+                guard authorization == self.debounceGeneration else { return }
+                if changed {
                     self.deliveryGeneration = nil
                     guard self.canSchedule?() != false else { self.cancelPending(); return }
                     self.debounce(token: token)
@@ -238,6 +322,7 @@ final class DesktopDirectoryWatcher {
     }
 
     func cancelPending() {
+        observationRequested = false
         deliveryGeneration = nil
         debounceGeneration += 1
         pending?.cancel()
@@ -245,6 +330,7 @@ final class DesktopDirectoryWatcher {
     }
 
     func stop() {
+        isStarting = false
         observationRequested = false
         generation += 1
         cancelPending()

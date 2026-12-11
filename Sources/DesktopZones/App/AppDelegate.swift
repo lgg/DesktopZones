@@ -935,7 +935,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleAutoOrganization() {
         defer { reconsiderAutomaticProfile() }
-        if desktopWatcher.running {
+        if desktopWatcher.running || desktopWatcher.isStarting {
             desktopWatcher.stop()
             // Stopping the watcher revokes automatic work only. An explicit
             // Arrange, Undo or recovery may be draining its own transaction.
@@ -961,13 +961,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               fileOrganizationController?.hasPendingRecovery == false,
               NSScreen.screens.count == 1, currentOrganizationZones() == zones else { return }
         autoSortError = nil
-        if !desktopWatcher.start(url: directory) {
-            autoSortError = L10n.text("Could not watch the Desktop folder.")
-            let error = NSAlert()
-            error.messageText = autoSortError ?? L10n.text("Could not start.")
-            error.runModal()
+        Task { @MainActor [weak self] in
+            guard let self, self.manualConsentIsCurrent(generation) else { return }
+            let started = await self.desktopWatcher.start(url: directory)
+            guard self.manualConsentIsCurrent(generation), self.currentOrganizationZones() == zones else {
+                if started { self.desktopWatcher.stop() }
+                self.refreshMenuState()
+                return
+            }
+            if !started && !self.desktopWatcher.running && !self.desktopWatcher.isStarting {
+                self.autoSortError = L10n.text("Could not watch the Desktop folder.")
+                let error = NSAlert()
+                error.messageText = self.autoSortError ?? L10n.text("Could not start.")
+                error.runModal()
+            }
+            self.refreshMenuState()
         }
-        refreshMenuState()
     }
 
     private var canScheduleAutoOrganization: Bool {
@@ -985,7 +994,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let zones = currentOrganizationZones(), let stamp = desktopWatcher.stamp else { return }
         Task { @MainActor [weak self, weak controller] in
             guard let self, let controller, self.canScheduleAutoOrganization,
-                  self.currentOrganizationZones() == zones, self.desktopWatcher.matches(stamp) else { return }
+                  self.currentOrganizationZones() == zones,
+                  await self.desktopWatcher.matchesFull(stamp),
+                  self.canScheduleAutoOrganization, self.currentOrganizationZones() == zones else { return }
             do {
                 try await controller.autoOrganize(zones: zones) {
                     self.desktopWatcher.matches(stamp) && self.visibility.visible && !self.dropQueued &&
