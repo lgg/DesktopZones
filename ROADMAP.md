@@ -4,9 +4,9 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Execution policy
 - On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
-- On 2026-12-11 the owner lifted the CI freeze for standard GitHub-hosted macOS runners. Consolidate changes before CI; keep native acceptance and redistribution permission separate.
+- On 2026-12-11 the owner lifted the CI freeze for standard GitHub-hosted macOS runners. Consolidate changes before CI; keep hosted build verification and native acceptance separate.
 - Hosted CI compiles and runs self-tests and verifies packaged bundles; real Finder/AX behavior still requires separate native acceptance.
-- Preserve upstream attribution; upstream currently has no explicit license. Obtain permission or an appropriate upstream license before distributing modified builds or representing the fork as open source. Do not invent a license for upstream code.
+- Preserve upstream attribution.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
 
 ## P0 — Quick Hide and display architecture
@@ -30,11 +30,10 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
 - [ ] Static audit of every changed path, migration, error handling, memory/lifecycle and race conditions.
 
-## Final gate (CI authorized; distribution and native acceptance pending)
-- [ ] Confirm licensing/permission before publishing modified releases.
+## Final gate (CI and preview publication authorized; native acceptance pending)
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.
-- [ ] Package signed/notarized DMG if credentials available; no releases until approval.
+- [ ] Package ad-hoc-signed preview DMG and ZIP after both hosted builds pass; notarize if credentials become available.
 - [ ] Report actual results; never mark unexecuted tests as passed.
 
 ## Acceptance

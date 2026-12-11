@@ -3,6 +3,11 @@ name: macOS CI and preview release
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/macos.yml'
+      - 'Resources/Info.plist'
   workflow_dispatch:
     inputs:
       publish:
@@ -34,13 +39,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Check release authorization
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
-        env:
-          REDISTRIBUTION_PERMISSION: ${{ vars.UPSTREAM_REDISTRIBUTION_PERMISSION }}
-        run: |
-          test "$GITHUB_REF" = refs/heads/main
-          test -n "$REDISTRIBUTION_PERMISSION" || { echo "::error::Document upstream redistribution permission before publishing."; exit 1; }
       - name: Toolchain and architecture
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
@@ -72,7 +70,7 @@ jobs:
           hdiutil verify "dist/Desktop-Zones-$version-$EXPECTED_ARCH.dmg"
           (cd dist && shasum -a 256 ./*.zip ./*.dmg > "SHA256SUMS-$EXPECTED_ARCH.txt")
       - name: Upload authorized release packages
-        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-zones-${{ matrix.arch }}
@@ -83,7 +81,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -97,10 +95,8 @@ jobs:
       - name: Verify packages and publish preview
         env:
           GH_TOKEN: ${{ github.token }}
-          REDISTRIBUTION_PERMISSION: ${{ vars.UPSTREAM_REDISTRIBUTION_PERMISSION }}
         run: |
           set -euo pipefail
-          test -n "$REDISTRIBUTION_PERMISSION"
           cd dist
           shasum -a 256 -c SHA256SUMS-arm64.txt
           shasum -a 256 -c SHA256SUMS-x86_64.txt

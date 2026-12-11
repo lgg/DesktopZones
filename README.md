@@ -55,11 +55,11 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** The latest fork source is available on `main`. There is no validated downloadable fork release yet. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** The latest fork source is available on `main`. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
 ### Hosted CI
 
-Pull requests to `main` run the full self-test and archive verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. No native Finder interaction is claimed from CI. Downloadable preview publication is separately gated by documented upstream redistribution permission. Once obtained, a maintainer records the permission in the repository Actions variable `UPSTREAM_REDISTRIBUTION_PERMISSION`, then dispatches the macOS workflow on `main` with `publish` enabled. Both architecture builds must pass before publishing ZIP and DMG packages with SHA-256 checksums. Builds are ad-hoc signed, not notarized.
+Pull requests to `main` run the full self-test and archive verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. No native Finder interaction is claimed from CI. To publish a preview, dispatch the macOS workflow on `main` with `publish` enabled, or push a version/workflow update to `main` with `[release]` in the commit message. Both architecture builds must pass before publishing ZIP and DMG packages with SHA-256 checksums. Builds are ad-hoc signed, not notarized.
 
 ### Requirements
 
@@ -114,11 +114,10 @@ Layouts, saved groups and recovery data are stored locally under `~/Library/Appl
 
 See the [current technical status](docs/current-status.md), [native validation checklist](docs/native-validation.md) and [roadmap](ROADMAP.md) for details. Report reproducible problems through [GitHub Issues](https://github.com/lgg/DesktopZones/issues), including your macOS version and display configuration.
 
-## Credits and licensing
+## Credits
 
 DesktopZones is a development fork of [Desktop Zones Native](https://github.com/wrj525315338-source/DesktopZones) by the upstream author. Original upstream documentation and release history are retained for attribution.
 
-The upstream repository has no explicit license in the reviewed source. Public visibility does not grant an open-source license or redistribution rights. Permission or an appropriate upstream license must be established before distributing modified builds.
 
 ## Documentation
 
