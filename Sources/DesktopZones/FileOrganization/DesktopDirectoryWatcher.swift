@@ -93,6 +93,26 @@ struct DesktopDirectoryEntries: Equatable, Sendable {
     }
 }
 
+struct DesktopDropOrigin: Sendable {
+    let requested: URL
+    let resolved: URL
+    let version: DesktopDirectoryEntries.Version
+
+    static func capture(_ requested: URL) throws -> Self {
+        guard requested.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let resolved = requested.resolvingSymlinksInPath().standardizedFileURL
+        let version = try DesktopDirectoryEntries.currentVersion(at: resolved)
+        return Self(requested: requested.standardizedFileURL, resolved: resolved, version: version)
+    }
+
+    func verify() throws {
+        guard requested.resolvingSymlinksInPath().standardizedFileURL == resolved,
+              try DesktopDirectoryEntries.currentVersion(at: resolved) == version else {
+            throw PersistentMembershipError.conflict(["Desktop directory changed during drop verification."])
+        }
+    }
+}
+
 /// Watches directory entries, not individual file contents. No polling.
 @MainActor
 final class DesktopDirectoryWatcher {

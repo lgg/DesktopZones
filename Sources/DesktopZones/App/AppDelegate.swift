@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var autoSortError: String?
     private var autoOrganizationStartGeneration: UInt64 = 0
     private var dropQueued = false
+    private var dropPreparationActive = false
+    private var dropPreparationTask: Task<Void, Never>?
     private var dropGeneration: UInt64 = 0
     private var deferredDrop: (@MainActor () -> Void)?
     private let profiles = LayoutProfileStore()
@@ -871,6 +873,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if desktopWatcher.isStarting { desktopWatcher.stop() }
             if fileOrganizationController == nil { FinderWorker.cancelActiveWrite() }
             dropGeneration &+= 1
+            dropPreparationTask?.cancel()
             dropQueued = false
             deferredDrop = nil
             fileOrganizationController?.invalidateOperationContext()
@@ -1097,40 +1100,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         fileOrganizationController?.arrangePersistentGroups(zones: zones)
     }
 
-    private func dropContext(id: String, urls: [URL]) -> (zones: [Zone], mode: LayoutMode, topology: LayoutTopology)? {
-        guard !loginItemManager.isUpdating, !dropQueued, let controller = fileOrganizationController, controller.isEnabled,
+    private func dropContext(id: String, urls: [URL], validatePaths: Bool = true) -> (zones: [Zone], mode: LayoutMode, topology: LayoutTopology)? {
+        guard !loginItemManager.isUpdating, !dropQueued, !dropPreparationActive,
+              let controller = fileOrganizationController, controller.isEnabled,
               controller.canQueueExplicitDrop, !controller.hasPendingRecovery, let coordinator = overlayCoordinator,
               !coordinator.panelsHidden, quickHide?.isHidden != true, NSApp.modalWindow == nil,
               coordinator.mode == .editing || general.lockedDropTargets,
               let topology = DisplayIdentity.topology,
               let zones = currentOrganizationZones(), zones.contains(where: { $0.id == id && $0.collapsed != true }),
               let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return nil }
-        guard DesktopItemURLPolicy.dropNames(urls, desktop: desktop) != nil else { return nil }
+        let names = validatePaths ? DesktopItemURLPolicy.dropNames(urls, desktop: desktop) :
+            DesktopItemURLPolicy.candidateNames(urls)
+        guard names != nil else { return nil }
         return (zones, coordinator.mode, topology)
     }
 
     private func acceptDrop(id: String, urls: [URL]) -> Bool {
-        guard let context = dropContext(id: id, urls: urls) else { return false }
-        let identityStore = PersistentMembershipStore()
-        guard let expected = try? PersistentMembershipStore.identities(names: urls.map(\.lastPathComponent),
-            identify: identityStore.identity(for:)) else { return false }
+        guard let context = dropContext(id: id, urls: urls, validatePaths: false),
+              let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first else { return false }
+        let origin: DesktopDropOrigin
+        do { origin = try DesktopDropOrigin.capture(desktop) }
+        catch {
+            NSLog("Desktop Zones could not capture the drop directory: %@", error.localizedDescription)
+            return false
+        }
         cancelDeferredOrganization()
         dropQueued = true
-        deferredDrop = { [weak self] in
+        dropPreparationActive = true
+        let token = dropGeneration
+        // Capture the directory version at drop delivery, then resolve names
+        // and identities on the worker. Any entry change before or during
+        // capture vetoes the drop instead of adopting a replacement file.
+        dropPreparationTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            guard let current = self.dropContext(id: id, urls: urls),
-                  current.mode == context.mode, current.topology == context.topology,
-                  current.zones == context.zones else {
+            defer {
+                self.dropPreparationActive = false
+                self.dropPreparationTask = nil
                 self.refreshMenuState()
-                return
+                self.scheduleQueuedDropIfIdle()
             }
-            self.fileOrganizationController?.assignDroppedItems(urls: urls, targetID: id,
-                zones: current.zones, expectedDrop: expected)
+            do {
+                let expected = try await PersistentMembershipStore.readDropIdentities(urls: urls, origin: origin)
+                guard self.dropGeneration == token, self.dropQueued, !Task.isCancelled else { return }
+                self.deferredDrop = { [weak self] in
+                    guard let self else { return }
+                    guard let current = self.dropContext(id: id, urls: urls, validatePaths: false),
+                          current.mode == context.mode, current.topology == context.topology,
+                          current.zones == context.zones else {
+                        self.refreshMenuState()
+                        return
+                    }
+                    self.fileOrganizationController?.assignDroppedItems(urls: urls, targetID: id,
+                        zones: current.zones, expectedDrop: expected, origin: origin)
+                }
+            } catch {
+                guard self.dropGeneration == token, self.dropQueued else { return }
+                self.dropQueued = false
+                self.deferredDrop = nil
+                NSLog("Desktop Zones refused drop before any Finder write: %@", error.localizedDescription)
+                if self.canStartManualCommand { NSAlert(error: error).runModal() }
+            }
         }
-        // The native baseline read can already be in an AppleEvent. Its
-        // cancellation invalidates the result but must not release the reader
-        // early. Wait for its actual idle callback, not a timer or polling.
-        scheduleQueuedDropIfIdle()
+        // The accepted operation is copy-only and never moves a file.
+        // Confirmation is deferred until both evidence and the native reader are ready.
         return true
     }
 

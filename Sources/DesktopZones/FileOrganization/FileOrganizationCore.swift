@@ -355,16 +355,16 @@ enum DesktopItemURLPolicy {
         return name
     }
 
+    static func candidateNames(_ urls: [URL]) -> [String]? {
+        guard (1...512).contains(urls.count) else { return nil }
+        let names = urls.compactMap(localName)
+        guard names.count == urls.count, FileMembershipSnapshot.unambiguousNames(names) else { return nil }
+        return names
+    }
+
     static func dropNames(_ urls: [URL], desktop: URL) -> [String]? {
-        guard (1...512).contains(urls.count), desktop.isFileURL else { return nil }
-        var names: [String] = []
-        var parents = Set<URL>()
-        for url in urls {
-            guard let name = localName(url) else { return nil }
-            names.append(name)
-            parents.insert(url.deletingLastPathComponent())
-        }
-        guard FileMembershipSnapshot.unambiguousNames(names) else { return nil }
+        guard desktop.isFileURL, let names = candidateNames(urls) else { return nil }
+        let parents = Set(urls.map { $0.deletingLastPathComponent() })
         let root = desktop.resolvingSymlinksInPath().standardizedFileURL.path
         guard parents.allSatisfy({ $0.resolvingSymlinksInPath().standardizedFileURL.path == root }) else { return nil }
         return names

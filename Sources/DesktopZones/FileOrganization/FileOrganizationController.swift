@@ -363,17 +363,14 @@ final class FileOrganizationController {
         }
     }
 
-    func assignDroppedItems(urls: [URL], targetID: String, zones: [Zone], expectedDrop: [String: DesktopFileIdentity]) {
+    func assignDroppedItems(urls: [URL], targetID: String, zones: [Zone], expectedDrop: [String: DesktopFileIdentity],
+                            origin: DesktopDropOrigin) {
         performAsync { [self] in
-            guard let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first,
-                  let validatedNames = DesktopItemURLPolicy.dropNames(urls, desktop: desktop) else {
-                throw PersistentMembershipError.conflict(["Drag items that already exist directly on the Desktop. External files are never copied."])
+            let actualDrop = try await PersistentMembershipStore.readDropIdentities(urls: urls, origin: origin)
+            guard !expectedDrop.isEmpty, actualDrop == expectedDrop else {
+                throw PersistentMembershipError.conflict(["Desktop items changed after the drop."])
             }
-            let names = Set(validatedNames)
-            guard Set(expectedDrop.keys) == names else { throw PersistentMembershipError.invalidDocument }
-            guard try await PersistentMembershipStore.readLiveIdentities(names: Array(expectedDrop.keys)) == expectedDrop else {
-                throw PersistentMembershipError.invalidDocument
-            }
+            let names = Set(expectedDrop.keys)
             try ensureCurrent(zones)
             let identities = expectedDrop
             let groupBaseline = try persistentGroups.captureBaseline()

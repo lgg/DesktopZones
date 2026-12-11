@@ -265,9 +265,9 @@ final class ZoneView: NSView {
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         defer { hoverAdmission.reset() }
-        guard editing, sender.draggingSourceOperationMask.contains(.copy) else { return false }
+        guard hover(sender) == .copy else { return false }
         let urls = draggedURLs(sender)
-        guard !urls.isEmpty, canAcceptDrop?(zone.id, urls) == true else { return false }
+        guard !urls.isEmpty else { return false }
         return onDropFiles?(zone.id, urls) ?? false
     }
 

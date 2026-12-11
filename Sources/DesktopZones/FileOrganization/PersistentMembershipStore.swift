@@ -244,6 +244,28 @@ final class PersistentMembershipStore {
 
     private nonisolated static let identityQueue = DispatchQueue(label: "com.steven.DesktopZones.identity", qos: .userInitiated)
 
+    nonisolated static func readDropIdentities(urls: [URL], origin: DesktopDropOrigin) async throws -> [String: DesktopFileIdentity] {
+        try Task.checkCancellation()
+        let identities: [String: DesktopFileIdentity] = try await withCheckedThrowingContinuation { continuation in
+            identityQueue.async {
+                continuation.resume(with: Result {
+                    try origin.verify()
+                    guard let names = DesktopItemURLPolicy.dropNames(urls, desktop: origin.requested) else {
+                        throw PersistentMembershipError.conflict(["Only items already directly on the Desktop can be assigned."])
+                    }
+                    let manager = FileManager.default
+                    let result = try Self.identities(names: names) {
+                        try Self.readIdentity(for: $0, desktop: origin.requested, fileManager: manager)
+                    }
+                    try origin.verify()
+                    return result
+                })
+            }
+        }
+        try Task.checkCancellation()
+        return identities
+    }
+
     nonisolated static func readLiveIdentities(names: [String], strict: Bool = true) async throws -> [String: DesktopFileIdentity] {
         let manager = FileManager.default
         return try await readIdentities(names: names,

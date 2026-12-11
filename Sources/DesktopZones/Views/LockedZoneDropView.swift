@@ -104,10 +104,11 @@ final class LockedZoneDropView: NSView {
         updateHighlight(false)
     }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        // Hover state is only a cursor hint; authorization is always fresh.
+        // The hover hint admits the copy-only callback; the receiver
+        // rechecks the context and verifies the actual files off-main.
         defer { hoverAdmission.reset(); updateHighlight(false) }
+        guard hover(sender) == .copy else { return false }
         let items = urls(sender)
-        guard sender.draggingSourceOperationMask.contains(.copy), canAccept?(items) == true else { return false }
-        return onDrop?(items) == true
+        return !items.isEmpty && onDrop?(items) == true
     }
 }
