@@ -159,8 +159,13 @@ final class FileArrangementExecutor {
         guard try pendingBaseline() == expected else {
             throw PersistentMembershipError.conflict(["The pending journal changed; it was not archived."])
         }
-        let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
-        try ManagedStateFile.archive(pendingURL, to: archive, expected: expected, fileManager: fileManager)
+        if reason == "resolved" {
+            try RoutineBackupStore.archive(pendingURL, expected: expected,
+                prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
+        } else {
+            let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
+            try ManagedStateFile.archive(pendingURL, to: archive, expected: expected, fileManager: fileManager)
+        }
     }
 
     func undoStateForArchive() throws -> Data? { try ManagedStateFile.read(undoURL) }
@@ -342,8 +347,8 @@ final class FileArrangementExecutor {
         if let bytes = expectedUndoBytes {
             if let previous = try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes), previous.isValidForWrites {
                 previousUndo = previous
-                let backup = undoURL.deletingLastPathComponent().appendingPathComponent("file-organization-undo.previous-\(UUID().uuidString).json")
-                try ManagedStateFile.createExclusive(bytes, at: backup)
+                try RoutineBackupStore.save(bytes, directory: undoURL.deletingLastPathComponent(),
+                    prefix: "file-organization-undo.previous-", validate: RoutineBackupStore.validateUndo)
             } else {
                 // A legacy or corrupt record is not a valid recovery predecessor.
                 // Preserve it separately before starting a new transaction.
@@ -476,7 +481,8 @@ final class FileArrangementExecutor {
             if let change = pending.groupChange { try groupStore.applyTransition(change) }
             try requireUndoBytes(baselineBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            _ = try quarantineUndoSnapshot(expected: baselineBytes)
+            try RoutineBackupStore.archive(undoURL, expected: baselineBytes,
+                prefix: "file-organization-undo.completed-", validate: RoutineBackupStore.validateUndo)
             if let change = pending.groupChange { try groupStore.requireTransitionSource(change.reversed) }
             try requireUndoBytes(nil)
             try archivePending(expected: journal)

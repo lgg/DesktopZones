@@ -423,8 +423,9 @@ final class PersistentMembershipStore {
             try ManagedStateFile.replace(after, at: url, expected: current)
         } else {
             guard let current, try stateBytes() == current else { throw PersistentMembershipError.invalidDocument }
-            let archive = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.restored-absence-\(UUID().uuidString).json")
-            try ManagedStateFile.archive(url, to: archive, expected: current, fileManager: fileManager)
+            try RoutineBackupStore.archive(url, expected: current, prefix: "persistent-membership.restored-absence-") {
+                _ = try Self.decodeDocument($0)
+            }
         }
         guard try stateBytes() == transition.after else {
             throw PersistentMembershipError.conflict(["Saved group endpoint could not be verified."])
@@ -542,8 +543,8 @@ final class PersistentMembershipStore {
         }
         try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if backup, let baseline {
-            let backupURL = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.previous-\(UUID().uuidString).json")
-            try ManagedStateFile.createExclusive(baseline, at: backupURL)
+            try RoutineBackupStore.save(baseline, directory: url.deletingLastPathComponent(),
+                prefix: "persistent-membership.previous-") { _ = try Self.decodeDocument($0) }
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

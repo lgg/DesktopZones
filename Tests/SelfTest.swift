@@ -24,6 +24,7 @@ enum DesktopZonesSelfTest {
         try testNativeHideTransitionSession()
         try testGroupPublicationContext()
         try await testDirectoryEntrySignatures()
+        try testRoutineBackupRotation()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
         require(!visibility.set(.systemSleep, active: true), "additional blocker doesn't show")
@@ -2857,6 +2858,48 @@ enum DesktopZonesSelfTest {
         } catch is CancellationError {}
         let subsequent = try await FinderWorker.run(.probe) {}
         if case .probe = subsequent {} else { require(false, "worker slot reusable after cancellation") }
+    }
+
+    private static func testRoutineBackupRotation() throws {
+        try withTemporaryLayout { url in
+            let directory = url.deletingLastPathComponent()
+            let prefix = "test-routine-"
+            let validate: (Data) throws -> Void = { bytes in
+                guard !bytes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            }
+            let historical = directory.appendingPathComponent("test-routine-historical.json")
+            try ManagedStateFile.createExclusive(Data([99]), at: historical)
+            for index in 0..<(RoutineBackupStore.slotCount + 3) {
+                let bytes = Data([UInt8(index)])
+                let stored = try RoutineBackupStore.save(bytes, directory: directory, prefix: prefix, validate: validate)
+                let actual = try ManagedStateFile.read(stored)
+                require(actual == bytes, "routine backup is verified after writing")
+            }
+            let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            require(entries.filter { $0.lastPathComponent.hasPrefix(prefix + "slot-") }.count == RoutineBackupStore.slotCount,
+                "routine backup count remains bounded")
+            let retained = try ManagedStateFile.read(historical)
+            require(retained == Data([99]), "legacy backup is not deleted")
+            let source = directory.appendingPathComponent("active.json")
+            let payload = Data([42])
+            try ManagedStateFile.createExclusive(payload, at: source)
+            try RoutineBackupStore.archive(source, expected: payload, prefix: prefix, validate: validate)
+            require(!ManagedStateFile.existsOrUncertain(source), "successful archive retires only the active endpoint")
+            let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            require(files.filter { $0.lastPathComponent.hasPrefix(prefix + "slot-") }.count == RoutineBackupStore.slotCount,
+                "archive rotation remains bounded")
+            let target = directory.appendingPathComponent("foreign.json")
+            try ManagedStateFile.createExclusive(Data([77]), at: target)
+            let protected = directory.appendingPathComponent("protected-slot-0.json")
+            try FileManager.default.createSymbolicLink(at: protected, withDestinationURL: target)
+            do {
+                _ = try RoutineBackupStore.save(Data([88]), directory: directory, prefix: "protected-", validate: validate)
+                require(false, "rotation must refuse a symlink")
+            } catch {
+                let unchanged = try ManagedStateFile.read(target)
+                require(unchanged == Data([77]), "rotation preserves the symlink destination")
+            }
+        }
     }
 
     private static func testAXTimeBudget() {

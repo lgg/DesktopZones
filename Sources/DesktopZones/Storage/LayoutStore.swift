@@ -122,6 +122,100 @@ enum ManagedStateFile {
     }
 }
 
+enum RoutineBackupStore {
+    static let slotCount = 8
+
+    private struct Slot {
+        let url: URL
+        let expected: Data?
+    }
+
+    private static func select(directory: URL, prefix: String, validate: (Data) throws -> Void) throws -> Slot {
+        guard directory.isFileURL, !prefix.isEmpty, !prefix.contains("/") else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        var oldest: (url: URL, seconds: Int64, nanos: Int64)?
+        for index in 0..<slotCount {
+            let url = directory.appendingPathComponent("\(prefix)slot-\(index).json")
+            var info = stat()
+            if lstat(url.path, &info) != 0 {
+                guard errno == ENOENT else { throw CocoaError(.fileReadNoPermission) }
+                return Slot(url: url, expected: nil)
+            }
+            guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  info.st_uid == geteuid(), info.st_nlink == 1 else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            let candidate = (url, Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec))
+            if let previous = oldest {
+                if candidate.1 < previous.seconds ||
+                    (candidate.1 == previous.seconds && candidate.2 < previous.nanos) { oldest = candidate }
+            } else { oldest = candidate }
+        }
+        guard let oldest, let bytes = try ManagedStateFile.read(oldest.url) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try validate(bytes)
+        return Slot(url: oldest.url, expected: bytes)
+    }
+
+    @discardableResult
+    static func save(_ bytes: Data, directory: URL, prefix: String,
+                     validate: (Data) throws -> Void) throws -> URL {
+        try validate(bytes)
+        let slot = try select(directory: directory, prefix: prefix, validate: validate)
+        try ManagedStateFile.replace(bytes, at: slot.url, expected: slot.expected)
+        return slot.url
+    }
+
+    static func archive(_ source: URL, expected: Data, prefix: String,
+                        validate: (Data) throws -> Void) throws {
+        try validate(expected)
+        let directory = source.deletingLastPathComponent()
+        let slot = try select(directory: directory, prefix: prefix, validate: validate)
+        var displaced: URL?
+        if let old = slot.expected {
+            let temporary = directory.appendingPathComponent(".routine-rotation-\(UUID().uuidString).tmp")
+            try ManagedStateFile.archive(slot.url, to: temporary, expected: old)
+            displaced = temporary
+        }
+        do {
+            try ManagedStateFile.archive(source, to: slot.url, expected: expected)
+        } catch {
+            if let displaced, let old = slot.expected, !ManagedStateFile.existsOrUncertain(slot.url) {
+                do { try ManagedStateFile.archive(displaced, to: slot.url, expected: old) }
+                catch { NSLog("Desktop Zones retained displaced backup after failed archive: %@", error.localizedDescription) }
+            }
+            throw error
+        }
+        if let displaced, let old = slot.expected {
+            do {
+                guard try ManagedStateFile.read(displaced) == old else { throw CocoaError(.fileWriteUnknown) }
+                try FileManager.default.removeItem(at: displaced)
+            } catch {
+                NSLog("Desktop Zones retained displaced backup after cleanup failure: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    static func validateLayout(_ bytes: Data) throws {
+        let document = try JSONDecoder().decode(LayoutDocument.self, from: bytes)
+        guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
+    static func validateUndo(_ bytes: Data) throws {
+        let document = try JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes)
+        guard document.isValidForWrites else { throw CocoaError(.fileReadCorruptFile) }
+    }
+
+    static func validateJournal(_ bytes: Data) throws {
+        let document = try JSONDecoder().decode(PendingFinderTransaction.self, from: bytes)
+        guard document.isValid else { throw CocoaError(.fileReadCorruptFile) }
+    }
+}
+
 @MainActor
 final class LayoutStore {
     private(set) var zones: [Zone]
@@ -323,11 +417,10 @@ final class LayoutStore {
         for index in imported.indices where imported[index].displayID == nil {
             imported[index].displayID = primaryDisplayID
         }
-        let backupURL = storageURL.deletingLastPathComponent()
-            .appendingPathComponent("layout.before-import-\(UUID().uuidString).json")
-        try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true)
-        try ManagedStateFile.createExclusive(encodedLayout(zones), at: backupURL)
+        let directory = storageURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try RoutineBackupStore.save(encodedLayout(zones), directory: directory,
+            prefix: "layout.before-import-", validate: RoutineBackupStore.validateLayout)
         // Do not change in-memory state before the complete imported document is saved.
         let data = try encodedLayout(imported)
         try verifyDiskBaseline()
@@ -348,8 +441,8 @@ final class LayoutStore {
         guard merged != zones else { return }
         let directory = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try ManagedStateFile.createExclusive(encodedLayout(zones),
-            at: directory.appendingPathComponent("layout.before-profile-\(UUID().uuidString).json"))
+        try RoutineBackupStore.save(encodedLayout(zones), directory: directory,
+            prefix: "layout.before-profile-", validate: RoutineBackupStore.validateLayout)
         let data = try encodedLayout(merged)
         try verifyDiskBaseline()
         try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
@@ -566,11 +659,11 @@ final class LayoutStore {
     private func backupCurrent(reason: String) throws {
         let directory = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let backup = directory.appendingPathComponent("layout.before-\(reason)-\(UUID().uuidString).json")
         let data: Data
         if reason == "display-migration", let lastSavedData { data = lastSavedData }
         else { data = try encodedLayout(zones) }
-        try ManagedStateFile.createExclusive(data, at: backup)
+        try RoutineBackupStore.save(data, directory: directory,
+            prefix: "layout.before-\(reason)-", validate: RoutineBackupStore.validateLayout)
     }
 
     private enum LayoutError: LocalizedError {

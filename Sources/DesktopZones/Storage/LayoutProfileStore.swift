@@ -155,8 +155,8 @@ final class LayoutProfileStore {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
         if let baseline {
-            let backup = url.deletingLastPathComponent().appendingPathComponent("layout-profiles.previous-\(UUID().uuidString).json")
-            try ManagedStateFile.createExclusive(baseline, at: backup)
+            try RoutineBackupStore.save(baseline, directory: url.deletingLastPathComponent(),
+                prefix: "layout-profiles.previous-") { _ = try self.decodeCatalog($0) }
         }
         let bytes = try encoder.encode(catalog)
         guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
