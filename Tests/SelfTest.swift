@@ -340,6 +340,15 @@ enum DesktopZonesSelfTest {
             } catch {}
             let remainingProfiles = try profiles.matching(topology)
             require(remainingProfiles.contains(profile) && remainingProfiles.count == 2, "stale removal preserves both profiles")
+            do {
+                try await profiles.save(name: "Work", topology: topology, zones: loaded.zones,
+                    automatic: true, expected: capturedCatalog)
+                require(false, "stale no-op save must verify the live catalog")
+            } catch {}
+            do {
+                try await profiles.remove(id: UUID(), expectedCatalog: capturedCatalog)
+                require(false, "stale no-op removal must verify the live catalog")
+            } catch {}
             let beforeNoop = try profiles.captureBaseline()
             try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
             let afterNoop = try profiles.captureBaseline()

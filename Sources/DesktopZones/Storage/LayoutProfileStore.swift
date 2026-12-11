@@ -155,13 +155,13 @@ final class LayoutProfileStore {
         try validateContext()
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 100, topology.isValid, LayoutValidation.valid(zones) else { throw LayoutProfileError.invalid }
-        let baseline = try stateBytes()
+        let captured: Baseline
         if let expected {
-            guard expected.destination == url.standardizedFileURL, baseline == expected.bytes else {
-                throw LayoutProfileError.invalid
-            }
-        }
-        let original = try expected?.catalog ?? Self.decodeCatalog(baseline)
+            guard expected.destination == url.standardizedFileURL else { throw LayoutProfileError.invalid }
+            captured = expected
+        } else { captured = try await captureBaselineAsync() }
+        let baseline = captured.bytes
+        let original = captured.catalog
         var catalog = original
         let existing = catalog.profiles.first { $0.name == name && $0.topology == topology }
         let profile = NamedLayoutProfile(id: existing?.id ?? UUID(), name: name,
@@ -179,7 +179,13 @@ final class LayoutProfileStore {
         } else {
             catalog.automaticIDs.removeAll { $0 == profile.id }
         }
-        if catalog != original { try await write(catalog, replacing: baseline, validateContext: validateContext) }
+        if catalog != original {
+            try await write(catalog, replacing: baseline, validateContext: validateContext)
+        } else {
+            try Task.checkCancellation()
+            try validateContext()
+            try requireBaseline(captured)
+        }
     }
 
     func automatic(for topology: LayoutTopology, baseline: Baseline? = nil) throws -> NamedLayoutProfile? {
@@ -198,18 +204,24 @@ final class LayoutProfileStore {
         defer { isWriting = false }
         try Task.checkCancellation()
         try validateContext()
-        let baseline = try stateBytes()
+        let captured: Baseline
         if let expectedCatalog {
-            guard expectedCatalog.destination == url.standardizedFileURL, baseline == expectedCatalog.bytes else {
-                throw LayoutProfileError.invalid
-            }
-        }
-        let original = try expectedCatalog?.catalog ?? Self.decodeCatalog(baseline)
+            guard expectedCatalog.destination == url.standardizedFileURL else { throw LayoutProfileError.invalid }
+            captured = expectedCatalog
+        } else { captured = try await captureBaselineAsync() }
+        let baseline = captured.bytes
+        let original = captured.catalog
         var catalog = original
         if let expected, catalog.profiles.first(where: { $0.id == id }) != expected { throw LayoutProfileError.invalid }
         catalog.profiles.removeAll { $0.id == id }
         catalog.automaticIDs.removeAll { $0 == id }
-        if catalog != original { try await write(catalog, replacing: baseline, validateContext: validateContext) }
+        if catalog != original {
+            try await write(catalog, replacing: baseline, validateContext: validateContext)
+        } else {
+            try Task.checkCancellation()
+            try validateContext()
+            try requireBaseline(captured)
+        }
     }
 
     private func write(_ catalog: LayoutProfileCatalog, replacing baseline: Data?,

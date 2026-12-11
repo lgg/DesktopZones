@@ -65,3 +65,8 @@ Remaining acceptance: Swift 6.1 macOS compilation and full hosted tests, Finder/
 
 - Decode automatic profile catalogs on the existing serial background queue and admit only one automatic selection at a time. Revalidate consent, topology, layout and exact catalog after suspension, including the no-matching-profile path. An obsolete failed read cannot disable automatic profiles for a newer topology or command. Changing the automatic-profile setting invalidates earlier consent.
 - Extend regression source for background catalog capture, absent state, exact bytes and stale baselines. No tests or builds executed. Manual catalog reads, final synchronous checks and the broader native acceptance remain outstanding; this is a targeted review rather than a clean whole-source audit. Issue #3 remains open.
+
+## Eighth source correction pass (profile persistence) — CI remains paused
+
+- Reuse the captured catalog in save and removal; the staging worker checks the exact baseline before preparing a write. When no baseline was supplied, read and decode it on the background queue. No-op save/removal also revalidate exact live bytes and cancellation rather than falsely reporting success on stale consent. Add regression sources for both stale no-op paths.
+- Manual selection reads, final synchronous byte comparisons and native verification remain open. No tests or builds executed. This is a focused source pass, not a clean whole-repository audit.
