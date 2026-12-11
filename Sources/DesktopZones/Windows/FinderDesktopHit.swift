@@ -1,10 +1,11 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Dispatch
 
 @MainActor
 enum FinderDesktopHit {
-    struct Result {
+    struct Result: Sendable {
         let finderPID: pid_t
         let role: String
         let subrole: String?
@@ -26,10 +27,34 @@ enum FinderDesktopHit {
         }
     }
 
-    static func at(_ point: CGPoint, includeIconTitle: Bool = false) -> Result? {
-        guard AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite else { return nil }
+    private nonisolated static let queue = DispatchQueue(label: "com.steven.DesktopZones.ax-hit", qos: .userInitiated)
+    private static var inFlight = 0
+
+    static func at(_ point: CGPoint, includeIconTitle: Bool = false,
+                   eventTimestamp: TimeInterval? = nil) async -> Result? {
+        guard inFlight < 2, AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite,
+              let expectedPID = try? FinderMembershipService.runningFinderPID() else { return nil }
+        let deadline = min(ProcessInfo.processInfo.systemUptime + 0.20,
+            eventTimestamp.map { $0 + 0.5 } ?? .infinity)
+        guard deadline > ProcessInfo.processInfo.systemUptime else { return nil }
+        inFlight += 1
+        defer { inFlight -= 1 }
+        let result: Result? = await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: Self.inspect(point, expectedPID: expectedPID,
+                    includeIconTitle: includeIconTitle, deadline: deadline))
+            }
+        }
+        guard !Task.isCancelled, AXIsProcessTrusted(),
+              ProcessInfo.processInfo.systemUptime < deadline,
+              (try? FinderMembershipService.runningFinderPID()) == expectedPID else { return nil }
+        return result
+    }
+
+    private nonisolated static func inspect(_ point: CGPoint, expectedPID: pid_t,
+                                           includeIconTitle: Bool, deadline: TimeInterval) -> Result? {
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
         let system = AXUIElementCreateSystemWide()
-        let deadline = ProcessInfo.processInfo.systemUptime + 0.20
         guard configureTimeout(system, deadline: deadline) else { return nil }
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
@@ -38,7 +63,7 @@ enum FinderDesktopHit {
         guard configureTimeout(hit, deadline: deadline) else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(hit, &pid) == .success,
-              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
+              pid == expectedPID,
               let hitRole = attribute(hit, kAXRoleAttribute as CFString, deadline: deadline) as? String else { return nil }
         let hitSubrole = attribute(hit, kAXSubroleAttribute as CFString, deadline: deadline) as? String
         var ancestor: AXUIElement? = hit
@@ -96,9 +121,7 @@ enum FinderDesktopHit {
                 attribute(iconElement, kAXTitleAttribute as CFString, deadline: deadline)
             if let text = raw as? String, !text.isEmpty, text.utf8.count <= 1024 { title = text }
         }
-        guard ProcessInfo.processInfo.systemUptime < deadline,
-              NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
-              AXIsProcessTrusted() else { return nil }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
         return Result(finderPID: pid, role: hitRole, subrole: hitSubrole, desktopAncestor: desktop,
             ordinaryWindowAncestor: ordinaryWindow, verifiedDesktopLayer: verifiedLayer,
             hasIconAncestor: iconElement != nil, iconTitle: title)
@@ -107,7 +130,7 @@ enum FinderDesktopHit {
     /// Conservative fallback for versions exposing the desktop as a layout area
     /// without AXDesktop. Accept only the frontmost visible window at the point,
     /// owned by Finder and at the exact public desktop-icon layer.
-    private static func confirmsDesktopLayer(point: CGPoint, finderPID: pid_t) -> Bool {
+    private nonisolated static func confirmsDesktopLayer(point: CGPoint, finderPID: pid_t) -> Bool {
         guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return false }
         let desktopLayer = Int(CGWindowLevelForKey(.desktopIconWindow))
         for window in windows {
@@ -125,13 +148,13 @@ enum FinderDesktopHit {
         return false
     }
 
-    private static func configureTimeout(_ element: AXUIElement, deadline: TimeInterval) -> Bool {
+    private nonisolated static func configureTimeout(_ element: AXUIElement, deadline: TimeInterval) -> Bool {
         guard let timeout = QuickHidePolicy.remainingAXTimeout(deadline: deadline,
             now: ProcessInfo.processInfo.systemUptime) else { return false }
         return AXUIElementSetMessagingTimeout(element, timeout) == .success
     }
 
-    private static func attribute(_ element: AXUIElement, _ name: CFString,
+    private nonisolated static func attribute(_ element: AXUIElement, _ name: CFString,
                                   deadline: TimeInterval) -> CFTypeRef? {
         guard configureTimeout(element, deadline: deadline) else { return nil }
         var value: CFTypeRef?

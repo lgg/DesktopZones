@@ -15,7 +15,7 @@ final class DesktopDragObserver {
     private var sourceAccessibilityTitle: String?
     private var baseline: NativeDragBaseline?
     private var sourceName: String?
-    private var pending: DispatchWorkItem?
+    private var sourceHitTask: Task<Void, Never>?
     private var pressExpiry: DispatchWorkItem?
     private var captureTask: Task<Void, Never>?
     private var completionTask: Task<Void, Never>?
@@ -24,7 +24,7 @@ final class DesktopDragObserver {
     var onBeginDesktopDrag: (@MainActor () async -> NativeDragBaseline?)?
     var onDesktopDrag: (@MainActor (NativeDragBaseline, NativeDragEvidence) async -> Void)?
     var isTracking: Bool {
-        if pending != nil || captureTask != nil || completionTask != nil { return true }
+        if sourceHitTask != nil || captureTask != nil || completionTask != nil { return true }
         guard startPoint != nil, let startTimestamp else { return false }
         let age = ProcessInfo.processInfo.systemUptime - startTimestamp
         return age >= 0 && age <= 60
@@ -79,10 +79,8 @@ final class DesktopDragObserver {
     }
 
     func cancelPending() {
-        let hadGesture = startPoint != nil || pending != nil || captureTask != nil || completionTask != nil
+        let hadGesture = startPoint != nil || sourceHitTask != nil || captureTask != nil || completionTask != nil
         generation += 1
-        pending?.cancel()
-        pending = nil
         completionTask?.cancel()
         completionTask = nil
         reset()
@@ -98,6 +96,8 @@ final class DesktopDragObserver {
     private func reset() {
         pressExpiry?.cancel()
         pressExpiry = nil
+        sourceHitTask?.cancel()
+        sourceHitTask = nil
         captureTask?.cancel()
         captureTask = nil
         startPoint = nil
@@ -141,16 +141,24 @@ final class DesktopDragObserver {
               let point = event.cgEvent?.location else { cancelPending(); return }
         switch event.type {
         case .leftMouseDown:
-            // Establish the original hit before Finder can move the drag
-            // image. Finder focus itself is checked at the drag threshold.
-            guard NSEvent.pressedMouseButtons == 1,
+            guard NSEvent.pressedMouseButtons == 1, event.timestamp.isFinite,
                   event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
-            guard let hit = FinderDesktopHit.at(point, includeIconTitle: true), hit.isDesktopIcon else { return }
-            sourceFinderPID = hit.finderPID
-            sourceAccessibilityTitle = hit.iconTitle
-            guard event.timestamp.isFinite else { return }
             startPoint = point
             startTimestamp = event.timestamp
+            let timestamp = event.timestamp
+            let sourceGeneration = generation
+            sourceHitTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let hit = await FinderDesktopHit.at(point, includeIconTitle: true, eventTimestamp: timestamp)
+                guard self.generation == sourceGeneration, !Task.isCancelled else { return }
+                self.sourceHitTask = nil
+                guard self.startPoint == point, self.startTimestamp == timestamp,
+                      NSEvent.pressedMouseButtons == 1, self.canObserve?() == true,
+                      let hit, hit.isDesktopIcon else { self.cancelPending(); return }
+                self.sourceFinderPID = hit.finderPID
+                self.sourceAccessibilityTitle = hit.iconTitle
+                if self.checkedSource { self.startCaptureIfReady() }
+            }
             // A missing mouse-up must not retain an old baseline or leave
             // deferred profile restoration waiting indefinitely.
             let token = generation
@@ -167,76 +175,66 @@ final class DesktopDragObserver {
             guard let startPoint, !checkedSource,
                   hypot(point.x - startPoint.x, point.y - startPoint.y) >= 8 else { return }
             checkedSource = true
-            guard let sourceFinderPID,
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == sourceFinderPID else { return }
-            guard event.modifierFlags.intersection([.option, .control]).isEmpty else { return }
-            let token = generation
-            captureTask = Task { @MainActor [weak self] in
-                guard let self, self.generation == token else { return }
-                defer {
-                    if self.generation == token {
-                        self.captureTask = nil
-                        self.onGestureEnded?()
-                    }
-                }
-                guard !Task.isCancelled, NSEvent.pressedMouseButtons == 1 else { return }
-                guard let captured = await self.onBeginDesktopDrag?(),
-                      self.generation == token, !Task.isCancelled,
-                      self.startPoint == startPoint, self.checkedSource,
-                      self.canObserve?() == true, AXIsProcessTrusted(),
-                      NSEvent.pressedMouseButtons == 1,
-                      captured.finderPID == sourceFinderPID,
-                      NSWorkspace.shared.frontmostApplication?.processIdentifier == sourceFinderPID,
-                      let matched = NativeDragEvidence.matchSource(at: startPoint, in: captured.snapshot,
-                        selectedNames: captured.selectedNames, accessibilityTitle: self.sourceAccessibilityTitle) else { return }
-                self.baseline = captured
-                self.sourceName = matched
-            }
+            startCaptureIfReady()
         case .leftMouseUp:
-            defer {
-                reset()
-                if pending == nil { onGestureEnded?() }
-            }
             guard let baseline, let sourceName, let startPoint,
                   NSEvent.pressedMouseButtons == 0,
-                  event.modifierFlags.intersection([.option, .control]).isEmpty,
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID,
-                  let hit = FinderDesktopHit.at(point), hit.finderPID == baseline.finderPID,
-                  hit.isEmptyDesktop || hit.isDesktopIcon else { return }
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID else {
+                cancelPending()
+                return
+            }
             let evidence = NativeDragEvidence(sourceName: sourceName, start: startPoint, end: point,
                 accessibilityTitle: sourceAccessibilityTitle)
-            pending?.cancel()
+            let timestamp = event.timestamp
+            reset()
             generation += 1
             let token = generation
-            let work = DispatchWorkItem { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self, self.generation == token else { return }
-                    self.pending = nil
-                    guard AXIsProcessTrusted() else { self.stop(); self.onInvalidated?(); return }
-                    guard self.canObserve?() == true,
-                          NSEvent.pressedMouseButtons == 0,
-                          NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID else {
+            completionTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.generation == token {
+                        self.completionTask = nil
                         self.onGestureEnded?()
-                        return
-                    }
-                    self.completionTask = Task { @MainActor [weak self] in
-                        guard let self, self.generation == token, !Task.isCancelled else { return }
-                        defer {
-                            if self.generation == token {
-                                self.completionTask = nil
-                                self.onGestureEnded?()
-                            }
-                        }
-                        guard self.canObserve?() == true, AXIsProcessTrusted(),
-                              NSEvent.pressedMouseButtons == 0,
-                              NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID else { return }
-                        await self.onDesktopDrag?(baseline, evidence)
                     }
                 }
+                guard let hit = await FinderDesktopHit.at(point, eventTimestamp: timestamp),
+                      self.generation == token, !Task.isCancelled,
+                      hit.finderPID == baseline.finderPID, hit.isEmptyDesktop || hit.isDesktopIcon else { return }
+                do { try await Task.sleep(nanoseconds: 450_000_000) }
+                catch { return }
+                guard self.generation == token, !Task.isCancelled,
+                      self.canObserve?() == true, AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID else { return }
+                await self.onDesktopDrag?(baseline, evidence)
             }
-            pending = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
         default: cancelPending()
+        }
+    }
+
+    private func startCaptureIfReady() {
+        guard checkedSource, captureTask == nil, let startPoint,
+              let sourceFinderPID, NSEvent.pressedMouseButtons == 1,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == sourceFinderPID else { return }
+        let token = generation
+        captureTask = Task { @MainActor [weak self] in
+            guard let self, self.generation == token else { return }
+            defer {
+                if self.generation == token {
+                    self.captureTask = nil
+                    self.onGestureEnded?()
+                }
+            }
+            guard !Task.isCancelled, NSEvent.pressedMouseButtons == 1 else { return }
+            guard let captured = await self.onBeginDesktopDrag?(),
+                  self.generation == token, !Task.isCancelled,
+                  self.startPoint == startPoint, self.checkedSource,
+                  self.canObserve?() == true, AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 1,
+                  captured.finderPID == sourceFinderPID,
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == sourceFinderPID,
+                  let matched = NativeDragEvidence.matchSource(at: startPoint, in: captured.snapshot,
+                    selectedNames: captured.selectedNames, accessibilityTitle: self.sourceAccessibilityTitle) else { return }
+            self.baseline = captured
+            self.sourceName = matched
         }
     }
 }

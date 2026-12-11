@@ -711,14 +711,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             prompt.addButton(withTitle: L10n.text("Cancel"))
             guard prompt.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation) else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                MainActor.assumeIsolated {
+                Task { @MainActor [weak self] in
                     guard let self, self.manualConsentIsCurrent(generation),
                           let primary = DisplayIdentity.primary else { return }
                     self.cancelDeferredOrganization()
                     self.overlayCoordinator?.cancelEditInteractions()
                     let pointer = NSEvent.mouseLocation
                     let point = CGPoint(x: pointer.x - primary.frame.minX, y: primary.frame.maxY - pointer.y)
-                    let hit = FinderDesktopHit.at(point)
+                    let diagnosticGeneration = self.dropGeneration
+                    let hit = await FinderDesktopHit.at(point)
+                    guard self.manualConsentIsCurrent(diagnosticGeneration) else { return }
                     let result = NSAlert()
                     result.messageText = L10n.text("Desktop hit diagnostic")
                     if let hit {
@@ -849,7 +851,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func cancelDeferredOrganization(invalidateOperation: Bool = true) {
-        quickHide?.cancelPreparation()
+        quickHide?.cancelGestures()
         desktopWatcher.cancelPending()
         dragObserver.cancelPending()
         if invalidateOperation {
