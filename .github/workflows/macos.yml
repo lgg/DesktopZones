@@ -1,0 +1,118 @@
+name: macOS CI and preview release
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish an ad-hoc-signed preview after both builds pass
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktopzones-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check release authorization
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          REDISTRIBUTION_PERMISSION: ${{ vars.UPSTREAM_REDISTRIBUTION_PERMISSION }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$REDISTRIBUTION_PERMISSION" || { echo "::error::Document upstream redistribution permission before publishing."; exit 1; }
+      - name: Toolchain and architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          xcodebuild -version
+          swift --version
+          swift package dump-package >/dev/null
+      - name: Run full self-tests and verify release ZIP
+        run: ./scripts/verify-release.sh
+      - name: Validate architecture and prepare installation image
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          app=".build/app-bundle/Desktop Zones.app"
+          test "$(lipo -archs "$app/Contents/MacOS/DesktopZones")" = "$EXPECTED_ARCH"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p dist
+          mv "build/Desktop-Zones-$version.zip" "dist/Desktop-Zones-$version-$EXPECTED_ARCH.zip"
+          staging=$(mktemp -d)
+          trap 'rm -rf "$staging"' EXIT
+          ditto "$app" "$staging/Desktop Zones.app"
+          ln -s /Applications "$staging/Applications"
+          hdiutil create -volname "Desktop Zones" -srcfolder "$staging" -format UDZO "dist/Desktop-Zones-$version-$EXPECTED_ARCH.dmg"
+          hdiutil verify "dist/Desktop-Zones-$version-$EXPECTED_ARCH.dmg"
+          (cd dist && shasum -a 256 ./*.zip ./*.dmg > "SHA256SUMS-$EXPECTED_ARCH.txt")
+      - name: Upload authorized release packages
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: desktop-zones-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: desktop-zones-*
+          merge-multiple: true
+          path: dist
+      - name: Verify packages and publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REDISTRIBUTION_PERMISSION: ${{ vars.UPSTREAM_REDISTRIBUTION_PERMISSION }}
+        run: |
+          set -euo pipefail
+          test -n "$REDISTRIBUTION_PERMISSION"
+          cd dist
+          shasum -a 256 -c SHA256SUMS-arm64.txt
+          shasum -a 256 -c SHA256SUMS-x86_64.txt
+          shopt -s nullglob
+          arm=(Desktop-Zones-*-arm64.zip)
+          test "${#arm[@]}" -eq 1
+          version="${arm[0]#Desktop-Zones-}"
+          version="${version%-arm64.zip}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for arch in arm64 x86_64; do
+            test -s "Desktop-Zones-$version-$arch.zip"
+            test -s "Desktop-Zones-$version-$arch.dmg"
+          done
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Desktop Zones $version (preview)" \
+            --notes "Hosted macOS build and self-tests passed on Apple Silicon and Intel. Ad-hoc signed, not notarized. Native Finder, Accessibility, Quick Hide and multi-display acceptance remains pending." \
+            ./*.zip ./*.dmg ./SHA256SUMS-*.txt

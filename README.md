@@ -57,6 +57,10 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 > **Development preview:** The latest fork source is available on `main`. There is no validated downloadable fork release yet. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
+### Hosted CI
+
+Pull requests to `main` run the full self-test and archive verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. No native Finder interaction is claimed from CI. Downloadable preview publication is separately gated by documented upstream redistribution permission; builds are ad-hoc signed, not notarized.
+
 ### Requirements
 
 - macOS 13 or later (declared deployment target; not a verified compatibility matrix).

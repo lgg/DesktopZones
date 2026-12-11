@@ -47,6 +47,13 @@ enum QuickHidePolicy {
         buttonNumber == 0 && !modified && (liveButtons & ~1) == 0
     }
 
+    // AppKit may deliver the first release after the next left press. The
+    // final restore still requires all buttons released at delivery time.
+    static func acceptsCoverRelease(count: Int, buttonNumber: Int, liveButtons: Int, modified: Bool) -> Bool {
+        guard acceptsGlobalLeftEvent(buttonNumber: buttonNumber, liveButtons: liveButtons, modified: modified) else { return false }
+        return count == 1 || (count == 2 && liveButtons == 0)
+    }
+
     static func snapshotScale(totalPixels: Double, budget: Double = 32_000_000) -> Double? {
         guard totalPixels.isFinite, budget.isFinite, totalPixels > 0, budget > 0 else { return nil }
         return min(1, sqrt(budget / totalPixels))
