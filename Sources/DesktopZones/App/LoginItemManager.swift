@@ -166,22 +166,25 @@ final class LoginItemManager {
     }
 
     private func removeLegacyLaunchAgent() async throws {
+        let version = try ManagedStateFile.ownedVersion(at: launchAgentURL)
         guard let original = try ManagedStateFile.read(launchAgentURL), Self.isOwnedLegacyPlist(original) else {
             throw LoginItemError.unavailable
         }
         let domain = "gui/\(getuid())"
         let target = "\(domain)/\(Self.legacyLabel)"
+        try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: original)
         let status = try await Self.runLaunchctl(["bootout", target])
+        try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: original)
         if status != 0 {
             // A failed bootstrap or an interruption after bootout can leave
             // our plist behind with no registered job. Never treat a generic
             // bootout failure as successful removal. Corroborate the missing
             // service in the actual GUI domain using read-only queries.
-            guard Self.isMissingLegacyServiceStatus(status),
-                  try ManagedStateFile.read(launchAgentURL) == original else {
+            guard Self.isMissingLegacyServiceStatus(status) else {
                 throw LoginItemError.launchctlFailed(status)
             }
             let domainStatus = try await Self.runLaunchctl(["print", domain])
+            try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: original)
             guard domainStatus == 0 else { throw LoginItemError.launchctlFailed(domainStatus) }
             let serviceStatus = try await Self.runLaunchctl(["print", target])
             guard Self.permitsLegacyPlistRemoval(bootoutStatus: status,
@@ -189,9 +192,7 @@ final class LoginItemManager {
                 throw LoginItemError.launchctlFailed(status)
             }
         }
-        guard try ManagedStateFile.read(launchAgentURL) == original else { throw LoginItemError.unavailable }
-        try fileManager.removeItem(at: launchAgentURL)
-        guard !ManagedStateFile.existsOrUncertain(launchAgentURL) else { throw LoginItemError.unavailable }
+        try ManagedStateFile.unlinkOwned(version, at: launchAgentURL, bytes: original)
     }
 
     // launchctl's numeric missing-service statuses are empirical, not a

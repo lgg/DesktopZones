@@ -501,23 +501,26 @@ final class PersistentMembershipStore {
 
     func commitTransition(_ prepared: PreparedTransition) throws {
         let transition = prepared.transition
-        try requirePreparedSource(prepared)
+        guard prepared.destination == url.standardizedFileURL else {
+            throw PersistentMembershipError.invalidDocument
+        }
         let current = prepared.source
-        if current == transition.after { return }
+        if current == transition.after {
+            try requirePreparedSource(prepared)
+            return
+        }
         guard current == transition.before else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
         }
         if transition.after != nil {
             guard let replacement = prepared.replacement else { throw PersistentMembershipError.invalidDocument }
             try ManagedStateFile.publishReplacement(replacement, expected: current)
+            try ManagedStateFile.verifyExclusive(replacement)
         } else {
             guard let current else { throw PersistentMembershipError.invalidDocument }
             try RoutineBackupStore.archive(url, expected: current, prefix: "persistent-membership.restored-absence-") {
                 _ = try Self.decodeDocument($0)
             }
-        }
-        guard try stateBytes() == transition.after else {
-            throw PersistentMembershipError.conflict(["Saved group endpoint could not be verified."])
         }
     }
 

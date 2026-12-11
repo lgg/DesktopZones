@@ -229,7 +229,8 @@ final class DesktopDirectoryWatcher {
     }
 
     @discardableResult
-    func start(url: URL, onStarting: @MainActor () -> Void = {}) async -> Bool {
+    func start(url: URL, onStarting: @MainActor () -> Void = {},
+               onRestartRead: @MainActor () throws -> Void = {}) async -> Bool {
         guard url.isFileURL, !isStarting, !preparationRunning else { return false }
         preparationRunning = true
         defer { preparationRunning = false }
@@ -239,10 +240,15 @@ final class DesktopDirectoryWatcher {
             let token = generation
             let authorization = debounceGeneration
             let result = await Self.readAsync(requestedURL: requested, watchedURL: watchedURL, root: baseline.root)
-            guard generation == token, running else { return false }
-            if case .success = result {
-                return authorization == debounceGeneration && !Task.isCancelled
-            }
+            let succeeded: Bool
+            do {
+                try onRestartRead()
+                _ = try result.get()
+                succeeded = true
+            } catch { succeeded = false }
+            guard generation == token, running, authorization == debounceGeneration,
+                  !Task.isCancelled else { return false }
+            if succeeded { return true }
             invalidate()
             return false
         }

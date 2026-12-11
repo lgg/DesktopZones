@@ -221,9 +221,8 @@ final class FileArrangementExecutor {
     }
 
     private func archivePending(reason: String = "resolved", expected: Data) throws {
-        guard try pendingBaseline() == expected else {
-            throw PersistentMembershipError.conflict(["The pending journal changed; it was not archived."])
-        }
+        // Both archive implementations validate the exact source before moving
+        // it and verify the resulting archive and source absence.
         if reason == "resolved" {
             try RoutineBackupStore.archive(pendingURL, expected: expected,
                 prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)

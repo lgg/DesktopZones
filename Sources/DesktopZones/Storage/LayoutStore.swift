@@ -162,10 +162,46 @@ enum ManagedStateFile {
         }
     }
 
+    struct OwnedFileVersion: Equatable, Sendable {
+        fileprivate let identity: StagedIdentity
+    }
+
+    static func ownedVersion(at url: URL) throws -> OwnedFileVersion {
+        var info = stat()
+        guard lstat(url.path, &info) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              info.st_uid == geteuid(), info.st_nlink == 1 else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return OwnedFileVersion(identity: StagedIdentity(info))
+    }
+
+    static func requireOwnedVersion(_ version: OwnedFileVersion, at url: URL, bytes: Data) throws {
+        guard try ownedVersion(at: url) == version, try read(url) == bytes,
+              try ownedVersion(at: url) == version else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    static func unlinkOwned(_ version: OwnedFileVersion, at url: URL, bytes: Data) throws {
+        try requireOwnedVersion(version, at: url, bytes: bytes)
+        guard Darwin.unlink(url.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard !existsOrUncertain(url) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
     static func verifyExclusive(_ prepared: PreparedExclusive) throws {
-        guard try read(prepared.destination) == prepared.bytes else {
+        let version = try ownedVersion(at: prepared.destination)
+        let actual = version.identity
+        let expected = prepared.identity
+        // Rename may change ctime, but not the staged inode or its data/mtime.
+        guard actual.device == expected.device, actual.inode == expected.inode,
+              actual.size == expected.size, actual.mode == expected.mode,
+              actual.owner == expected.owner, actual.links == expected.links,
+              actual.modifiedSeconds == expected.modifiedSeconds,
+              actual.modifiedNanoseconds == expected.modifiedNanoseconds else {
             throw CocoaError(.fileWriteUnknown)
         }
+        try requireOwnedVersion(version, at: prepared.destination, bytes: prepared.bytes)
     }
 
     static func discardPrepared(_ prepared: PreparedExclusive) {

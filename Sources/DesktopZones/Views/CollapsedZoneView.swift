@@ -64,7 +64,8 @@ final class CollapsedZoneView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         gesture.down(count: event.clickCount, point: event.locationInWindow,
-            eligible: NSEvent.pressedMouseButtons == 1 && eligible(event),
+            eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: event.buttonNumber,
+                liveButtons: NSEvent.pressedMouseButtons, modified: false) && eligible(event),
             timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
     }
 
@@ -74,7 +75,9 @@ final class CollapsedZoneView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         if gesture.up(count: event.clickCount, point: event.locationInWindow,
-            eligible: NSEvent.pressedMouseButtons == 0 && eligible(event), timestamp: event.timestamp) { _ = onExpand?() }
+            eligible: QuickHidePolicy.acceptsCoverRelease(count: event.clickCount,
+                buttonNumber: event.buttonNumber, liveButtons: NSEvent.pressedMouseButtons,
+                modified: false) && eligible(event), timestamp: event.timestamp) { _ = onExpand?() }
     }
 
     override func accessibilityPerformPress() -> Bool {

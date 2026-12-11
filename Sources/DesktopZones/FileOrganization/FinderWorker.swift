@@ -195,8 +195,10 @@ enum FinderWorker {
         let session = try await launch(Request(parent: getpid(), operation: operation))
         active = session
         defer {
-            if session.process.isRunning { undrained = session }
-            else { scheduleCleanup(session.directory) }
+            if session.process.isRunning {
+                undrained = session
+                reapAfterExit(session)
+            } else { scheduleCleanup(session.directory) }
         }
         let readiness = await awaitReady(session)
         let ready = readiness == .ready
@@ -246,6 +248,22 @@ enum FinderWorker {
         }
         guard ready else { throw FileOrganizationError.malformedFinderResult }
         return response
+    }
+
+    private static func reapAfterExit(_ session: Session) {
+        Task { @MainActor in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global(qos: .utility).async {
+                    session.process.waitUntilExit()
+                    continuation.resume()
+                }
+            }
+            // A subsequent run may already have retired this exact session.
+            guard let current = undrained, current.process === session.process,
+                  !current.process.isRunning else { return }
+            undrained = nil
+            scheduleCleanup(current.directory)
+        }
     }
 
     private nonisolated static func scheduleCleanup(_ directory: FinderWorkerDirectory) {
