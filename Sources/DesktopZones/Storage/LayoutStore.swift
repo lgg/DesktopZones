@@ -158,11 +158,9 @@ enum ManagedStateFile {
             NSLog("Desktop Zones retained a staging path that changed after preparation.")
             return
         }
-        do { try FileManager.default.removeItem(at: prepared.staged) }
-        catch {
-            if existsOrUncertain(prepared.staged) {
-                NSLog("Desktop Zones retained a staging file after cleanup failed: %@", error.localizedDescription)
-            }
+        // Never recursively delete an unexpectedly replaced staging path.
+        if Darwin.unlink(prepared.staged.path) != 0, errno != ENOENT {
+            NSLog("Desktop Zones retained a staging file after cleanup failed: %d", errno)
         }
     }
 
@@ -203,6 +201,12 @@ enum ManagedStateFile {
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var created = stat()
+        guard fstat(fd, &created) == 0 else {
+            let code = errno
+            try? handle.close()
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
         do {
             try handle.write(contentsOf: bytes)
             try handle.synchronize()
@@ -216,7 +220,15 @@ enum ManagedStateFile {
             return (temp, identity)
         } catch {
             try? handle.close()
-            try? FileManager.default.removeItem(at: temp)
+            var current = stat()
+            if lstat(temp.path, &current) == 0,
+               current.st_dev == created.st_dev, current.st_ino == created.st_ino,
+               current.st_uid == geteuid(), (current.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+               current.st_nlink == 1 {
+                if Darwin.unlink(temp.path) != 0, errno != ENOENT {
+                    NSLog("Desktop Zones retained an incomplete staging file: %d", errno)
+                }
+            }
             throw error
         }
     }
@@ -303,7 +315,9 @@ enum RoutineBackupStore {
         if let displaced, let old = slot.expected {
             do {
                 guard try ManagedStateFile.read(displaced) == old else { throw CocoaError(.fileWriteUnknown) }
-                try FileManager.default.removeItem(at: displaced)
+                guard Darwin.unlink(displaced.path) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
             } catch {
                 NSLog("Desktop Zones retained displaced backup after cleanup failure: %@", error.localizedDescription)
             }

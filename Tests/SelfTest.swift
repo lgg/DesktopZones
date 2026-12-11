@@ -689,6 +689,14 @@ enum DesktopZonesSelfTest {
             defer { prepared.discard() }
             let beforePublish = try ManagedStateFile.read(url)
             require(beforePublish == priorBytes, "prepared group transition does not publish early")
+            let otherURL = url.deletingLastPathComponent().appendingPathComponent("other-groups.json")
+            try priorBytes.write(to: otherURL)
+            let other = PersistentMembershipStore(url: otherURL, desktop: nil)
+            do { try other.commitTransition(prepared); require(false, "prepared transition cannot target another store") }
+            catch {}
+            let otherBytes = try ManagedStateFile.read(otherURL)
+            let originalBytes = try ManagedStateFile.read(url)
+            require(otherBytes == priorBytes && originalBytes == priorBytes, "wrong-store refusal preserves both endpoints")
             try groups.commitTransition(prepared)
             let committed = try Data(contentsOf: url)
             require(committed == explicitBytes, "group endpoint committed exactly")

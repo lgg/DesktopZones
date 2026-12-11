@@ -448,6 +448,7 @@ final class PersistentMembershipStore {
 
     struct PreparedTransition {
         let transition: PersistentGroupTransition
+        let destination: URL
         let source: Data?
         let replacement: ManagedStateFile.PreparedExclusive?
 
@@ -465,7 +466,7 @@ final class PersistentMembershipStore {
         if let after = transition.after { _ = try Self.decodeDocument(after) }
         let current = try stateBytes()
         if allowAlreadyApplied, current == transition.after {
-            return PreparedTransition(transition: transition, source: current, replacement: nil)
+            return PreparedTransition(transition: transition, destination: url.standardizedFileURL, source: current, replacement: nil)
         }
         guard current == transition.before else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
@@ -474,11 +475,11 @@ final class PersistentMembershipStore {
         if let after = transition.after {
             replacement = try await ManagedStateFile.prepareReplacementAsync(after, at: url, expected: current)
         } else { replacement = nil }
-        return PreparedTransition(transition: transition, source: current, replacement: replacement)
+        return PreparedTransition(transition: transition, destination: url.standardizedFileURL, source: current, replacement: replacement)
     }
 
     func requirePreparedSource(_ prepared: PreparedTransition) throws {
-        guard try stateBytes() == prepared.source else {
+        guard prepared.destination == url.standardizedFileURL, try stateBytes() == prepared.source else {
             throw PersistentMembershipError.conflict(["Saved groups changed after transaction preparation."])
         }
     }
