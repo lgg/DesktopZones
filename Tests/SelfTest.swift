@@ -831,10 +831,12 @@ enum DesktopZonesSelfTest {
         require(skippedVirtual == saved, "concealed virtual items do not erase or block saved groups")
         try await withTemporaryLayoutAsync { url in
             let groups = PersistentMembershipStore(url: url, desktop: nil)
-            let baseline = try groups.captureBaseline()
+            let baseline = try await groups.captureBaselineAsync()
             require(baseline == nil, "missing group state baseline")
             let existing = try JSONEncoder().encode(saved)
             try existing.write(to: url)
+            let current = try await groups.captureBaselineAsync()
+            require(current == existing, "background membership read captures exact existing bytes")
             do {
                 _ = try await groups.capture(FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: []), expectedBaseline: baseline)
                 require(false, "stale capture baseline rejected")

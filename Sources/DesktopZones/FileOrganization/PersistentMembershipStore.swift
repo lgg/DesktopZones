@@ -349,6 +349,22 @@ final class PersistentMembershipStore {
         return baseline
     }
 
+    func captureBaselineAsync() async throws -> Data? {
+        try Task.checkCancellation()
+        let destination = url
+        let baseline: Data? = try await withCheckedThrowingContinuation { continuation in
+            Self.stateQueue.async {
+                continuation.resume(with: Result {
+                    let bytes = try ManagedStateFile.read(destination)
+                    if let bytes { _ = try Self.decodeDocument(bytes) }
+                    return bytes
+                })
+            }
+        }
+        try Task.checkCancellation()
+        return baseline
+    }
+
     func requireBaseline(_ expected: Data?) throws {
         guard try stateBytes() == expected else {
             throw PersistentMembershipError.conflict(["Saved groups changed while planning the operation."])

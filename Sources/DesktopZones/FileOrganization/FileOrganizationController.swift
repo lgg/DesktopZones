@@ -179,7 +179,8 @@ final class FileOrganizationController {
         }
         onBackgroundActivityChanged?()
         let finderPID = try FinderMembershipService.runningFinderPID()
-        let state = try persistentGroups.captureBaseline()
+        let state = try await persistentGroups.captureBaselineAsync()
+        try ensureCurrent(zones)
         let snapshot = try await requireEnabledScanAsync(zones: zones, includeSelection: true)
         guard try FinderMembershipService.runningFinderPID() == finderPID else { return nil }
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
@@ -228,7 +229,8 @@ final class FileOrganizationController {
 
     func capturePersistentGroups(zones: [Zone]) {
         performAsync { [self] in
-            let baseline = try persistentGroups.captureBaseline()
+            let baseline = try await persistentGroups.captureBaselineAsync()
+            try ensureCurrent(zones)
             let snapshot = try await requireEnabledScanAsync(zones: zones)
             guard snapshot.supportsGeometryCapture else {
                 throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
@@ -265,7 +267,8 @@ final class FileOrganizationController {
     func arrangePersistentGroups(zones: [Zone]) {
         performAsync { [self] in
             let observed = try await requireEnabledScanAsync(zones: [])
-            let groupBaseline = try persistentGroups.captureBaseline()
+            let groupBaseline = try await persistentGroups.captureBaselineAsync()
+            try ensureCurrent(zones)
             guard let groupBaseline else { throw PersistentMembershipError.invalidDocument }
             let document = try PersistentMembershipStore.decodeDocument(groupBaseline)
             let observedIdentities = try await PersistentMembershipStore.readLiveIdentities(
@@ -336,7 +339,8 @@ final class FileOrganizationController {
 
     func applyOrganizationRules(zones: [Zone]) {
         performAsync { [self] in
-            let groupBaseline = try persistentGroups.captureBaseline()
+            let groupBaseline = try await persistentGroups.captureBaselineAsync()
+            try ensureCurrent(zones)
             let (preview, expected) = try await rulePlan(zones: zones, baseline: groupBaseline)
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
             guard !preview.moves.isEmpty else {
@@ -373,7 +377,8 @@ final class FileOrganizationController {
             let names = Set(expectedDrop.keys)
             try ensureCurrent(zones)
             let identities = expectedDrop
-            let groupBaseline = try persistentGroups.captureBaseline()
+            let groupBaseline = try await persistentGroups.captureBaselineAsync()
+            try ensureCurrent(zones)
             @MainActor
             func plan() async throws -> FileArrangementPreview {
                 let actual = try await PersistentMembershipStore.readLiveIdentities(names: Array(identities.keys))
@@ -436,7 +441,8 @@ final class FileOrganizationController {
             onBackgroundActivityChanged?()
         }
         onBackgroundActivityChanged?()
-        let groupBaseline = try persistentGroups.captureBaseline()
+        let groupBaseline = try await persistentGroups.captureBaselineAsync()
+        try ensureCurrent(zones)
         let (preview, expected) = try await rulePlan(zones: zones, baseline: groupBaseline)
         try checkOperationContext()
         guard stillAllowed() else { throw CancellationError() }
