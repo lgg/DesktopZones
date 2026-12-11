@@ -55,7 +55,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 25 includes follow-up reliability changes and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 26 includes follow-up reliability and backup-identity corrections and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
 ### Hosted CI
 
@@ -101,7 +101,7 @@ To organize desktop icons, enable Finder integration under **File Organization (
 
 Quick Hide can be enabled in the menu or settings. The current mechanism uses temporary visual covers, not native Finder icon visibility. Dynamic or unavailable wallpapers may prevent hiding unless the optional solid cover is enabled. It is not a privacy feature.
 
-Layouts, saved groups and recovery data are stored locally under `~/Library/Application Support/DesktopZones`. Appearance and general settings use macOS preferences. Avoid running upstream and fork builds against the same configuration simultaneously.
+Layouts, saved groups and recovery data are stored locally under `~/Library/Application Support/DesktopZones`. Appearance and general settings use macOS preferences. Avoid running upstream and fork builds against the same configuration simultaneously. Routine backups rotate among eight slots per category; unresolved recovery evidence and historical files are retained. See [retention and native checks](docs/native-validation.md#build-26--backup-identity-and-cancelled-watcher-restart).
 
 ## Project status
 

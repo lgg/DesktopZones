@@ -85,3 +85,7 @@ Remaining acceptance: Swift 6.1 macOS compilation and full hosted tests, Finder/
 - Separate artifact promotion from build CI; validate source/run/job/artifact/version/hash provenance and explicit distribution authorization, create a new tag and verify a draft before publishing. Six local Python tests passed against exact repository blobs. New Swift regression sources remain unexecuted; no remote CI or release in this pass.
 
 A second targeted pass tightened the promotion contract to reject absent artifact origin/digest and draft asset digest, duplicate jobs and wrong branches. Six offline Python tests executed successfully with exact Git blob identity; no application-source changes, no CI or release.
+
+## Build 26 — retention and watcher correction
+
+Bind rotating backup slots and displaced-file cleanup to file identity as well as exact data; reject multiply linked active state, preserve independently replaced slots, and reject success from revoked watcher restarts. Added Swift regressions, not yet executed. Build 26 supersedes build 25; the successful hosted result remains build 24 only.

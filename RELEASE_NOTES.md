@@ -2,11 +2,12 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
-## 0.7.3 (build 25) — follow-up candidate
+## 0.7.3 (build 26) — follow-up candidate
 
 - Consolidates the nine source reliability correction passes: bounded Finder worker and authorization, journal and state staging, wallpaper/AX work, profile lifecycle and safe worker-directory cleanup.
 - First hosted verification (build 21) failed during Swift 6.1 compilation on Intel; ARM64 was canceled. Build 22 fixed journal and membership staging isolation and the incorrect Undo error enum, but compilation revealed additional membership identity-reader isolation, throwing-call and callback conversion errors. Build 23 fixed those compiler diagnostics; ARM64 then reached self-test compilation, revealing two missing async adaptations. Build 24 fixes both test call sites and clarifies the checked AX cast without weakening assertions or concurrency. Both architecture checks passed on build 24 ([run 48856306867, attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867), commit `15ef84e51b5428b5606e423198f56ebf6069ad83`); measured line coverage 43.67%, function coverage 50.26%, region coverage 43.88% on both runners.
 - Build 25 reconsiders automatic profile restoration after a revoked reader drains, moves initial membership baseline reads onto the state queue, removes duplicate final baseline reads, adds slow-state-boundary diagnostics and 4,096/4,097-entry regression fixtures. Separate artifact promotion avoids repeat builds, verifies provenance and hashes, and requires explicit distribution permission. Six offline Python promotion tests passed, including fail-closed artifact and draft digest checks. New Swift tests, hosted build and actual promotion remain unexecuted.
+- Build 26 binds routine backup selection, publication, displacement and cleanup to file identity as well as bytes. Independently replaced slots and hard-linked active files are preserved or refused. A cancelled idempotent watcher restart no longer reports success. New Swift regressions cover these cases; execution is deferred to final CI.
 - No native Finder/Accessibility, mixed-display or latency acceptance claimed. Packages are ad-hoc signed, not notarized. Preview publication is separate from the verification build.
 - The previously published preview is 0.7.1. See [reliability audit](docs/reliability-audit-0.7.2.md) for the correction history.
 
