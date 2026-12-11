@@ -396,6 +396,7 @@ final class PersistentMembershipStore {
             guard let identity = captured[name] else { throw PersistentMembershipError.unavailable(name) }
             return identity
         }
+        @MainActor
         func revalidate() async throws {
             guard try await captureIdentities(snapshot) == captured else {
                 throw PersistentMembershipError.conflict(["Desktop identities changed during group capture."])
@@ -599,7 +600,18 @@ final class PersistentMembershipStore {
 
     func synchronizeVisible(_ snapshot: FileMembershipSnapshot) async throws {
         let baseline = try stateBytes()
-        _ = try await capture(snapshot, expectedBaseline: baseline)
+        let previous = try baseline.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
+        let captured = try await captureIdentities(snapshot)
+        let document = try Self.mergeVisible(previous: previous, snapshot: snapshot) { name in
+            guard let identity = captured[name] else { throw PersistentMembershipError.unavailable(name) }
+            return identity
+        }
+        guard Set(document.members) != Set(previous.members) else { return }
+        try await write(document, replacing: baseline, backup: false, revalidate: {
+            guard try await self.captureIdentities(snapshot) == captured else {
+                throw PersistentMembershipError.conflict(["Desktop identities changed during group synchronization."])
+            }
+        }, validateContext: {})
     }
 
     private func stateBytes() throws -> Data? {

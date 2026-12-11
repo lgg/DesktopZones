@@ -44,7 +44,7 @@ enum ManagedStateFile {
 
     private static func sameVersion(_ a: stat, _ b: stat) -> Bool {
         a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
-        a.st_mode == b.st_mode && a.st_uid == b.st_uid &&
+        a.st_mode == b.st_mode && a.st_uid == b.st_uid && a.st_nlink == b.st_nlink &&
         a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec && a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec &&
         a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
     }
@@ -65,19 +65,54 @@ enum ManagedStateFile {
     /// Publish a complete new journal without replacing an existing entry.
     /// The temporary file is in the same directory; no coordinate writes occur
     /// until the exclusive rename succeeds. The staging name disappears at publication.
+    fileprivate struct StagedIdentity: Equatable, Sendable {
+        let device: Int64
+        let inode: UInt64
+        let size: Int64
+        let mode: UInt32
+        let owner: UInt32
+        let links: UInt64
+        let modifiedSeconds: Int64
+        let modifiedNanoseconds: Int64
+        let changedSeconds: Int64
+        let changedNanoseconds: Int64
+
+        init(_ info: stat) {
+            device = Int64(info.st_dev)
+            inode = UInt64(info.st_ino)
+            size = Int64(info.st_size)
+            mode = UInt32(info.st_mode)
+            owner = UInt32(info.st_uid)
+            links = UInt64(info.st_nlink)
+            modifiedSeconds = Int64(info.st_mtimespec.tv_sec)
+            modifiedNanoseconds = Int64(info.st_mtimespec.tv_nsec)
+            changedSeconds = Int64(info.st_ctimespec.tv_sec)
+            changedNanoseconds = Int64(info.st_ctimespec.tv_nsec)
+        }
+    }
+
     struct PreparedExclusive: Sendable {
         fileprivate let staged: URL
         fileprivate let destination: URL
+        fileprivate let identity: StagedIdentity
         let bytes: Data
+    }
+
+    private static func stillOwnsStage(_ prepared: PreparedExclusive) -> Bool {
+        var info = stat()
+        return lstat(prepared.staged.path, &info) == 0 && StagedIdentity(info) == prepared.identity
     }
 
     static func prepareExclusive(_ bytes: Data, at url: URL) throws -> PreparedExclusive {
         guard url.isFileURL, bytes.count <= maximumBytes else { throw CocoaError(.fileWriteUnknown) }
-        let temp = try stage(bytes, beside: url)
-        return PreparedExclusive(staged: temp, destination: url, bytes: bytes)
+        let (temp, identity) = try stage(bytes, beside: url)
+        let prepared = PreparedExclusive(staged: temp, destination: url, identity: identity, bytes: bytes)
+        guard stillOwnsStage(prepared) else { throw CocoaError(.fileWriteUnknown) }
+        return prepared
     }
 
     static func publishExclusive(_ prepared: PreparedExclusive) throws {
+        guard stillOwnsStage(prepared) else { throw CocoaError(.fileWriteUnknown) }
         guard renamex_np(prepared.staged.path, prepared.destination.path, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
@@ -89,6 +124,7 @@ enum ManagedStateFile {
         if expected == nil {
             try publishExclusive(prepared)
         } else {
+            guard stillOwnsStage(prepared) else { throw CocoaError(.fileWriteUnknown) }
             guard Darwin.rename(prepared.staged.path, prepared.destination.path) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
@@ -118,6 +154,10 @@ enum ManagedStateFile {
 
     static func discardPrepared(_ prepared: PreparedExclusive) {
         guard existsOrUncertain(prepared.staged) else { return }
+        guard stillOwnsStage(prepared) else {
+            NSLog("Desktop Zones retained a staging path that changed after preparation.")
+            return
+        }
         do { try FileManager.default.removeItem(at: prepared.staged) }
         catch {
             if existsOrUncertain(prepared.staged) {
@@ -155,7 +195,7 @@ enum ManagedStateFile {
         }
     }
 
-    private static func stage(_ bytes: Data, beside url: URL) throws -> URL {
+    private static func stage(_ bytes: Data, beside url: URL) throws -> (URL, StagedIdentity) {
         let temp = url.deletingLastPathComponent().appendingPathComponent(".state-\(UUID().uuidString).tmp")
         let fd = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(S_IRUSR | S_IWUSR))
         guard fd >= 0 else {
@@ -166,8 +206,14 @@ enum ManagedStateFile {
         do {
             try handle.write(contentsOf: bytes)
             try handle.synchronize()
+            var info = stat()
+            guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  info.st_uid == geteuid(), info.st_nlink == 1, info.st_size == Int64(bytes.count) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            let identity = StagedIdentity(info)
             try handle.close()
-            return temp
+            return (temp, identity)
         } catch {
             try? handle.close()
             try? FileManager.default.removeItem(at: temp)

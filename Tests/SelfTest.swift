@@ -1508,6 +1508,22 @@ enum DesktopZonesSelfTest {
             require(!ManagedStateFile.existsOrUncertain(url), "preparing journal does not publish active state")
             ManagedStateFile.discardPrepared(staged)
             require(!ManagedStateFile.existsOrUncertain(url), "canceled preparation leaves no active journal")
+            let folder = url.deletingLastPathComponent()
+            let tampered = try ManagedStateFile.prepareExclusive(first, at: url)
+            let stages = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix(".state-") }
+            require(stages.count == 1, "one private staging path")
+            if let stage = stages.first {
+                let external = Data("foreign-stage".utf8)
+                try external.write(to: stage)
+                do { try ManagedStateFile.publishExclusive(tampered); require(false, "changed staging bytes cannot publish") }
+                catch {}
+                ManagedStateFile.discardPrepared(tampered)
+                let retained = try ManagedStateFile.read(stage)
+                require(retained == external && !ManagedStateFile.existsOrUncertain(url),
+                    "changed staging path is preserved, active endpoint remains absent")
+                try FileManager.default.removeItem(at: stage)
+            }
             let competing = try ManagedStateFile.prepareExclusive(second, at: url)
             defer { ManagedStateFile.discardPrepared(competing) }
             try ManagedStateFile.createExclusive(first, at: url)
@@ -1957,16 +1973,16 @@ enum DesktopZonesSelfTest {
             let snapshot = FileMembershipSnapshot(finderItemCount: 1,
                 memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: zone), items: [entry])],
                 outsideItems: [], failures: [], iconMetrics: .baseline)
-            var validationCalled = false
+            var validationCalls = 0
             do {
                 _ = try await store.capture(snapshot, expectedBaseline: nil) {
-                    validationCalled = true
-                    throw CancellationError()
+                    validationCalls += 1
+                    if validationCalls == 2 { throw CancellationError() }
                 }
                 require(false, "late group publication cancellation must abort")
             } catch is CancellationError {}
             let absent = try ManagedStateFile.read(url)
-            require(validationCalled && absent == nil, "final guard cancels publication without a new group file")
+            require(validationCalls == 2 && absent == nil, "final guard cancels staged publication without a new group file")
             let count = try await store.capture(snapshot, expectedBaseline: nil)
             require(count == 1, "same group capture succeeds without cancellation")
             let baseline = try store.captureBaseline()
@@ -1974,12 +1990,16 @@ enum DesktopZonesSelfTest {
                 memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: zone), items: [])],
                 outsideItems: [FinderDesktopEntry(name: entry.name, position: [100, 100], finderURL: file.absoluteString)],
                 failures: [], iconMetrics: .baseline)
+            var replacementChecks = 0
             do {
-                _ = try await store.capture(moved, expectedBaseline: baseline) { throw CancellationError() }
+                _ = try await store.capture(moved, expectedBaseline: baseline) {
+                    replacementChecks += 1
+                    if replacementChecks == 2 { throw CancellationError() }
+                }
                 require(false, "late cancellation cannot replace prior groups")
             } catch is CancellationError {}
             let preserved = try ManagedStateFile.read(url)
-            require(preserved == baseline, "late cancellation preserves prior group bytes")
+            require(replacementChecks == 2 && preserved == baseline, "late cancellation preserves prior group bytes")
         }
     }
 
