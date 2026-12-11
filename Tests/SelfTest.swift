@@ -22,7 +22,7 @@ enum DesktopZonesSelfTest {
         try testNativeHideRecoveryPolicy()
         try testNativeHideEvidenceAndJournal()
         try testNativeHideTransitionSession()
-        try testGroupPublicationContext()
+        try await testGroupPublicationContext()
         try await testDirectoryEntrySignatures()
         try testRoutineBackupRotation()
         var visibility = SessionVisibilityState()
@@ -665,7 +665,7 @@ enum DesktopZonesSelfTest {
             document: FileArrangementUndoDocument(version: 1, createdAt: "test",
                 items: [same], groupChange: groupChange), previousUndo: dropUndo)
         require(!wrongGroupJournal.isValid, "undo journal rejects wrong group direction")
-        try withTemporaryLayout { url in
+        try await withTemporaryLayoutAsync { url in
             let groups = PersistentMembershipStore(url: url, desktop: nil)
             try priorBytes.write(to: url)
             try groups.requireTransitionSource(groupChange)
@@ -736,7 +736,7 @@ enum DesktopZonesSelfTest {
             let existing = try JSONEncoder().encode(saved)
             try existing.write(to: url)
             do {
-                _ = try groups.capture(FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: []), expectedBaseline: baseline)
+                _ = try await groups.capture(FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: []), expectedBaseline: baseline)
                 require(false, "stale capture baseline rejected")
             } catch {}
             let preserved = try Data(contentsOf: url)
@@ -1809,8 +1809,8 @@ enum DesktopZonesSelfTest {
 
 
     @MainActor
-    private static func testGroupPublicationContext() throws {
-        try withTemporaryLayout { url in
+    private static func testGroupPublicationContext() async throws {
+        try await withTemporaryLayoutAsync { url in
             let desktop = url.deletingLastPathComponent().appendingPathComponent("Desktop", isDirectory: true)
             try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
             let file = desktop.appendingPathComponent("item.txt")
@@ -1824,7 +1824,7 @@ enum DesktopZonesSelfTest {
                 outsideItems: [], failures: [], iconMetrics: .baseline)
             var validationCalled = false
             do {
-                _ = try store.capture(snapshot, expectedBaseline: nil) {
+                _ = try await store.capture(snapshot, expectedBaseline: nil) {
                     validationCalled = true
                     throw CancellationError()
                 }
@@ -1832,7 +1832,7 @@ enum DesktopZonesSelfTest {
             } catch is CancellationError {}
             let absent = try ManagedStateFile.read(url)
             require(validationCalled && absent == nil, "final guard cancels publication without a new group file")
-            let count = try store.capture(snapshot, expectedBaseline: nil)
+            let count = try await store.capture(snapshot, expectedBaseline: nil)
             require(count == 1, "same group capture succeeds without cancellation")
             let baseline = try store.captureBaseline()
             let moved = FileMembershipSnapshot(finderItemCount: 1,
@@ -1840,7 +1840,7 @@ enum DesktopZonesSelfTest {
                 outsideItems: [FinderDesktopEntry(name: entry.name, position: [100, 100], finderURL: file.absoluteString)],
                 failures: [], iconMetrics: .baseline)
             do {
-                _ = try store.capture(moved, expectedBaseline: baseline) { throw CancellationError() }
+                _ = try await store.capture(moved, expectedBaseline: baseline) { throw CancellationError() }
                 require(false, "late cancellation cannot replace prior groups")
             } catch is CancellationError {}
             let preserved = try ManagedStateFile.read(url)

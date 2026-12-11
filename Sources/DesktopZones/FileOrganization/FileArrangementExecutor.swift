@@ -208,6 +208,8 @@ final class FileArrangementExecutor {
             }
         }
         try await verifyIdentities(transaction.document.items)
+        try validateContext()
+        try checkedTopology(transaction.document.topology)
         let finderPID = try access.runningPID()
         let snapshot = try await access.read()
         try checkFinder(finderPID)
@@ -305,6 +307,8 @@ final class FileArrangementExecutor {
         }
         guard Set(expectedIdentities.keys) == Set(preview.moves.map(\.name)) else { throw FileOrganizationError.invalidUndoSnapshot }
         try await verifyExpectedIdentities(expectedIdentities)
+        try validateContext()
+        try checkedTopology(topology)
         let items = preview.moves.map {
             FileArrangementUndoItem(
                 name: $0.name,
@@ -429,6 +433,8 @@ final class FileArrangementExecutor {
         }
         try validateContext()
         try await verifyIdentities(document.items)
+        try validateContext()
+        try checkFinder(finderPID)
         let affected = Set(document.items.map(\.name))
         let direct = snapshot.outsideItems.filter { affected.contains($0.name) && $0.isDirectDesktopItem && $0.finderURL != nil }
         guard direct.count == affected.count else {
@@ -706,6 +712,7 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.finder(message: "Finder restarted during verification.", number: nil)
         }
         try await verifyIdentities(items)
+        try checkFinder(finderPID)
         try checkedTopology(topology)
         try authorizeWrite()
         let affected = Set(items.map(\.name))

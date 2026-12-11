@@ -217,7 +217,7 @@ final class FileOrganizationController {
         guard try FinderMembershipService.runningFinderPID() == baseline.finderPID,
               AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID else { return }
-        try persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot) {
+        try await persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot) {
             try self.ensureCurrent(zones)
             guard try FinderMembershipService.runningFinderPID() == baseline.finderPID,
                   AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
@@ -233,7 +233,8 @@ final class FileOrganizationController {
             guard snapshot.supportsGeometryCapture else {
                 throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
             }
-            let expected = try persistentGroups.captureIdentities(snapshot)
+            let expected = try await persistentGroups.captureIdentities(snapshot)
+            try ensureCurrent(zones)
             let count = snapshot.memberships.filter { !$0.zone.isCollapsed }.reduce(0) { $0 + $1.items.count }
             let alert = NSAlert()
             alert.messageText = "Save \(count) current group memberships?"
@@ -246,12 +247,13 @@ final class FileOrganizationController {
             guard latest == snapshot, latest.supportsGeometryCapture else {
                 throw PersistentMembershipError.conflict(["Desktop contents or Finder geometry changed after preview."])
             }
-            try PersistentMembershipStore.verify(expected, identify: persistentGroups.identity(for:))
+            let verifiedIdentities = try await PersistentMembershipStore.readLiveIdentities(names: Array(expected.keys))
+            guard verifiedIdentities == expected else { throw PersistentMembershipError.invalidDocument }
             try ensureCurrent(zones)
             guard FinderDesktopPreferenceEvidence.read() == .compatible else {
                 throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
             }
-            let saved = try persistentGroups.capture(latest, expectedBaseline: baseline, expectedIdentities: expected) {
+            let saved = try await persistentGroups.capture(latest, expectedBaseline: baseline, expectedIdentities: expected) {
                 try self.ensureCurrent(zones)
                 guard FinderDesktopPreferenceEvidence.read() == .compatible else { throw CancellationError() }
             }
@@ -266,8 +268,14 @@ final class FileOrganizationController {
             let groupBaseline = try persistentGroups.captureBaseline()
             guard let groupBaseline else { throw PersistentMembershipError.invalidDocument }
             let document = try PersistentMembershipStore.decodeDocument(groupBaseline)
+            let observedIdentities = try await PersistentMembershipStore.readLiveIdentities(
+                names: observed.allItems.filter(\.isDirectDesktopItem).map(\.name), strict: false)
+            try ensureCurrent(zones)
             let snapshot = try PersistentMembershipStore.retarget(document: document, observed: observed,
-                zones: zones, identify: persistentGroups.identity(for:))
+                zones: zones) { name in
+                    guard let identity = observedIdentities[name] else { throw PersistentMembershipError.unavailable(name) }
+                    return identity
+                }
             let preview = FileArrangementPlanner.plan(snapshot, groupByType: settings.groupByType)
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
             let unavailableCount = document.members.count - preview.moves.count
@@ -288,8 +296,14 @@ final class FileOrganizationController {
             // confirmation. A same-name replacement must not receive the old assignment.
             let latest = try await requireEnabledScanAsync(zones: [])
             try persistentGroups.requireBaseline(groupBaseline)
+            let latestIdentities = try await PersistentMembershipStore.readLiveIdentities(
+                names: latest.allItems.filter(\.isDirectDesktopItem).map(\.name), strict: false)
+            try ensureCurrent(zones)
             let refreshed = try PersistentMembershipStore.retarget(document: document, observed: latest,
-                zones: zones, identify: persistentGroups.identity(for:))
+                zones: zones) { name in
+                    guard let identity = latestIdentities[name] else { throw PersistentMembershipError.unavailable(name) }
+                    return identity
+                }
             let refreshedPreview = FileArrangementPlanner.plan(refreshed, groupByType: settings.groupByType)
             guard refreshedPreview == preview else {
                 throw PersistentMembershipError.conflict(["Desktop contents changed after preview; try again."])
@@ -357,7 +371,10 @@ final class FileOrganizationController {
             }
             let names = Set(validatedNames)
             guard Set(expectedDrop.keys) == names else { throw PersistentMembershipError.invalidDocument }
-            try PersistentMembershipStore.verify(expectedDrop, identify: persistentGroups.identity(for:))
+            guard try await PersistentMembershipStore.readLiveIdentities(names: Array(expectedDrop.keys)) == expectedDrop else {
+                throw PersistentMembershipError.invalidDocument
+            }
+            try ensureCurrent(zones)
             let identities = expectedDrop
             let groupBaseline = try persistentGroups.captureBaseline()
             @MainActor
@@ -474,7 +491,8 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
             }
             let session = try ResizeReflowSession(snapshot: snapshot)
-            let expected = try PersistentMembershipStore.identities(names: session.memberships.flatMap(\.items).map(\.name), identify: persistentGroups.identity(for:))
+            let expected = try await PersistentMembershipStore.readLiveIdentities(names: session.memberships.flatMap(\.items).map(\.name))
+            try ensureCurrent(zones)
             let populatedZones = session.memberships.filter { !$0.items.isEmpty }.count
             let alert = NSAlert()
             alert.messageText = "Resize Zones and reflow \(session.memberCount) icons?"
@@ -487,7 +505,8 @@ final class FileOrganizationController {
             guard latest == snapshot, latest.supportsGeometryCapture else {
                 throw PersistentMembershipError.conflict(["Desktop contents or Finder geometry changed after resize capture preview."])
             }
-            try PersistentMembershipStore.verify(expected, identify: persistentGroups.identity(for:))
+            let verifiedIdentities = try await PersistentMembershipStore.readLiveIdentities(names: Array(expected.keys))
+            guard verifiedIdentities == expected else { throw PersistentMembershipError.invalidDocument }
             try ensureCurrent(zones)
             guard FinderDesktopPreferenceEvidence.read() == .compatible else {
                 throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
@@ -512,7 +531,10 @@ final class FileOrganizationController {
                 guard settings.isEnabled else { throw FileOrganizationError.disabled }
                 guard !executor.hasPendingRecovery else { throw FileOrganizationError.recoveryRequired("Recover or archive the previous operation first.") }
                 try ensureCurrent(zones)
-                try PersistentMembershipStore.verify(reflowIdentities, identify: persistentGroups.identity(for:))
+                guard try await PersistentMembershipStore.readLiveIdentities(names: Array(reflowIdentities.keys)) == reflowIdentities else {
+                    throw PersistentMembershipError.invalidDocument
+                }
+                try ensureCurrent(zones)
                 let observed = try await requireEnabledScanAsync(zones: [])
                 let snapshot = try session.retarget(
                     zones: zones,

@@ -566,7 +566,7 @@ final class LayoutStore {
                 if name == "layout-profiles.json" || name.hasPrefix("layout-profiles.previous-") ||
                     name.hasPrefix("layout.before-") || name.hasPrefix("layout.corrupt-") ||
                     name.hasPrefix("persistent-membership") || name.hasPrefix("file-organization-") ||
-                    name.hasPrefix("native-hide-") || name.hasPrefix(".state-") { return true }
+                    name.hasPrefix("native-hide-") || name.hasPrefix(".state-") || name.hasPrefix(".routine-rotation-") { return true }
             }
         }
         return false
