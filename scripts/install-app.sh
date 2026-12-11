@@ -33,19 +33,32 @@ verify_destination
 stage=$(mktemp -d "$install_root/.desktop-zones-install.XXXXXX")
 staged_app="$stage/Desktop Zones.app"
 backup_dir=""
+previous_id=""
+staged_id=""
+state_helper="$script_dir/install-state.py"
 cleanup() {
     local exit_code=$?
     trap - EXIT
-    if [[ $exit_code -ne 0 && -n "$backup_dir" && -d "$backup_dir/Desktop Zones.app" ]]; then
-        if [[ ! -e "$installed_app" && ! -L "$installed_app" ]] &&
-            mv -h "$backup_dir/Desktop Zones.app" "$installed_app" &&
-            [[ ! -L "$installed_app" && ! -e "$backup_dir/Desktop Zones.app" ]]; then
-            rmdir "$backup_dir" 2>/dev/null || true
+    if [[ $exit_code -ne 0 && -n "$staged_id" ]]; then
+        local backup_app=""
+        if [[ -n "$backup_dir" ]]; then backup_app="$backup_dir/Desktop Zones.app"; fi
+        if python3 "$state_helper" rollback "$installed_app" "$staged_app" "$staged_id" "$backup_app" "$previous_id"; then
+            if [[ -n "$previous_id" ]]; then
+                if codesign --verify --deep --strict "$installed_app"; then
+                    echo "Previous application restored and signature verified." >&2
+                else
+                    echo "Previous bundle restored by identity; its signature requires review." >&2
+                fi
+            fi
         else
-            echo "Rollback retained at: $backup_dir/Desktop Zones.app" >&2
+            echo "Automatic rollback refused; inspect the retained paths before retrying." >&2
         fi
     fi
-    rm -rf -- "$stage"
+    if [[ -n "$backup_dir" ]]; then
+        rmdir "$backup_dir" 2>/dev/null || echo "Rollback retained at: $backup_dir" >&2
+    fi
+    # Never recursively delete a replaced staging path or failed bundle.
+    rmdir "$stage" 2>/dev/null || echo "Staging retained at: $stage" >&2
     exit "$exit_code"
 }
 trap cleanup EXIT
@@ -58,18 +71,16 @@ if pgrep -u "$(id -u)" -x DesktopZones >/dev/null; then
     exit 1
 fi
 verify_destination
+staged_id=$(python3 "$state_helper" identity "$staged_app")
 if [[ -d "$installed_app" ]]; then
+    previous_id=$(python3 "$state_helper" identity "$installed_app")
     backup_dir=$(mktemp -d "$install_root/.desktop-zones-rollback.XXXXXX")
-    previous_id=$(/usr/bin/stat -f '%d:%i' "$installed_app")
-    mv -h "$installed_app" "$backup_dir/Desktop Zones.app"
-    [[ ! -L "$backup_dir/Desktop Zones.app" && "$(/usr/bin/stat -f '%d:%i' "$backup_dir/Desktop Zones.app")" == "$previous_id" ]]
+    python3 "$state_helper" move "$installed_app" "$backup_dir/Desktop Zones.app" "$previous_id"
 fi
-staged_id=$(/usr/bin/stat -f '%d:%i' "$staged_app")
-[[ ! -e "$installed_app" && ! -L "$installed_app" ]]
-mv -h "$staged_app" "$installed_app"
-[[ ! -L "$installed_app" && "$(/usr/bin/stat -f '%d:%i' "$installed_app")" == "$staged_id" ]]
+python3 "$state_helper" move "$staged_app" "$installed_app" "$staged_id"
 verify_destination
 codesign --verify --deep --strict "$installed_app"
+[[ "$(python3 "$state_helper" identity "$installed_app")" == "$staged_id" ]]
 if [[ -n "$backup_dir" ]]; then
     echo "Rollback: $backup_dir/Desktop Zones.app" >&2
 fi
