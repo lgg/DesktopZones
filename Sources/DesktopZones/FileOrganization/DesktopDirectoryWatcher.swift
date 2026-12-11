@@ -98,6 +98,7 @@ final class DesktopDirectoryWatcher {
     private(set) var isStarting = false
     private var observationRunning = false
     private var observationRequested = false
+    private var needsRebaseline = false
     private var deliveryGeneration: Int?
     private nonisolated static let observationQueue = DispatchQueue(label: "com.steven.DesktopZones.directory", qos: .utility)
 
@@ -110,7 +111,7 @@ final class DesktopDirectoryWatcher {
     }
 
     var stamp: Stamp? {
-        guard running, baseline != nil else { return nil }
+        guard running, !isStarting, !needsRebaseline, baseline != nil else { return nil }
         return Stamp(generation: generation, revision: entryRevision,
             authorizationGeneration: debounceGeneration)
     }
@@ -137,7 +138,9 @@ final class DesktopDirectoryWatcher {
             // Final authorization must be synchronous, but must not enumerate
             // thousands of directory entries. A changed root version vetoes
             // the operation until a new full background observation completes.
-            return try DesktopDirectoryEntries.currentVersion(at: watchedURL) == baseline.version
+            let current = try DesktopDirectoryEntries.currentVersion(at: watchedURL)
+            guard current.root == baseline.root else { invalidate(); return false }
+            return current == baseline.version
         } catch { invalidate(); return false }
     }
 
@@ -273,6 +276,7 @@ final class DesktopDirectoryWatcher {
         observationRunning = true
         let token = generation
         let authorization = debounceGeneration
+        let rebaseline = needsRebaseline
         let root = baseline.root
         Task { @MainActor [weak self] in
             let result = await Self.readAsync(requestedURL: requestedURL, watchedURL: watchedURL, root: root)
@@ -291,6 +295,10 @@ final class DesktopDirectoryWatcher {
                 self.baseline = current
                 if changed { self.entryRevision &+= 1 }
                 guard authorization == self.debounceGeneration else { return }
+                if rebaseline {
+                    self.needsRebaseline = false
+                    return
+                }
                 if changed {
                     self.deliveryGeneration = nil
                     guard self.canSchedule?() != false else { self.cancelPending(); return }
@@ -322,20 +330,28 @@ final class DesktopDirectoryWatcher {
     }
 
     func cancelPending() {
-        observationRequested = false
+        let hadWork = observationRunning || observationRequested || pending != nil || deliveryGeneration != nil
         deliveryGeneration = nil
         debounceGeneration += 1
         pending?.cancel()
         pending = nil
+        if running, !isStarting, baseline != nil, hadWork {
+            needsRebaseline = true
+            observationRequested = true
+            scheduleObservation()
+        } else {
+            observationRequested = false
+        }
     }
 
     func stop() {
         isStarting = false
         observationRequested = false
         generation += 1
-        cancelPending()
         source?.cancel()
         source = nil
+        needsRebaseline = false
+        cancelPending()
         requestedURL = nil
         watchedURL = nil
         baseline = nil

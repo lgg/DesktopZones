@@ -714,9 +714,9 @@ final class FileArrangementExecutor {
         let request = FinderWriteRequest(action: action, items: items, expectedURLs: before.urls,
             metrics: before.metrics, topology: topology, finderPID: finderPID,
             journalDigest: PendingFinderTransaction.digest(try pendingBaseline()))
-        // The helper compiles before requesting one-time authorization. The
-        // same journal, layout, identities and Finder state are checked at
-        // dispatch and again inside the helper before its first AppleEvent.
+        // The parent checks the current layout and authorization immediately
+        // before granting the permit. The child independently checks the journal,
+        // topology, identities and Finder state before its first AppleEvent.
         let response = try await FinderWorker.run(.write(request)) {
             try authorizeWrite()
             try self.checkedTopology(topology)

@@ -1661,6 +1661,8 @@ enum DesktopZonesSelfTest {
             defer { watcher.stop() }
             guard let stamp = watcher.stamp else { require(false, "watcher stamp available"); return }
             require(watcher.matches(stamp), "unchanged directory matches triggering stamp")
+            let fullMatch = await watcher.matchesFull(stamp)
+            require(fullMatch, "full background observation matches initial stamp")
             let startedWatch2 = await watcher.start(url: link)
             require(startedWatch2, "idempotent start for unchanged watched path")
             let startedWatch3 = await watcher.start(url: secondDirectory)
@@ -1673,6 +1675,8 @@ enum DesktopZonesSelfTest {
                 "cancellation does not stop the watcher or change its entry baseline")
             try Data("new".utf8).write(to: firstDirectory.appendingPathComponent("new.txt"))
             require(!watcher.matches(renewed), "new directory entry invalidates old authorization before event delivery")
+            let staleFullMatch = await watcher.matchesFull(renewed)
+            require(!staleFullMatch, "background verification rejects changed directory")
             watcher.stop()
             let startedWatch4 = await watcher.start(url: link)
             require(startedWatch4, "restart watcher")

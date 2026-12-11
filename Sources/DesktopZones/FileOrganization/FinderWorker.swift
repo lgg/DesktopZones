@@ -141,12 +141,26 @@ enum FinderWorker {
                 guard !cancelled else { throw CancellationError() }
                 try authorize()
                 guard !cancelled, session.process.isRunning else { throw CancellationError() }
+            } catch {
+                let denial = error
+                // Close the authorization channel without sending a permit.
+                // The worker must exit without publishing any result.
+                try session.permit.close()
+                let ended = await awaitExit(session, timeout: 2)
+                guard case .exited = ended,
+                      session.process.terminationReason == .exit, session.process.terminationStatus == 2,
+                      !ManagedStateFile.existsOrUncertain(session.directory.appendingPathComponent("result.json")) else {
+                    throw FileOrganizationError.finder(message: "Denied Finder worker did not prove a clean pre-dispatch exit.", number: nil)
+                }
+                throw denial
+            }
+            do {
                 try session.permit.write(contentsOf: permitByte)
                 try session.permit.close()
             } catch {
                 if session.process.isRunning { session.process.terminate() }
                 _ = await awaitExit(session, timeout: 1)
-                throw error
+                throw FileOrganizationError.finder(message: "Finder worker authorization channel failed; outcome must be verified.", number: nil)
             }
         } else {
             // No authorization is sent if compilation, worker startup or the
@@ -278,6 +292,13 @@ enum FinderWorker {
             }
             let request = try JSONDecoder().decode(Request.self, from: bytes)
             guard request.parent > 1, request.parent == getppid(), Thread.isMainThread else { return 2 }
+            let parent = request.parent
+            let parentMonitor = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit,
+                queue: DispatchQueue.global(qos: .userInitiated))
+            parentMonitor.setEventHandler { Darwin._exit(3) }
+            parentMonitor.resume()
+            defer { parentMonitor.cancel() }
+            guard getppid() == parent else { return 2 }
             let script: NSAppleScript?
             if case let .write(write) = request.operation {
                 try write.validate()
@@ -307,10 +328,12 @@ enum FinderWorker {
                 response = .snapshot(snapshot)
             case let .write(write):
                 try write.validate()
+                guard getppid() == parent else { return 2 }
                 var errorInfo: NSDictionary?
                 guard let descriptor = script?.executeAndReturnError(&errorInfo), errorInfo == nil else {
                     throw scriptError(errorInfo, fallback: "Finder coordinate write failed.")
                 }
+                guard getppid() == parent else { return 2 }
                 try write.validate()
                 response = .positions(try FileArrangementExecutor.decode(descriptor))
             }
