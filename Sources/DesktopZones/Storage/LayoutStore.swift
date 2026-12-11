@@ -71,15 +71,45 @@ enum ManagedStateFile {
     /// Publish a complete new journal without replacing an existing entry.
     /// The temporary file is in the same directory; no coordinate writes occur
     /// until the link succeeds.
-    static func createExclusive(_ bytes: Data, at url: URL) throws {
+    struct PreparedExclusive: Sendable {
+        fileprivate let staged: URL
+        fileprivate let destination: URL
+        let bytes: Data
+    }
+
+    static func prepareExclusive(_ bytes: Data, at url: URL) throws -> PreparedExclusive {
         guard url.isFileURL, bytes.count <= maximumBytes else { throw CocoaError(.fileWriteUnknown) }
         let temp = try stage(bytes, beside: url)
-        defer { try? FileManager.default.removeItem(at: temp) }
-        guard link(temp.path, url.path) == 0 else {
+        return PreparedExclusive(staged: temp, destination: url, bytes: bytes)
+    }
+
+    static func publishExclusive(_ prepared: PreparedExclusive) throws {
+        guard link(prepared.staged.path, prepared.destination.path) == 0 else {
             let code = errno
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
-        guard try read(url) == bytes else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    static func verifyExclusive(_ prepared: PreparedExclusive) throws {
+        guard try read(prepared.destination) == prepared.bytes else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    static func discardPrepared(_ prepared: PreparedExclusive) {
+        do { try FileManager.default.removeItem(at: prepared.staged) }
+        catch {
+            if existsOrUncertain(prepared.staged) {
+                NSLog("Desktop Zones retained a staging file after cleanup failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    static func createExclusive(_ bytes: Data, at url: URL) throws {
+        let prepared = try prepareExclusive(bytes, at: url)
+        defer { discardPrepared(prepared) }
+        try publishExclusive(prepared)
+        try verifyExclusive(prepared)
     }
 
     /// Move an exact app-owned endpoint to a fresh sibling archive. The
@@ -550,14 +580,11 @@ final class LayoutStore {
     private func save() {
         guard !writesBlocked else { return }
         do {
-            let directory = storageURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true
-            )
             let data = try encodedLayout(zones)
             try verifyDiskBaseline()
             if data != lastSavedData {
+                try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true)
                 try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
                 lastSavedData = data
             }
@@ -591,13 +618,17 @@ final class LayoutStore {
     /// Flush the debounced edit, then require exact persisted bytes.
     func confirmPersistedLayout() -> Bool {
         guard !writesBlocked else { return false }
-        flushSave()
-        guard lastPersistenceError == nil, !writesBlocked else { return false }
         do {
             let encoded = try encodedLayout(zones)
-            guard encoded == lastSavedData else { return false }
-            try verifyDiskBaseline()
-            return true
+            if encoded == lastSavedData {
+                discardScheduledSave()
+                try verifyDiskBaseline()
+                lastPersistenceError = nil
+                return true
+            }
+            flushSave()
+            // save() verifies the replacement bytes before reporting success.
+            return lastPersistenceError == nil && !writesBlocked && lastSavedData == encoded
         } catch { return false }
     }
 

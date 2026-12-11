@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Dispatch
 
 struct FileArrangementUndoItem: Codable, Equatable, Sendable {
     let name: String
@@ -133,22 +134,80 @@ final class FileArrangementExecutor {
         }
     }
 
-    private func writePending(_ transaction: PendingFinderTransaction) throws -> Data {
-        guard transaction.isValid else { throw FileOrganizationError.invalidUndoSnapshot }
-        let directory = pendingURL.deletingLastPathComponent()
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        try RoutineBackupStore.requireAvailable(directory: directory,
-            prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
-        if transaction.action == "UNDO" {
-            try RoutineBackupStore.requireAvailable(directory: directory,
-                prefix: "file-organization-undo.completed-", validate: RoutineBackupStore.validateUndo)
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    private nonisolated static let journalQueue = DispatchQueue(label: "com.steven.DesktopZones.journal", qos: .userInitiated)
+
+    private func writePending(_ transaction: PendingFinderTransaction,
+                              authorize: @MainActor () throws -> Void) async throws -> Data {
+        try Task.checkCancellation()
         try requireNoPendingRecovery()
-        let bytes = try encoder.encode(transaction)
-        try ManagedStateFile.createExclusive(bytes, at: pendingURL)
-        return bytes
+        let destination = pendingURL
+        let manager = fileManager
+        let prepared: ManagedStateFile.PreparedExclusive = try await withCheckedThrowingContinuation { continuation in
+            Self.journalQueue.async {
+                continuation.resume(with: Result {
+                    guard transaction.isValid else { throw FileOrganizationError.invalidUndoSnapshot }
+                    let directory = destination.deletingLastPathComponent()
+                    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+                    try RoutineBackupStore.requireAvailable(directory: directory,
+                        prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
+                    if transaction.action == "UNDO" {
+                        try RoutineBackupStore.requireAvailable(directory: directory,
+                            prefix: "file-organization-undo.completed-", validate: RoutineBackupStore.validateUndo)
+                    }
+                    if let change = transaction.document.groupChange, change.before == nil || change.after == nil {
+                        try RoutineBackupStore.requireAvailable(directory: directory,
+                            prefix: "persistent-membership.restored-absence-") {
+                                _ = try PersistentMembershipStore.decodeDocument($0)
+                            }
+                    }
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    return try ManagedStateFile.prepareExclusive(encoder.encode(transaction), at: destination)
+                })
+            }
+        }
+        do {
+            // Staging is reversible; publish only after the current main-actor
+            // authorization and exact transaction endpoints have been checked.
+            try Task.checkCancellation()
+            try authorize()
+            try requireNoPendingRecovery()
+            try ManagedStateFile.publishExclusive(prepared)
+        } catch {
+            await Self.discardStagedJournal(prepared)
+            throw error
+        }
+        do {
+            try await Self.verifyStagedJournal(prepared)
+            try Task.checkCancellation()
+            try authorize()
+            return prepared.bytes
+        } catch {
+            // Publication succeeded. Even a canceled verification leaves an
+            // active journal which must not be silently removed or overwritten.
+            throw FileOrganizationError.recoveryRequired(error.localizedDescription)
+        }
+    }
+
+    private nonisolated static func discardStagedJournal(_ prepared: ManagedStateFile.PreparedExclusive) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            journalQueue.async {
+                ManagedStateFile.discardPrepared(prepared)
+                continuation.resume()
+            }
+        }
+    }
+
+    private nonisolated static func verifyStagedJournal(_ prepared: ManagedStateFile.PreparedExclusive) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            journalQueue.async {
+                let result = Result<Void, Error> {
+                    defer { ManagedStateFile.discardPrepared(prepared) }
+                    try ManagedStateFile.verifyExclusive(prepared)
+                }
+                continuation.resume(with: result)
+            }
+        }
     }
 
     func pendingBaseline() throws -> Data {
@@ -378,7 +437,13 @@ final class FileArrangementExecutor {
         try validateContext()
         try requireUndoBytes(expectedUndoBytes)
         if let groupChange { try groupStore.requireTransitionSource(groupChange) }
-        let journal = try writePending(transaction)
+        let journal = try await writePending(transaction) {
+            try validateContext()
+            try self.checkFinder(finderPID)
+            try self.checkedTopology(topology)
+            try self.requireUndoBytes(expectedUndoBytes)
+            if let groupChange { try self.groupStore.requireTransitionSource(groupChange) }
+        }
         do {
             try requireUndoBytes(expectedUndoBytes)
             let result = try await execute(items: items, action: "ARRANGE", topology: topology, expectedMetrics: document.iconMetrics, finderPID: finderPID) {
@@ -482,7 +547,13 @@ final class FileArrangementExecutor {
             previousUndo: document, previousUndoBytes: baselineBytes)
         try requireUndoBytes(baselineBytes)
         if let change = pending.groupChange { try groupStore.requireTransitionSource(change) }
-        let journal = try writePending(transaction)
+        let journal = try await writePending(transaction) {
+            try validateContext()
+            try self.checkFinder(finderPID)
+            try self.checkedTopology(baseline)
+            try self.requireUndoBytes(baselineBytes)
+            if let change = pending.groupChange { try self.groupStore.requireTransitionSource(change) }
+        }
         do {
             try requireUndoBytes(baselineBytes)
             let result = try await execute(items: reversed, action: "UNDO", topology: pending.topology, expectedMetrics: pending.iconMetrics, finderPID: finderPID) {

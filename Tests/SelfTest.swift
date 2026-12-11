@@ -1466,7 +1466,15 @@ enum DesktopZonesSelfTest {
         try withTemporaryLayout { url in
             let first = Data("first".utf8)
             let second = Data("second".utf8)
+            let staged = try ManagedStateFile.prepareExclusive(first, at: url)
+            require(!ManagedStateFile.existsOrUncertain(url), "preparing journal does not publish active state")
+            ManagedStateFile.discardPrepared(staged)
+            require(!ManagedStateFile.existsOrUncertain(url), "canceled preparation leaves no active journal")
+            let competing = try ManagedStateFile.prepareExclusive(second, at: url)
+            defer { ManagedStateFile.discardPrepared(competing) }
             try ManagedStateFile.createExclusive(first, at: url)
+            do { try ManagedStateFile.publishExclusive(competing); require(false, "staged journal cannot clobber competing publication") }
+            catch {}
             do { try ManagedStateFile.createExclusive(second, at: url); require(false, "exclusive state creation refuses replacement") }
             catch {}
             let original = try ManagedStateFile.read(url)
