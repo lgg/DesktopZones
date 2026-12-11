@@ -3307,6 +3307,51 @@ enum DesktopZonesSelfTest {
                 let unchanged = try ManagedStateFile.read(target)
                 require(unchanged == Data([77]), "rotation preserves the symlink destination")
             }
+            let hardlinked = directory.appendingPathComponent("hardlink-slot-0.json")
+            try FileManager.default.linkItem(at: target, to: hardlinked)
+            do {
+                _ = try RoutineBackupStore.save(Data([88]), directory: directory, prefix: "hardlink-", validate: validate)
+                require(false, "rotation must refuse a hard-linked slot")
+            } catch {
+                let unchanged = try ManagedStateFile.read(target)
+                require(unchanged == Data([77]), "rotation preserves the hard-link destination")
+            }
+
+            // Fill every slot, then replace the oldest with an independently
+            // created file containing identical bytes during validation.
+            let racePrefix = "race-"
+            for index in 0..<RoutineBackupStore.slotCount {
+                _ = try RoutineBackupStore.save(Data([UInt8(index + 1)]), directory: directory,
+                    prefix: racePrefix, validate: validate)
+            }
+            let oldest = directory.appendingPathComponent(racePrefix + "slot-0.json")
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+                ofItemAtPath: oldest.path)
+            let independent = directory.appendingPathComponent("independent.json")
+            try ManagedStateFile.createExclusive(Data([1]), at: independent)
+            var replaced = false
+            let saved = try RoutineBackupStore.save(Data([100]), directory: directory, prefix: racePrefix) { bytes in
+                try validate(bytes)
+                if bytes == Data([1]), !replaced {
+                    replaced = true
+                    try FileManager.default.removeItem(at: oldest)
+                    try FileManager.default.moveItem(at: independent, to: oldest)
+                }
+            }
+            require(replaced && saved != oldest, "rotation rejects changed slot identity even with identical bytes")
+            let independentBytes = try ManagedStateFile.read(oldest)
+            require(independentBytes == Data([1]), "independently replaced backup remains untouched")
+
+            let activeLink = directory.appendingPathComponent("active-hardlink.json")
+            try FileManager.default.linkItem(at: target, to: activeLink)
+            do {
+                try RoutineBackupStore.archive(activeLink, expected: Data([77]), prefix: "archive-link-", validate: validate)
+                require(false, "archive refuses multiply linked active state")
+            } catch {
+                require(ManagedStateFile.existsOrUncertain(activeLink), "active alias retained on rejection")
+                require(!ManagedStateFile.existsOrUncertain(directory.appendingPathComponent("archive-link-slot-0.json")),
+                    "rejected active alias creates no routine archive")
+            }
         }
     }
 

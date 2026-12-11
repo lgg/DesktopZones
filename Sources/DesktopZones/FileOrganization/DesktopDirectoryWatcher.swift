@@ -237,9 +237,12 @@ final class DesktopDirectoryWatcher {
         if source != nil {
             guard requestedURL == requested, let watchedURL, let baseline else { return false }
             let token = generation
+            let authorization = debounceGeneration
             let result = await Self.readAsync(requestedURL: requested, watchedURL: watchedURL, root: baseline.root)
             guard generation == token, running else { return false }
-            if case .success = result { return true }
+            if case .success = result {
+                return authorization == debounceGeneration && !Task.isCancelled
+            }
             invalidate()
             return false
         }

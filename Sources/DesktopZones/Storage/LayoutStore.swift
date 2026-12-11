@@ -254,29 +254,63 @@ enum RoutineBackupStore {
     private struct Slot {
         let url: URL
         let expected: Data?
+        let identity: ManagedStateFile.StagedIdentity?
+    }
+
+    private static func identity(at url: URL) throws -> ManagedStateFile.StagedIdentity? {
+        var info = stat()
+        if lstat(url.path, &info) != 0 {
+            guard errno == ENOENT else { throw CocoaError(.fileReadNoPermission) }
+            return nil
+        }
+        guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              info.st_uid == geteuid(), info.st_nlink == 1 else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        return ManagedStateFile.StagedIdentity(info)
+    }
+
+    private static func requireCurrent(_ slot: Slot) throws {
+        guard try identity(at: slot.url) == slot.identity,
+              try ManagedStateFile.read(slot.url) == slot.expected,
+              try identity(at: slot.url) == slot.identity else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    private static func requireMoved(_ slot: Slot, to destination: URL) throws -> Slot {
+        guard let original = slot.identity, let moved = try identity(at: destination),
+              original.device == moved.device, original.inode == moved.inode,
+              original.size == moved.size, original.mode == moved.mode,
+              original.owner == moved.owner, original.links == moved.links,
+              original.modifiedSeconds == moved.modifiedSeconds,
+              original.modifiedNanoseconds == moved.modifiedNanoseconds else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let result = Slot(url: destination, expected: slot.expected, identity: moved)
+        try requireCurrent(result)
+        return result
     }
 
     private static func select(directory: URL, prefix: String, validate: (Data) throws -> Void) throws -> Slot {
         guard directory.isFileURL, !prefix.isEmpty, !prefix.contains("/") else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        var candidates: [(url: URL, seconds: Int64, nanos: Int64)] = []
+        var candidates: [(url: URL, identity: ManagedStateFile.StagedIdentity)] = []
         for index in 0..<slotCount {
             let url = directory.appendingPathComponent("\(prefix)slot-\(index).json")
-            var info = stat()
-            if lstat(url.path, &info) != 0 {
-                guard errno == ENOENT else { throw CocoaError(.fileReadNoPermission) }
-                return Slot(url: url, expected: nil)
+            guard let current = try identity(at: url) else {
+                return Slot(url: url, expected: nil, identity: nil)
             }
-            guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-                  info.st_uid == geteuid(), info.st_nlink == 1 else {
-                throw CocoaError(.fileWriteNoPermission)
-            }
-            candidates.append((url, Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec)))
+            candidates.append((url, current))
         }
         candidates.sort {
-            if $0.seconds != $1.seconds { return $0.seconds < $1.seconds }
-            if $0.nanos != $1.nanos { return $0.nanos < $1.nanos }
+            if $0.identity.modifiedSeconds != $1.identity.modifiedSeconds {
+                return $0.identity.modifiedSeconds < $1.identity.modifiedSeconds
+            }
+            if $0.identity.modifiedNanoseconds != $1.identity.modifiedNanoseconds {
+                return $0.identity.modifiedNanoseconds < $1.identity.modifiedNanoseconds
+            }
             return $0.url.lastPathComponent < $1.url.lastPathComponent
         }
         for candidate in candidates {
@@ -285,7 +319,9 @@ enum RoutineBackupStore {
                     throw CocoaError(.fileReadUnknown)
                 }
                 try validate(bytes)
-                return Slot(url: candidate.url, expected: bytes)
+                let slot = Slot(url: candidate.url, expected: bytes, identity: candidate.identity)
+                try requireCurrent(slot)
+                return slot
             } catch {
                 NSLog("Desktop Zones retained an invalid backup slot %@: %@", candidate.url.lastPathComponent, error.localizedDescription)
             }
@@ -294,7 +330,8 @@ enum RoutineBackupStore {
     }
 
     static func requireAvailable(directory: URL, prefix: String, validate: (Data) throws -> Void) throws {
-        _ = try select(directory: directory, prefix: prefix, validate: validate)
+        let slot = try select(directory: directory, prefix: prefix, validate: validate)
+        try requireCurrent(slot)
     }
 
     @discardableResult
@@ -302,34 +339,50 @@ enum RoutineBackupStore {
                      validate: (Data) throws -> Void) throws -> URL {
         try validate(bytes)
         let slot = try select(directory: directory, prefix: prefix, validate: validate)
-        try ManagedStateFile.replace(bytes, at: slot.url, expected: slot.expected)
+        let prepared = try ManagedStateFile.prepareExclusive(bytes, at: slot.url)
+        defer { ManagedStateFile.discardPrepared(prepared) }
+        try requireCurrent(slot)
+        try ManagedStateFile.publishReplacement(prepared, expected: slot.expected)
+        try ManagedStateFile.verifyExclusive(prepared)
         return slot.url
     }
 
     static func archive(_ source: URL, expected: Data, prefix: String,
                         validate: (Data) throws -> Void) throws {
+        guard let sourceIdentity = try identity(at: source) else { throw CocoaError(.fileReadUnknown) }
+        let active = Slot(url: source, expected: expected, identity: sourceIdentity)
         try validate(expected)
+        try requireCurrent(active)
         let directory = source.deletingLastPathComponent()
         let slot = try select(directory: directory, prefix: prefix, validate: validate)
-        var displaced: URL?
+        guard slot.url.standardizedFileURL != source.standardizedFileURL else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        var displaced: Slot?
         if let old = slot.expected {
             let temporary = directory.appendingPathComponent(".routine-rotation-\(UUID().uuidString).tmp")
+            try requireCurrent(slot)
             try ManagedStateFile.archive(slot.url, to: temporary, expected: old)
-            displaced = temporary
+            displaced = try requireMoved(slot, to: temporary)
         }
         do {
+            try requireCurrent(active)
             try ManagedStateFile.archive(source, to: slot.url, expected: expected)
+            _ = try requireMoved(active, to: slot.url)
         } catch {
-            if let displaced, let old = slot.expected, !ManagedStateFile.existsOrUncertain(slot.url) {
-                do { try ManagedStateFile.archive(displaced, to: slot.url, expected: old) }
-                catch { NSLog("Desktop Zones retained displaced backup after failed archive: %@", error.localizedDescription) }
+            if let displaced, let old = displaced.expected, !ManagedStateFile.existsOrUncertain(slot.url) {
+                do {
+                    try requireCurrent(displaced)
+                    try ManagedStateFile.archive(displaced.url, to: slot.url, expected: old)
+                    _ = try requireMoved(displaced, to: slot.url)
+                } catch { NSLog("Desktop Zones retained displaced backup after failed archive: %@", error.localizedDescription) }
             }
             throw error
         }
-        if let displaced, let old = slot.expected {
+        if let displaced {
             do {
-                guard try ManagedStateFile.read(displaced) == old else { throw CocoaError(.fileWriteUnknown) }
-                guard Darwin.unlink(displaced.path) == 0 else {
+                try requireCurrent(displaced)
+                guard Darwin.unlink(displaced.url.path) == 0 else {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
             } catch {
