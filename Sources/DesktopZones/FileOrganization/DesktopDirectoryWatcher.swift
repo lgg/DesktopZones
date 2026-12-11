@@ -64,17 +64,23 @@ struct DesktopDirectoryEntries: Equatable, Sendable {
         guard lstat(url.path, &before) == 0, signature(before) == expectedRoot else {
             throw CocoaError(.fileReadUnknown)
         }
-        let children = try FileManager.default.contentsOfDirectory(at: url,
-            includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        guard children.count <= 4096 else { throw CocoaError(.fileReadTooLarge) }
+        var enumerationError: Error?
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants],
+            errorHandler: { _, error in enumerationError = error; return false }) else {
+            throw CocoaError(.fileReadUnknown)
+        }
         var entries: [String: Entry] = [:]
-        for child in children {
+        while let next = enumerator.nextObject() {
+            guard entries.count < 4096 else { throw CocoaError(.fileReadTooLarge) }
+            guard let child = next as? URL else { throw CocoaError(.fileReadUnknown) }
             var info = stat()
             guard lstat(child.path, &info) == 0,
                   entries.updateValue(signature(info), forKey: child.lastPathComponent) == nil else {
                 throw CocoaError(.fileReadUnknown)
             }
         }
+        if let enumerationError { throw enumerationError }
         var after = stat()
         guard lstat(url.path, &after) == 0, signature(after) == expectedRoot,
               before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
@@ -96,6 +102,8 @@ final class DesktopDirectoryWatcher {
     private var baseline: DesktopDirectoryEntries?
     private var entryRevision: UInt64 = 0
     private(set) var isStarting = false
+    private var preparationRunning = false
+    private var verificationRunning = false
     private var observationRunning = false
     private var observationRequested = false
     private var needsRebaseline = false
@@ -145,7 +153,9 @@ final class DesktopDirectoryWatcher {
     }
 
     func matchesFull(_ expected: Stamp) async -> Bool {
-        guard stamp == expected, let requestedURL, let watchedURL, let baseline else { return false }
+        guard !verificationRunning, stamp == expected, let requestedURL, let watchedURL, let baseline else { return false }
+        verificationRunning = true
+        defer { verificationRunning = false }
         let result = await Self.readAsync(requestedURL: requestedURL, watchedURL: watchedURL, root: baseline.root)
         guard stamp == expected, !Task.isCancelled else { return false }
         switch result {
@@ -201,7 +211,9 @@ final class DesktopDirectoryWatcher {
 
     @discardableResult
     func start(url: URL) async -> Bool {
-        guard url.isFileURL, !isStarting else { return false }
+        guard url.isFileURL, !isStarting, !preparationRunning else { return false }
+        preparationRunning = true
+        defer { preparationRunning = false }
         let requested = url.standardizedFileURL
         if source != nil {
             guard requestedURL == requested, let watchedURL, let baseline else { return false }

@@ -374,9 +374,11 @@ final class PersistentMembershipStore {
         guard try await captureIdentities(snapshot) == captured else {
             throw PersistentMembershipError.conflict(["Desktop identities changed during group capture."])
         }
-        try validateContext()
         try requireBaseline(expectedBaseline)
-        if expectedBaseline != nil, Set(previous.members) == Set(document.members) { return document.members.count }
+        if expectedBaseline != nil, Set(previous.members) == Set(document.members) {
+            try validateContext()
+            return document.members.count
+        }
         try write(document, replacing: expectedBaseline, backup: true, validateContext: validateContext)
         return document.members.count
     }

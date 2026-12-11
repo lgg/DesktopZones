@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let desktopWatcher = DesktopDirectoryWatcher()
     private let dragObserver = DesktopDragObserver()
     private var autoSortError: String?
+    private var autoOrganizationStartGeneration: UInt64 = 0
     private var dropQueued = false
     private var dropGeneration: UInt64 = 0
     private var deferredDrop: (@MainActor () -> Void)?
@@ -855,6 +856,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopWatcher.cancelPending()
         dragObserver.cancelPending()
         if invalidateOperation {
+            autoOrganizationStartGeneration &+= 1
             FinderWorker.cancelActiveWrite()
             dropGeneration &+= 1
             dropQueued = false
@@ -936,6 +938,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func toggleAutoOrganization() {
         defer { reconsiderAutomaticProfile() }
         if desktopWatcher.running || desktopWatcher.isStarting {
+            autoOrganizationStartGeneration &+= 1
             desktopWatcher.stop()
             // Stopping the watcher revokes automatic work only. An explicit
             // Arrange, Undo or recovery may be draining its own transaction.
@@ -961,9 +964,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               fileOrganizationController?.hasPendingRecovery == false,
               NSScreen.screens.count == 1, currentOrganizationZones() == zones else { return }
         autoSortError = nil
+        autoOrganizationStartGeneration &+= 1
+        let startGeneration = autoOrganizationStartGeneration
         Task { @MainActor [weak self] in
-            guard let self, self.manualConsentIsCurrent(generation) else { return }
+            guard let self, self.autoOrganizationStartGeneration == startGeneration,
+                  self.manualConsentIsCurrent(generation) else { return }
             let started = await self.desktopWatcher.start(url: directory)
+            guard self.autoOrganizationStartGeneration == startGeneration else {
+                self.refreshMenuState()
+                return
+            }
             guard self.manualConsentIsCurrent(generation), self.currentOrganizationZones() == zones else {
                 if started { self.desktopWatcher.stop() }
                 self.refreshMenuState()
@@ -980,7 +990,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var canScheduleAutoOrganization: Bool {
-        desktopWatcher.running && canStartManualCommand && !dragObserver.isTracking &&
+        desktopWatcher.running && !desktopWatcher.isStarting && canStartManualCommand && !dragObserver.isTracking &&
             overlayCoordinator?.panelsHidden == false && NSEvent.pressedMouseButtons == 0 &&
             fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
             fileOrganizationController?.hasPendingRecovery == false &&

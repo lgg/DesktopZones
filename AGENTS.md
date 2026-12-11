@@ -16,3 +16,9 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Preserve transaction authorization, journaling, cancellation and generation checks through refactors. Never silently swallow operational errors, loosen invariants, skip tests, reduce assertions or add `continue-on-error` to obtain green CI.
 - Use bounded resource budgets and event-driven work; avoid repeated queries, unbounded queues, unlimited retries and unbounded retention. A timeout is not proof that an external mutation was cancelled.
 - Before a release, review the changed code and comments, exercise negative paths, run the full automated suite and report actual coverage and native validation separately. Do not equate compile success with runtime correctness or claim all bugs fixed without evidence.
+
+## Current audit cadence (owner instruction, 2026-12-11)
+
+- Continue implementation and repeated whole-source comment/reliability audits before running CI or producing packages. The current review cycle is explicitly CI-paused. Do not trigger or rerun hosted builds, dispatch release jobs, push a release marker, or change the workflow/version in a way that starts a build until the owner explicitly requests the final verification. Keep every existing assertion and strict Swift compiler check intact.
+- The owner authorized code-only consolidation into the default branch `main` during this cycle. Use a separate working branch and a compare-and-swap fast-forward after reviewing its diff. Do not represent an unbuilt revision as a verified release; the next audit must review the exact merged SHA.
+- Recheck authorization generations after every suspension. Test denied and canceled operations by observing state, not just error type. Avoid shared non-Sendable contexts, and do not suppress Swift isolation diagnostics as a shortcut.
