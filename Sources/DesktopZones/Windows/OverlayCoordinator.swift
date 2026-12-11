@@ -36,6 +36,7 @@ final class OverlayCoordinator {
     private var collapsedWindows: [String: DesktopOverlayWindow] = [:]
     private var dropWindows: [String: DesktopOverlayWindow] = [:]
     private var lockedDropTargets = false
+    private(set) var presentationBudgetExceeded = false
     private(set) var mode: LayoutMode = .locked
     private(set) var panelsHidden = false
     private var desktopCovered = false
@@ -280,6 +281,7 @@ final class OverlayCoordinator {
 
     private func currentCropKey() -> [CropKey] {
         guard mode == .locked, sessionVisible, !panelsHidden, !desktopCovered,
+              !presentationBudgetExceeded,
               GlassRenderer.resolved(saved: appearance.renderer) == .wallpaperGlass else { return [] }
         return displays.keys.sorted().compactMap { id in
             guard let state = displays[id], state.wallpaper != nil else { return nil }
@@ -481,9 +483,39 @@ final class OverlayCoordinator {
         alert.runModal()
     }
 
+    private func fitsLockedPresentationBudget() -> Bool {
+        var budget = OverlayWindowBudget()
+        var zoneCount = 0
+        var maxScale: CGFloat = 1
+        for id in displays.keys.sorted() {
+            guard let state = displays[id] else { continue }
+            maxScale = max(maxScale, state.backingScale)
+            guard budget.reserve(size: state.frame.size, scale: state.backingScale) else { return false }
+            for zone in store.zones(on: id) {
+                zoneCount += 1
+                let padding = Self.lockedShadowInset * 2
+                // Even a collapsed zone can fall back to a normal locked window.
+                guard budget.reserve(size: CGSize(width: zone.width + padding, height: zone.height + padding),
+                                     scale: state.backingScale) else { return false }
+            }
+        }
+        // Reserve the worst-case drop strips irrespective of the current toggle;
+        // the presentation must not oscillate when the menu disables drops.
+        for _ in 0..<min(zoneCount, 64) {
+            guard budget.reserve(size: CGSize(width: 160, height: 24), scale: maxScale) else { return false }
+        }
+        return true
+    }
+
     private func render() {
         let renderer = GlassRenderer.resolved(saved: appearance.renderer)
-        let renderLocked = mode == .locked && sessionVisible && !panelsHidden && !desktopCovered
+        let wantsLocked = mode == .locked && sessionVisible && !panelsHidden && !desktopCovered
+        let exceeded = !fitsLockedPresentationBudget()
+        if exceeded && !presentationBudgetExceeded {
+            NSLog("Desktop Zones locked presentation exceeds the window budget; layout retained for editing.")
+        }
+        presentationBudgetExceeded = exceeded
+        let renderLocked = wantsLocked && !exceeded
         if !renderLocked { discardLockedPresentation() }
         var editAppearance = appearance
         if renderer == .wallpaperGlass { editAppearance.renderer = .nativeMaterial }

@@ -151,3 +151,20 @@ struct DesktopDoubleClickState {
         hypot(a.x - b.x, a.y - b.y) <= 8
     }
 }
+
+
+// A conservative admission estimate, not a measurement of WindowServer RSS.
+// Count buffered window surfaces, including retained editors and shadow insets.
+struct OverlayWindowBudget {
+    private(set) var remainingPixels = 128_000_000
+    private(set) var remainingWindows = 256
+
+    mutating func reserve(size: CGSize, scale: CGFloat) -> Bool {
+        guard scale.isFinite, scale > 0, remainingWindows > 0,
+              let cost = QuickHidePolicy.rasterCost(width: Double(size.width * scale),
+                  height: Double(size.height * scale), budget: remainingPixels) else { return false }
+        remainingPixels -= cost
+        remainingWindows -= 1
+        return true
+    }
+}

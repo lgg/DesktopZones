@@ -146,7 +146,7 @@ final class FileOrganizationController {
             }
             let expected = try await identities(for: preview)
             let alert = NSAlert()
-            alert.messageText = "Arrange \(preview.moves.count) Finder icons in Zones?"
+            alert.messageText = L10n.count("Arrange %ld Finder icons in Zones?", preview.moves.count)
             alert.informativeText = L10n.text("A complete Undo snapshot will be saved first. Finder icon coordinates will change, but files will not be moved or renamed.\n\n") + String(preview.report.prefix(2800))
             alert.addButton(withTitle: L10n.text("Arrange Icons"))
             alert.addButton(withTitle: L10n.text("Cancel"))
@@ -239,7 +239,7 @@ final class FileOrganizationController {
             try ensureCurrent(zones)
             let count = snapshot.memberships.filter { !$0.zone.isCollapsed }.reduce(0) { $0 + $1.items.count }
             let alert = NSAlert()
-            alert.messageText = "Save \(count) current group memberships?"
+            alert.messageText = L10n.count("Save %ld current group memberships?", count)
             alert.informativeText = L10n.text("Update expanded group assignments while retaining unavailable members and collapsed or disconnected zones. Files and icon coordinates are unchanged.")
             alert.addButton(withTitle: L10n.text("Save Groups"))
             alert.addButton(withTitle: L10n.text("Cancel"))
@@ -290,7 +290,7 @@ final class FileOrganizationController {
             }
             let expected = try await identities(for: preview)
             let alert = NSAlert()
-            alert.messageText = "Restore \(preview.moves.count) saved group members?"
+            alert.messageText = L10n.count("Restore %ld saved group members?", preview.moves.count)
             alert.informativeText = L10n.text("Only available, positively identified members of expanded connected zones will be arranged. Missing files and collapsed or disconnected groups stay recorded. Files are not moved or renamed.\n\n") + skipped + "\n\n" + String(preview.report.prefix(2800))
             alert.addButton(withTitle: L10n.text("Restore Groups"))
             alert.addButton(withTitle: L10n.text("Cancel"))
@@ -399,7 +399,7 @@ final class FileOrganizationController {
             let expected = try await self.identities(for: preview)
             try PersistentMembershipStore.requireIncludedIdentities(expectedDrop, in: expected)
             let alert = NSAlert()
-            alert.messageText = "Assign \(names.count) Desktop items to this zone?"
+            alert.messageText = L10n.count("Assign %ld Desktop items to this zone?", names.count)
             alert.informativeText = L10n.text("Finder icon coordinates change and selected items are saved in the receiving group. Existing target members may be reflowed. Undo also restores the recorded group state if it has not changed independently.\n\n") + String(preview.report.prefix(2800))
             alert.addButton(withTitle: L10n.text("Assign"))
             alert.addButton(withTitle: L10n.text("Cancel"))
@@ -499,8 +499,8 @@ final class FileOrganizationController {
             try ensureCurrent(zones)
             let populatedZones = session.memberships.filter { !$0.items.isEmpty }.count
             let alert = NSAlert()
-            alert.messageText = "Resize Zones and reflow \(session.memberCount) icons?"
-            alert.informativeText = "Desktop Zones will temporarily preserve the current members of \(populatedZones) populated Zone(s), then enter Edit Layout. Resize or move the Zones and choose Lock Layout. A complete reflow preview will appear before any Finder coordinates change. New items that enter a Zone during editing will not be added."
+            alert.messageText = L10n.count("Resize Zones and reflow %ld icons?", session.memberCount)
+            alert.informativeText = L10n.count("Desktop Zones will temporarily preserve the current members of %ld populated Zone(s), then enter Edit Layout. Resize or move the Zones and choose Lock Layout. A complete reflow preview will appear before any Finder coordinates change. New items that enter a Zone during editing will not be added.", populatedZones)
             alert.addButton(withTitle: L10n.text("Capture Members & Edit"))
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -554,7 +554,7 @@ final class FileOrganizationController {
                     throw FileOrganizationError.unsafePreview(preview.warnings)
                 }
                 let alert = NSAlert()
-                alert.messageText = "Reflow \(preview.moves.count) captured icons into the resized Zones?"
+                alert.messageText = L10n.count("Reflow %ld captured icons into the resized Zones?", preview.moves.count)
                 alert.informativeText = L10n.text("The captured member count is unchanged. A complete Undo snapshot will be saved first. Files will not be moved or renamed.\n\n") + String(preview.report.prefix(2800))
                 alert.addButton(withTitle: L10n.text("Reflow Icons"))
                 alert.addButton(withTitle: L10n.text("Continue Editing"))

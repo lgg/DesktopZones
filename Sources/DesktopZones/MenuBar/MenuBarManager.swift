@@ -5,6 +5,9 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private let editItem: NSMenuItem
     private let lockItem: NSMenuItem
+    private let presentationWarningItem = NSMenuItem(
+        title: L10n.text("Zone presentation exceeds the resource budget — edit layout to reduce it."),
+        action: nil, keyEquivalent: "")
     private let loginItem: NSMenuItem
     private let panelsItem: NSMenuItem
     private let quickItem: NSMenuItem
@@ -124,6 +127,9 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
         lockItem.target = target
         lockItem.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(lockItem)
+        presentationWarningItem.isHidden = true
+        presentationWarningItem.isEnabled = false
+        menu.addItem(presentationWarningItem)
         panelsItem.target = target
         menu.addItem(panelsItem)
         quickItem.target = target
@@ -304,6 +310,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             canUndoFileOrganization: false,
             hasPendingResizeReflow: false
         )
+    }
+
+    func update(presentationBudgetExceeded: Bool) {
+        presentationWarningItem.isHidden = !presentationBudgetExceeded
     }
 
     func update(mode: LayoutMode) {

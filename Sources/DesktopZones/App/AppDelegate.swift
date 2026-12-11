@@ -228,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard visibility.visible, !nativeHideJournal.hasPending, overlayCoordinator?.isSessionVisible == true,
               let topology = DisplayIdentity.topology, overlayCoordinator?.matchesTopology(topology) == true,
               let store, !store.writesBlocked, !store.isReplacing,
+              overlayCoordinator?.mode != .locked || overlayCoordinator?.presentationBudgetExceeded != true,
               topology.screens.count == 1 || multiDisplayFinderEnabled else { return nil }
         let zones = topology.screens.flatMap { store.zones(on: $0.id) }
         return FinderCoordinateMapper.map(zones: zones, topology: topology)
@@ -818,6 +819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Pending recovery: " + (fileOrganizationController?.hasPendingRecovery == true ? "yes" : "no"),
             "Finder operation: " + (fileOrganizationController?.isCancellationPending == true ? "cancelling (waiting for read)" :
                 (fileOrganizationController?.isPerformingOperation == true ? "active" : "idle")),
+            "Locked zone window budget: " + (overlayCoordinator?.presentationBudgetExceeded == true ? "exceeded; edit layout" : "within estimate"),
             "Layout writes blocked: " + (store?.writesBlocked == true ? "yes" : "no"),
             "Layout save error: " + (store?.lastPersistenceError == nil ? "none" : "present"),
             "Native drag tracking: " + (dragObserver.enabled ? "enabled" : "disabled"),
@@ -1530,6 +1532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlayCoordinator?.setLockedDropTargets(general.lockedDropTargets && fileOrganizationController?.isEnabled == true &&
             currentOrganizationZones() != nil && fileOrganizationController?.hasPendingRecovery != true &&
             fileOrganizationController?.canQueueExplicitDrop == true && !dropQueued && !loginItemManager.isUpdating)
+        menuBarManager?.update(presentationBudgetExceeded: overlayCoordinator?.presentationBudgetExceeded == true)
         menuBarManager?.update(automaticProfiles: autoProfilesEnabled)
         menuBarManager?.update(profileCommandsAvailable: profileCommandAvailable)
         menuBarManager?.update(nativeHideRecoveryPending: nativeHideJournal.hasPending,

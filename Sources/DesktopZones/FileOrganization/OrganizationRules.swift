@@ -7,11 +7,37 @@ enum OrganizationRules {
             .trimmingCharacters(in: CharacterSet(charactersIn: "."))
     }
 
+    static func ruleKey(_ item: FinderDesktopEntry) -> String {
+        if item.isFolder { return "<folder>" }
+        let normalized = normalize(item.nameExtension)
+        return normalized.isEmpty ? "<none>" : normalized
+    }
+
     static func matches(_ item: FinderDesktopEntry, zone: Zone) -> Bool {
-        let rules = Set((zone.extensionRules ?? []).map(normalize))
-        let key = item.isFolder ? "<folder>" :
-            (normalize(item.nameExtension).isEmpty ? "<none>" : normalize(item.nameExtension))
-        return rules.contains(key)
+        Set((zone.extensionRules ?? []).map(normalize)).contains(ruleKey(item))
+    }
+
+    static func firstTargets(zones: [Zone]) -> [String: String] {
+        var index: [String: String] = [:]
+        for zone in zones where zone.collapsed != true {
+            for rule in zone.extensionRules ?? [] {
+                let key = normalize(rule)
+                if index[key] == nil { index[key] = zone.id }
+            }
+        }
+        return index
+    }
+
+    struct Conflicts {
+        private(set) var count = 0
+        private var examples: [String] = []
+        mutating func add(_ message: @autoclosure () -> String) {
+            count += 1
+            if examples.count < 64 { examples.append(message()) }
+        }
+        var messages: [String] {
+            count > examples.count ? examples + ["Additional conflicts: \(count - examples.count)"] : examples
+        }
     }
 
     static func snapshotMatchesZones(_ snapshot: FileMembershipSnapshot, zones: [Zone]) -> Bool {
@@ -90,39 +116,40 @@ enum OrganizationRules {
         var touched = Set<String>()
         var remaining: [FinderDesktopEntry] = []
         let excluded = Set(zones.flatMap { $0.excludedNames ?? [] }.map { $0.lowercased() })
+        let firstTarget = firstTargets(zones: zones)
         for item in snapshot.outsideItems.sorted(by: { $0.name < $1.name }) {
             // Rule automation is subordinate to explicitly saved membership,
             // including groups belonging to disconnected or deleted zones.
             guard savedAssignments[item.name] == nil,
                   item.isDirectDesktopItem, !excluded.contains(item.name.lowercased()), eligible(item),
-                  let target = zones.first(where: { $0.collapsed != true && matches(item, zone: $0) }) else {
+                  let targetID = firstTarget[ruleKey(item)] else {
                 remaining.append(item)
                 continue
             }
-            buckets[target.id, default: []].append(item)
-            touched.insert(target.id)
+            buckets[targetID, default: []].append(item)
+            touched.insert(targetID)
         }
         for g in geometry where !touched.contains(g.id) {
             remaining.append(contentsOf: buckets[g.id] ?? [])
         }
-        var issues: [String] = []
+        var issues = Conflicts()
         let targets = geometry.filter { touched.contains($0.id) }
         for target in targets {
             if geometry.contains(where: { $0.id != target.id && $0.rect.intersects(target.rect) }) {
-                issues.append("Rule target overlaps another zone: \(target.id)")
+                issues.add("Rule target overlaps another zone: \(target.id)")
             }
             if (buckets[target.id] ?? []).contains(where: {
                 !$0.isDirectDesktopItem || excluded.contains($0.name.lowercased()) || !eligible($0) ||
                 (savedAssignments[$0.name].map { $0 != target.id } ?? false)
             }) {
-                issues.append("Rule target contains an excluded or unidentified item: \(target.id)")
+                issues.add("Rule target contains an excluded or unidentified item: \(target.id)")
             }
-            for item in remaining where (snapshot.iconMetrics ?? .baseline).clearance(around: target.rect)
-                .contains(CGPoint(x: item.position[0], y: item.position[1])) {
-                issues.append("Unassigned icon near rule target: \(item.name)")
+            let clearance = (snapshot.iconMetrics ?? .baseline).clearance(around: target.rect)
+            for item in remaining where clearance.contains(CGPoint(x: item.position[0], y: item.position[1])) {
+                issues.add("Unassigned icon near rule target: \(item.name)")
             }
         }
-        guard issues.isEmpty else { throw PersistentMembershipError.conflict(issues) }
+        guard issues.count == 0 else { throw PersistentMembershipError.conflict(issues.messages) }
         let targetSnapshot = FileMembershipSnapshot(finderItemCount: snapshot.finderItemCount,
             memberships: targets.map { g in
                 ZoneFileMembership(zone: g, items: buckets[g.id] ?? [])

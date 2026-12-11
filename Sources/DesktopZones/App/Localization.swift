@@ -20,7 +20,19 @@ enum L10n {
         return russian ? (translations[key] ?? key) : key
     }
 
+    static func count(_ key: String, _ count: Int, language: AppLanguage? = nil) -> String {
+        String(format: text(key, language: language), count)
+    }
+
     private static let translations: [String: String] = [
+        "Arrange %ld Finder icons in Zones?": "Разместить значки Finder в зонах (количество: %ld)?",
+        "Save %ld current group memberships?": "Сохранить текущий состав групп (количество: %ld)?",
+        "Restore %ld saved group members?": "Восстановить сохранённые группы (объектов: %ld)?",
+        "Assign %ld Desktop items to this zone?": "Назначить этой зоне объекты рабочего стола (количество: %ld)?",
+        "Resize Zones and reflow %ld icons?": "Изменить размеры зон и переразместить значки (количество: %ld)?",
+        "Desktop Zones will temporarily preserve the current members of %ld populated Zone(s), then enter Edit Layout. Resize or move the Zones and choose Lock Layout. A complete reflow preview will appear before any Finder coordinates change. New items that enter a Zone during editing will not be added.": "Desktop Zones временно сохранит состав заполненных зон (количество: %ld), затем откроет редактирование раскладки. Измени размеры или положение зон и выбери закрепление раскладки. Перед изменением координат Finder появится полный предварительный план. Новые объекты, попавшие в зоны во время редактирования, не будут добавлены.",
+        "Reflow %ld captured icons into the resized Zones?": "Переразместить сохранённые значки в изменённых зонах (количество: %ld)?",
+        "Zone presentation exceeds the resource budget — edit layout to reduce it.": "Представление зон превышает лимит ресурсов — уменьши раскладку в режиме редактирования.",
         "Layout or profile is being saved.": "Раскладка или профиль сохраняется.",
         "Quit after the current layout operation finishes.": "Закрой приложение после завершения текущей операции с раскладкой.",
         "Launch at Login (Clean Up Legacy Registration)…": "Автозапуск (очистить старую регистрацию)…",
