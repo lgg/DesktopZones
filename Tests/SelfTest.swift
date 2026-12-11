@@ -238,7 +238,7 @@ enum DesktopZonesSelfTest {
         require(!QuickHidePolicy.acceptsDesktopLayerFallback(role: "AXScrollArea", hasOrdinaryWindowAncestor: false,
             verifiedFinderDesktopLayer: true, hasIconAncestor: true),
             "verified layer cannot override icon ancestry")
-        try withTemporaryLayout { url in
+        try await withTemporaryLayoutAsync { url in
             let large = CGSize(width: 1440, height: 900)
             let small = CGSize(width: 800, height: 600)
             let store = LayoutStore(storageURL: url, viewport: large)
@@ -302,23 +302,38 @@ enum DesktopZonesSelfTest {
             } else { require(false, "valid topology prepares reusable frames") }
             let profiles = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("profiles.json"))
             let emptyCatalog = try profiles.captureBaseline()
-            try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
+            try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
             do {
-                try profiles.save(name: "Stale", topology: topology, zones: loaded.zones, automatic: false, expected: emptyCatalog)
+                try await profiles.save(name: "Stale", topology: topology, zones: loaded.zones, automatic: false, expected: emptyCatalog)
                 require(false, "stale profile catalog confirmation rejected")
             } catch {}
             let profile = try profiles.automatic(for: topology)!
-            let capturedCatalog = try profiles.captureBaseline()
-            try profiles.save(name: "Other", topology: topology, zones: loaded.zones, automatic: false)
+            let sameBaseline = try profiles.captureBaseline()
+            try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
+            let sameAfter = try profiles.captureBaseline()
+            require(sameAfter.bytes == sameBaseline.bytes, "unchanged profile save does not rewrite catalog")
+            var validationCount = 0
             do {
-                try profiles.remove(id: profile.id, expected: profile, expectedCatalog: capturedCatalog)
+                try await profiles.save(name: "Cancelled", topology: topology, zones: loaded.zones, automatic: false) {
+                    validationCount += 1
+                    if validationCount == 2 { throw CancellationError() }
+                }
+                require(false, "late profile cancellation must abort")
+            } catch is CancellationError {}
+            let afterCancellation = try profiles.captureBaseline()
+            require(validationCount == 2 && afterCancellation.bytes == sameBaseline.bytes,
+                "cancelled staged profile leaves active catalog unchanged")
+            let capturedCatalog = try profiles.captureBaseline()
+            try await profiles.save(name: "Other", topology: topology, zones: loaded.zones, automatic: false)
+            do {
+                try await profiles.remove(id: profile.id, expected: profile, expectedCatalog: capturedCatalog)
                 require(false, "stale catalog cannot remove a profile even when the profile itself is unchanged")
             } catch {}
             let remainingProfiles = try profiles.matching(topology)
             require(remainingProfiles.contains(profile) && remainingProfiles.count == 2, "stale removal preserves both profiles")
             require(profile.zones.count == 1, "profile contains only topology zones")
             try loaded.restoreProfile(profile, topology: topology)
-            try profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: false)
+            try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: false)
             let profileBackups = try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)
             require(profileBackups.contains { $0.lastPathComponent.hasPrefix("layout-profiles.previous-") }, "profile replacement keeps backup")
             require(loaded.zones(on: "external").first?.id == added.id, "profile preserves disconnected zones")

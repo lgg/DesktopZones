@@ -397,7 +397,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func saveLayoutProfile() {
         defer { reconsiderAutomaticProfile() }
-        guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
+        guard canStartManualCommand, !profiles.isWriting, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.cancelEditInteractions()
@@ -422,14 +422,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard alert.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
               DisplayIdentity.topology == topology, fileOrganizationController?.isBusy != true,
               store.zones == layoutBaseline, store.confirmDiskBaseline() else { return }
-        do { try profiles.save(name: field.stringValue, topology: topology, zones: layoutBaseline,
-            automatic: automatic.state == .on, expected: profileBaseline) }
-        catch { NSAlert(error: error).runModal() }
+        let name = field.stringValue
+        let isAutomatic = automatic.state == .on
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.reconsiderAutomaticProfile() }
+            do {
+                try await self.profiles.save(name: name, topology: topology, zones: layoutBaseline,
+                    automatic: isAutomatic, expected: profileBaseline) {
+                    guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
+                          self.fileOrganizationController?.isBusy != true, store.zones == layoutBaseline,
+                          store.confirmDiskBaseline() else { throw CancellationError() }
+                }
+            } catch is CancellationError {} catch {
+                if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
+                else { NSLog("Desktop Zones profile save failed: %@", error.localizedDescription) }
+            }
+        }
     }
 
     @objc func restoreLayoutProfile() {
         defer { reconsiderAutomaticProfile() }
-        guard canStartManualCommand, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
+        guard canStartManualCommand, !profiles.isWriting, let store, !store.writesBlocked, fileOrganizationController?.isBusy != true,
               let topology = DisplayIdentity.topology else { return }
         cancelDeferredOrganization()
         quickHide?.restore()
@@ -438,7 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             let layoutBaseline = store.zones
             let profileBaseline = try profiles.captureBaseline()
-            let available = try profiles.matching(topology)
+            let available = try profiles.matching(topology, baseline: profileBaseline)
             guard !available.isEmpty else {
                 let alert = NSAlert()
                 alert.messageText = L10n.text("No profile saved for this display configuration.")
@@ -461,8 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if choice == .alertFirstButtonReturn {
                 guard fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
                       visibility.visible, !dropQueued, store.zones == layoutBaseline else { return }
-                guard try profiles.captureBaseline().bytes == profileBaseline.bytes,
-                      try profiles.matching(topology).contains(profile) else { throw LayoutProfileError.invalid }
+                try profiles.requireBaseline(profileBaseline)
                 cancelDeferredOrganization()
                 overlayCoordinator?.cancelEditInteractions()
                 try store.restoreProfile(profile, topology: topology)
@@ -474,8 +487,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 confirm.addButton(withTitle: L10n.text("Remove"))
                 confirm.addButton(withTitle: L10n.text("Cancel"))
                 if confirm.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
-                   DisplayIdentity.topology == topology, try profiles.captureBaseline().bytes == profileBaseline.bytes {
-                    try profiles.remove(id: profile.id, expected: profile, expectedCatalog: profileBaseline)
+                   DisplayIdentity.topology == topology {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        defer { self.reconsiderAutomaticProfile() }
+                        do {
+                            try await self.profiles.remove(id: profile.id, expected: profile, expectedCatalog: profileBaseline) {
+                                guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
+                                      self.fileOrganizationController?.isBusy != true else { throw CancellationError() }
+                            }
+                        } catch is CancellationError {} catch {
+                            if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
+                            else { NSLog("Desktop Zones profile removal failed: %@", error.localizedDescription) }
+                        }
+                    }
                 }
             }
         } catch { NSAlert(error: error).runModal() }
@@ -489,7 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var automaticProfileContextAvailable: Bool {
-        autoProfilesEnabled && AutomaticProfilePolicy.canRestore(
+        autoProfilesEnabled && !profiles.isWriting && AutomaticProfilePolicy.canRestore(
             manualAllowed: canStartManualCommand, locked: overlayCoordinator?.mode == .locked,
             sessionVisible: overlayCoordinator?.isSessionVisible == true,
             finderBusy: fileOrganizationController?.isBusy,

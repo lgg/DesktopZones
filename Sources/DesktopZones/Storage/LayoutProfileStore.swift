@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import Dispatch
 
 struct LayoutTopology: Codable, Equatable, Sendable {
     struct Screen: Codable, Equatable, Sendable {
@@ -59,29 +60,40 @@ enum LayoutProfileError: LocalizedError {
 @MainActor
 final class LayoutProfileStore {
     private let url: URL
+    private(set) var isWriting = false
+    private nonisolated static let writeQueue = DispatchQueue(label: "com.steven.DesktopZones.profiles", qos: .utility)
 
     init(url: URL = LayoutStore.defaultStorageURL.deletingLastPathComponent()
             .appendingPathComponent("layout-profiles.json")) {
         self.url = url
     }
 
-    struct Baseline { let bytes: Data? }
+    struct Baseline {
+        let bytes: Data?
+        fileprivate let catalog: LayoutProfileCatalog
+        fileprivate let destination: URL
+    }
 
     func captureBaseline() throws -> Baseline {
         let bytes = try stateBytes()
-        _ = try decodeCatalog(bytes)
-        return Baseline(bytes: bytes)
+        return Baseline(bytes: bytes, catalog: try Self.decodeCatalog(bytes), destination: url.standardizedFileURL)
+    }
+
+    func requireBaseline(_ baseline: Baseline) throws {
+        guard baseline.destination == url.standardizedFileURL, try stateBytes() == baseline.bytes else {
+            throw LayoutProfileError.invalid
+        }
     }
 
     func load() throws -> LayoutProfileCatalog {
-        try decodeCatalog(stateBytes())
+        try Self.decodeCatalog(stateBytes())
     }
 
     private func stateBytes() throws -> Data? {
         try ManagedStateFile.read(url)
     }
 
-    private func decodeCatalog(_ bytes: Data?) throws -> LayoutProfileCatalog {
+    private nonisolated static func decodeCatalog(_ bytes: Data?) throws -> LayoutProfileCatalog {
         guard let bytes else { return LayoutProfileCatalog() }
         let catalog = try JSONDecoder().decode(LayoutProfileCatalog.self, from: bytes)
         guard catalog.version == 1, catalog.profiles.count <= 256,
@@ -105,32 +117,49 @@ final class LayoutProfileStore {
         return catalog
     }
 
-    func matching(_ topology: LayoutTopology) throws -> [NamedLayoutProfile] {
-        try load().profiles.filter { $0.topology == topology }
+    func matching(_ topology: LayoutTopology, baseline: Baseline? = nil) throws -> [NamedLayoutProfile] {
+        let catalog: LayoutProfileCatalog
+        if let baseline {
+            guard baseline.destination == url.standardizedFileURL else { throw LayoutProfileError.invalid }
+            catalog = baseline.catalog
+        } else { catalog = try load() }
+        return catalog.profiles.filter { $0.topology == topology }
     }
 
     func save(name: String, topology: LayoutTopology, zones: [Zone], automatic: Bool,
-              expected: Baseline? = nil) throws {
+              expected: Baseline? = nil, validateContext: @MainActor () throws -> Void = {}) async throws {
+        guard !isWriting else { throw LayoutProfileError.invalid }
+        isWriting = true
+        defer { isWriting = false }
+        try Task.checkCancellation()
+        try validateContext()
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 100, topology.isValid, LayoutValidation.valid(zones) else { throw LayoutProfileError.invalid }
         let baseline = try stateBytes()
-        if let expected, baseline != expected.bytes { throw LayoutProfileError.invalid }
-        let original = try decodeCatalog(baseline)
+        if let expected {
+            guard expected.destination == url.standardizedFileURL, baseline == expected.bytes else {
+                throw LayoutProfileError.invalid
+            }
+        }
+        let original = try expected?.catalog ?? Self.decodeCatalog(baseline)
         var catalog = original
         let existing = catalog.profiles.first { $0.name == name && $0.topology == topology }
         let profile = NamedLayoutProfile(id: existing?.id ?? UUID(), name: name,
             topology: topology, zones: zones.filter { $0.displayID.map(topology.displayIDs.contains) == true })
         guard existing != nil || catalog.profiles.count < 256 else { throw LayoutProfileError.invalid }
-        catalog.profiles.removeAll { $0.id == profile.id }
-        catalog.profiles.append(profile)
+        if let index = catalog.profiles.firstIndex(where: { $0.id == profile.id }) {
+            catalog.profiles[index] = profile
+        } else { catalog.profiles.append(profile) }
         if automatic {
-            let peers = Set(catalog.profiles.filter { $0.topology == topology }.map(\.id))
-            catalog.automaticIDs.removeAll { peers.contains($0) }
-            catalog.automaticIDs.append(profile.id)
+            if !catalog.automaticIDs.contains(profile.id) {
+                let peers = Set(catalog.profiles.filter { $0.topology == topology }.map(\.id))
+                catalog.automaticIDs.removeAll { peers.contains($0) }
+                catalog.automaticIDs.append(profile.id)
+            }
         } else {
             catalog.automaticIDs.removeAll { $0 == profile.id }
         }
-        if catalog != original { try write(catalog, replacing: baseline) }
+        if catalog != original { try await write(catalog, replacing: baseline, validateContext: validateContext) }
     }
 
     func automatic(for topology: LayoutTopology) throws -> NamedLayoutProfile? {
@@ -138,32 +167,56 @@ final class LayoutProfileStore {
         return catalog.profiles.first { $0.topology == topology && catalog.automaticIDs.contains($0.id) }
     }
 
-    func remove(id: UUID, expected: NamedLayoutProfile? = nil, expectedCatalog: Baseline? = nil) throws {
+    func remove(id: UUID, expected: NamedLayoutProfile? = nil, expectedCatalog: Baseline? = nil,
+                validateContext: @MainActor () throws -> Void = {}) async throws {
+        guard !isWriting else { throw LayoutProfileError.invalid }
+        isWriting = true
+        defer { isWriting = false }
+        try Task.checkCancellation()
+        try validateContext()
         let baseline = try stateBytes()
-        if let expectedCatalog, baseline != expectedCatalog.bytes { throw LayoutProfileError.invalid }
-        let original = try decodeCatalog(baseline)
+        if let expectedCatalog {
+            guard expectedCatalog.destination == url.standardizedFileURL, baseline == expectedCatalog.bytes else {
+                throw LayoutProfileError.invalid
+            }
+        }
+        let original = try expectedCatalog?.catalog ?? Self.decodeCatalog(baseline)
         var catalog = original
         if let expected, catalog.profiles.first(where: { $0.id == id }) != expected { throw LayoutProfileError.invalid }
         catalog.profiles.removeAll { $0.id == id }
         catalog.automaticIDs.removeAll { $0 == id }
-        if catalog != original { try write(catalog, replacing: baseline) }
+        if catalog != original { try await write(catalog, replacing: baseline, validateContext: validateContext) }
     }
 
-    private func write(_ catalog: LayoutProfileCatalog, replacing baseline: Data?) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
-        if let baseline {
-            try RoutineBackupStore.save(baseline, directory: url.deletingLastPathComponent(),
-                prefix: "layout-profiles.previous-") { _ = try self.decodeCatalog($0) }
+    private func write(_ catalog: LayoutProfileCatalog, replacing baseline: Data?,
+                       validateContext: @MainActor () throws -> Void) async throws {
+        let destination = url
+        let prepared: ManagedStateFile.PreparedExclusive = try await withCheckedThrowingContinuation { continuation in
+            Self.writeQueue.async {
+                continuation.resume(with: Result {
+                    let directory = destination.deletingLastPathComponent()
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    guard try ManagedStateFile.read(destination) == baseline else { throw LayoutProfileError.invalid }
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    let bytes = try encoder.encode(catalog)
+                    _ = try Self.decodeCatalog(bytes)
+                    if let baseline {
+                        try RoutineBackupStore.save(baseline, directory: directory,
+                            prefix: "layout-profiles.previous-") { _ = try Self.decodeCatalog($0) }
+                    }
+                    return try ManagedStateFile.prepareExclusive(bytes, at: destination)
+                })
+            }
         }
-        let bytes = try encoder.encode(catalog)
-        guard try stateBytes() == baseline else { throw LayoutProfileError.invalid }
-        try ManagedStateFile.replace(bytes, at: url, expected: baseline)
+        defer { ManagedStateFile.discardPrepared(prepared) }
+        try Task.checkCancellation()
+        try validateContext()
+        try ManagedStateFile.publishReplacement(prepared, expected: baseline)
+        try ManagedStateFile.verifyExclusive(prepared)
     }
 
-    private static func valid(_ profile: NamedLayoutProfile) -> Bool {
+    private nonisolated static func valid(_ profile: NamedLayoutProfile) -> Bool {
         !profile.name.isEmpty && profile.name.count <= 100 && profile.topology.isValid &&
         LayoutValidation.valid(profile.zones) && profile.zones.allSatisfy { $0.displayID.map(profile.topology.displayIDs.contains) == true }
     }
