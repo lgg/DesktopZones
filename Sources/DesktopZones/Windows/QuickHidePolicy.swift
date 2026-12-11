@@ -87,6 +87,14 @@ enum QuickHidePolicy {
         return lower
     }
 
+    static func remainingAXTimeout(deadline: TimeInterval, now: TimeInterval,
+                                   maximum: TimeInterval = 0.08) -> Float? {
+        guard deadline.isFinite, now.isFinite, maximum.isFinite, maximum > 0,
+              deadline > now else { return nil }
+        let timeout = Float(min(maximum, deadline - now))
+        return timeout.isFinite && timeout > 0 ? timeout : nil
+    }
+
     static func eventIsFresh(timestamp: TimeInterval, now: TimeInterval, maximumAge: TimeInterval = 0.5) -> Bool {
         timestamp.isFinite && now.isFinite && maximumAge.isFinite && maximumAge >= 0 &&
             now >= timestamp && now - timestamp <= maximumAge

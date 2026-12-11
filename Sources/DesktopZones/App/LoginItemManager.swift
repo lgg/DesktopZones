@@ -19,6 +19,7 @@ final class LoginItemManager {
     private let appURL: URL
     private let launchAgentURL: URL
     private(set) var isUpdating = false
+    private var legacyOutcomeUncertain = false
 
     init(
         fileManager: FileManager = .default,
@@ -35,6 +36,7 @@ final class LoginItemManager {
 
     var state: LoginItemState {
         if isUpdating { return .updating }
+        if legacyOutcomeUncertain { return .unavailable }
         // A legacy plist must not be hidden by a newly available main-app
         // service after upgrading. Resolve it first, without creating a second registration.
         if ManagedStateFile.existsOrUncertain(launchAgentURL) { return legacyState }
@@ -45,16 +47,23 @@ final class LoginItemManager {
     }
 
     func performMenuAction(onActivityChanged: @MainActor () -> Void = {}) async throws {
-        guard !isUpdating else { return }
+        guard !isUpdating, !legacyOutcomeUncertain else { throw LoginItemError.unavailable }
         isUpdating = true
         onActivityChanged()
         defer { isUpdating = false; onActivityChanged() }
-        if ManagedStateFile.existsOrUncertain(launchAgentURL) {
-            try await performLegacyAction()
-        } else if SMAppService.mainApp.status != .notFound {
-            try performServiceManagementAction()
-        } else {
-            try await performLegacyAction()
+        do {
+            if ManagedStateFile.existsOrUncertain(launchAgentURL) {
+                try await performLegacyAction()
+            } else if SMAppService.mainApp.status != .notFound {
+                try performServiceManagementAction()
+            } else {
+                try await performLegacyAction()
+            }
+        } catch LoginItemError.timedOut {
+            // A timed-out service operation may already have reached launchd.
+            // Retain its plist and refuse further changes in this process.
+            legacyOutcomeUncertain = true
+            throw LoginItemError.timedOut
         }
     }
 
@@ -195,38 +204,63 @@ final class LoginItemManager {
             domainStatus == 0 && serviceStatus == 113)
     }
 
-    /// Keep a potentially slow launchctl operation off AppKit's main actor.
-    /// No cancellation claim: the service mutation may already have occurred.
     private nonisolated static func runLaunchctl(_ arguments: [String]) async throws -> Int32 {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let result = Result<Int32, Error> {
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-                    process.arguments = arguments
-                    process.standardOutput = FileHandle.nullDevice
-                    process.standardError = FileHandle.nullDevice
-                    try process.run()
-                    process.waitUntilExit()
-                    // A signal number is not a launchctl exit status.
-                    guard process.terminationReason == .exit else { throw LoginItemError.unavailable }
-                    return process.terminationStatus
-                }
-                continuation.resume(with: result)
-            }
+        do {
+            return try await BoundedLoginProcess.run(executable: URL(fileURLWithPath: "/bin/launchctl"),
+                arguments: arguments, timeout: 10)
+        } catch BoundedLoginProcess.Failure.timedOut {
+            throw LoginItemError.timedOut
+        } catch BoundedLoginProcess.Failure.abnormalExit {
+            throw LoginItemError.timedOut
         }
     }
 
     private enum LoginItemError: LocalizedError {
         case unavailable
+        case timedOut
         case launchctlFailed(Int32)
 
         var errorDescription: String? {
             switch self {
             case .unavailable:
                 "Launch at Login is unavailable for this copy of Desktop Zones."
+            case .timedOut:
+                "Launch at Login did not finish normally. Its state may have changed; check System Settings and restart Desktop Zones before retrying."
             case let .launchctlFailed(code):
                 "Desktop Zones could not change Launch at Login (launchctl status \(code))."
+            }
+        }
+    }
+}
+
+enum BoundedLoginProcess {
+    enum Failure: Error, Equatable { case invalidTimeout, timedOut, abnormalExit }
+
+    static func run(executable: URL, arguments: [String], timeout: TimeInterval) async throws -> Int32 {
+        guard timeout.isFinite, timeout > 0, timeout <= 60 else { throw Failure.invalidTimeout }
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let result = Result<Int32, Error> {
+                    let process = Process()
+                    let terminated = DispatchSemaphore(value: 0)
+                    process.executableURL = executable
+                    process.arguments = arguments
+                    process.standardInput = FileHandle.nullDevice
+                    process.standardOutput = FileHandle.nullDevice
+                    process.standardError = FileHandle.nullDevice
+                    process.terminationHandler = { _ in terminated.signal() }
+                    try process.run()
+                    guard terminated.wait(timeout: .now() + timeout) == .success else {
+                        if process.isRunning { process.terminate() }
+                        // A timeout is never a successful service mutation, even if
+                        // the child exits during the bounded termination grace period.
+                        _ = terminated.wait(timeout: .now() + 1)
+                        throw Failure.timedOut
+                    }
+                    guard process.terminationReason == .exit else { throw Failure.abnormalExit }
+                    return process.terminationStatus
+                }
+                continuation.resume(with: result)
             }
         }
     }

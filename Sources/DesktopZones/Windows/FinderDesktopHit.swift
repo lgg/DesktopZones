@@ -29,19 +29,18 @@ enum FinderDesktopHit {
     static func at(_ point: CGPoint, includeIconTitle: Bool = false) -> Result? {
         guard AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite else { return nil }
         let system = AXUIElementCreateSystemWide()
-        // Avoid indefinitely waiting for an unresponsive accessibility server.
-        _ = AXUIElementSetMessagingTimeout(system, 0.08)
         let deadline = ProcessInfo.processInfo.systemUptime + 0.20
+        guard configureTimeout(system, deadline: deadline) else { return nil }
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
               let hit else { return nil }
         guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
-        _ = AXUIElementSetMessagingTimeout(hit, 0.08)
+        guard configureTimeout(hit, deadline: deadline) else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(hit, &pid) == .success,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder",
-              let hitRole = attribute(hit, kAXRoleAttribute as CFString) as? String else { return nil }
-        let hitSubrole = attribute(hit, kAXSubroleAttribute as CFString) as? String
+              let hitRole = attribute(hit, kAXRoleAttribute as CFString, deadline: deadline) as? String else { return nil }
+        let hitSubrole = attribute(hit, kAXSubroleAttribute as CFString, deadline: deadline) as? String
         var ancestor: AXUIElement? = hit
         var desktop = false
         var ordinaryWindow = false
@@ -54,12 +53,12 @@ enum FinderDesktopHit {
             // Reject multi-element cycles, not only direct self-parenting.
             guard !visited.contains(where: { CFEqual($0, element) }) else { return nil }
             visited.append(element)
-            _ = AXUIElementSetMessagingTimeout(element, 0.08)
+            guard configureTimeout(element, deadline: deadline) else { return nil }
             // Reuse the initial role query for the hit itself.
             var ancestorPID: pid_t = 0
             guard AXUIElementGetPid(element, &ancestorPID) == .success, ancestorPID == pid else { return nil }
-            let role = CFEqual(element, hit) ? hitRole : attribute(element, kAXRoleAttribute as CFString) as? String
-            let subrole = CFEqual(element, hit) ? hitSubrole : attribute(element, kAXSubroleAttribute as CFString) as? String
+            let role = CFEqual(element, hit) ? hitRole : attribute(element, kAXRoleAttribute as CFString, deadline: deadline) as? String
+            let subrole = CFEqual(element, hit) ? hitSubrole : attribute(element, kAXSubroleAttribute as CFString, deadline: deadline) as? String
             guard let role else { return nil }
             if iconElement == nil && ["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role) {
                 iconElement = element
@@ -80,7 +79,7 @@ enum FinderDesktopHit {
             // A failed parent lookup can conceal an icon or ordinary window
             // ancestor. Never substitute window-layer evidence for a failed
             // or truncated ancestry walk.
-            guard let parent = attribute(element, kAXParentAttribute as CFString),
+            guard let parent = attribute(element, kAXParentAttribute as CFString, deadline: deadline),
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
             let parentElement = parent as! AXUIElement
             guard !CFEqual(parentElement, element) else { return nil }
@@ -93,8 +92,8 @@ enum FinderDesktopHit {
         // not extend the AX deadline or log the returned text.
         if includeIconTitle, !ordinaryWindow, desktop || verifiedLayer,
            let iconElement, deadline - ProcessInfo.processInfo.systemUptime >= 0.08 {
-            let raw = hitRole == "AXStaticText" ? attribute(hit, kAXValueAttribute as CFString) :
-                attribute(iconElement, kAXTitleAttribute as CFString)
+            let raw = hitRole == "AXStaticText" ? attribute(hit, kAXValueAttribute as CFString, deadline: deadline) :
+                attribute(iconElement, kAXTitleAttribute as CFString, deadline: deadline)
             if let text = raw as? String, !text.isEmpty, text.utf8.count <= 1024 { title = text }
         }
         guard ProcessInfo.processInfo.systemUptime < deadline,
@@ -126,9 +125,18 @@ enum FinderDesktopHit {
         return false
     }
 
-    private static func attribute(_ element: AXUIElement, _ name: CFString) -> CFTypeRef? {
+    private static func configureTimeout(_ element: AXUIElement, deadline: TimeInterval) -> Bool {
+        guard let timeout = QuickHidePolicy.remainingAXTimeout(deadline: deadline,
+            now: ProcessInfo.processInfo.systemUptime) else { return false }
+        return AXUIElementSetMessagingTimeout(element, timeout) == .success
+    }
+
+    private static func attribute(_ element: AXUIElement, _ name: CFString,
+                                  deadline: TimeInterval) -> CFTypeRef? {
+        guard configureTimeout(element, deadline: deadline) else { return nil }
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name, &value) == .success else { return nil }
+        guard AXUIElementCopyAttributeValue(element, name, &value) == .success,
+              ProcessInfo.processInfo.systemUptime < deadline else { return nil }
         return value
     }
 }

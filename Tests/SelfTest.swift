@@ -9,6 +9,8 @@ enum DesktopZonesSelfTest {
     @MainActor
     static func main() async throws {
         testFinderScriptCompilation()
+        try await testBoundedLoginProcess()
+        testAXTimeBudget()
         var readGate = FinderReadGate()
         require(readGate.acquire() && readGate.isOccupied, "first Finder scan reserves slot")
         require(!readGate.acquire(), "overlapping Finder scan refused")
@@ -2838,6 +2840,40 @@ enum DesktopZonesSelfTest {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try body(directory.appendingPathComponent("layout.json"))
+    }
+
+    private static func testAXTimeBudget() {
+        require(QuickHidePolicy.remainingAXTimeout(deadline: 1.2, now: 1) == 0.08,
+            "AX query uses per-call cap")
+        let remaining = QuickHidePolicy.remainingAXTimeout(deadline: 1.03, now: 1)
+        require(remaining.map { abs($0 - 0.03) < 0.0001 } == true, "AX query uses remaining budget")
+        require(QuickHidePolicy.remainingAXTimeout(deadline: 1, now: 1) == nil &&
+            QuickHidePolicy.remainingAXTimeout(deadline: 1, now: 2) == nil &&
+            QuickHidePolicy.remainingAXTimeout(deadline: .infinity, now: 1) == nil &&
+            QuickHidePolicy.remainingAXTimeout(deadline: 2, now: .nan) == nil,
+            "AX query refuses expired or invalid budgets")
+    }
+
+    private static func testBoundedLoginProcess() async throws {
+        let ok = try await BoundedLoginProcess.run(executable: URL(fileURLWithPath: "/usr/bin/true"),
+            arguments: [], timeout: 5)
+        require(ok == 0, "bounded child normal exit")
+        let failed = try await BoundedLoginProcess.run(executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "exit 7"], timeout: 5)
+        require(failed == 7, "bounded child preserves exit status")
+        let start = ProcessInfo.processInfo.systemUptime
+        do {
+            _ = try await BoundedLoginProcess.run(executable: URL(fileURLWithPath: "/bin/sleep"),
+                arguments: ["30"], timeout: 0.1)
+            require(false, "long-running child must time out")
+        } catch BoundedLoginProcess.Failure.timedOut {
+            require(ProcessInfo.processInfo.systemUptime - start < 5, "child timeout is bounded")
+        }
+        do {
+            _ = try await BoundedLoginProcess.run(executable: URL(fileURLWithPath: "/usr/bin/true"),
+                arguments: [], timeout: .nan)
+            require(false, "invalid deadline refused")
+        } catch BoundedLoginProcess.Failure.invalidTimeout {}
     }
 
     private static func require(_ condition: @autoclosure () -> Bool, _ name: String) {

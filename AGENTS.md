@@ -7,3 +7,12 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Preserve native Finder files and settings; no hidden file moves or deletes. Prefer public APIs, opt-in permissions, recoverable atomic state.
 - Keep roadmap and implementation status honest; do not mark acceptance complete before native verification.
 - Preserve upstream attribution; do not invent a license on behalf of the upstream author.
+
+## Code quality and comment review
+
+- A comment must explain a non-obvious invariant, platform contract, safety boundary or trade-off; it must never substitute for fixing the underlying defect. Review the adjacent executable code and regression tests, not just the prose.
+- Do not use TODO/FIXME, fallback, compatibility, timeout, cancellation, retry, or safety comments to conceal unimplemented behavior or unbounded work. If a necessary limitation cannot be eliminated safely, record a concrete GitHub issue with reproduction, impact, owner-visible behavior and measurable acceptance criteria. Do not mark the limitation resolved.
+- Do not introduce blocking AppleEvents, filesystem enumeration, subprocess waits, image decoding or CPU-heavy rendering on the AppKit main actor. Existing violations require a tracked migration with native verification. Do not move an API to a background thread contrary to its documented thread contract.
+- Preserve transaction authorization, journaling, cancellation and generation checks through refactors. Never silently swallow operational errors, loosen invariants, skip tests, reduce assertions or add `continue-on-error` to obtain green CI.
+- Use bounded resource budgets and event-driven work; avoid repeated queries, unbounded queues, unlimited retries and unbounded retention. A timeout is not proof that an external mutation was cancelled.
+- Before a release, review the changed code and comments, exercise negative paths, run the full automated suite and report actual coverage and native validation separately. Do not equate compile success with runtime correctness or claim all bugs fixed without evidence.
