@@ -1073,13 +1073,16 @@ enum DesktopZonesSelfTest {
             let persisted = try ManagedStateFile.read(url)
             require(!store.hasUnsavedChanges && persisted != nil, "background save publishes current layout")
             store.addZone()
-            let obsolete = Task { @MainActor in await store.savePendingInBackground() }
-            await Task.yield()
-            store.reset()
-            let resetBytes = try ManagedStateFile.read(url)
-            await obsolete.value
+            var resetBytes: Data?
+            var reachedBoundary = false
+            await store.savePendingInBackground {
+                reachedBoundary = true
+                store.reset()
+                resetBytes = try? ManagedStateFile.read(url)
+            }
             let after = try ManagedStateFile.read(url)
-            require(after == resetBytes && !store.hasUnsavedChanges, "obsolete save cannot overwrite a synchronous reset")
+            require(reachedBoundary && resetBytes != nil && after == resetBytes && !store.hasUnsavedChanges,
+                "obsolete prepared save cannot overwrite a synchronous reset")
             store.addZone()
             let external = Data("{\"version\":99,\"zones\":[]}".utf8)
             try external.write(to: url)
@@ -1122,6 +1125,18 @@ enum DesktopZonesSelfTest {
             require(unchanged == bytes, "managed symlink destination unchanged")
             let destination = try FileManager.default.destinationOfSymbolicLink(atPath: managed.path)
             require(destination == sentinel.path, "managed symlink remains intact")
+            let alias = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: url.deletingLastPathComponent())
+            defer { try? FileManager.default.removeItem(at: alias) }
+            let aliasedManaged = alias.appendingPathComponent("persistent-membership.json")
+            do { try store.exportLayout(to: aliasedManaged); require(false, "managed leaf under directory alias remains protected") }
+            catch {}
+            let exportLink = url.deletingLastPathComponent().appendingPathComponent("export-link.json")
+            try FileManager.default.createSymbolicLink(at: exportLink, withDestinationURL: sentinel)
+            do { try store.exportLayout(to: exportLink); require(false, "export cannot write through an arbitrary leaf symlink") }
+            catch {}
+            let stillUnchanged = try Data(contentsOf: sentinel)
+            require(stillUnchanged == bytes, "export refusal preserves symlink target")
         }
     }
 

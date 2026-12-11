@@ -399,6 +399,7 @@ final class LayoutStore {
 
     func reset() {
         guard !writesBlocked else { return }
+        discardScheduledSave()
         let candidate = ZoneLayout.defaultZones(in: viewport).map { original in
             var zone = original
             zone.displayID = primaryDisplayID
@@ -517,10 +518,23 @@ final class LayoutStore {
 
     /// The same portable document is used for named snapshots and import/export.
     func exportLayout(to url: URL) throws {
-        guard !isManagedStateURL(url) else {
+        guard url.isFileURL, !isManagedStateURL(url) else {
             throw LayoutError.invalidDocument
         }
-        try encodedLayout(zones).write(to: url, options: .atomic)
+        let destination = url.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(url.lastPathComponent).standardizedFileURL
+        guard !isManagedStateURL(destination) else { throw LayoutError.invalidDocument }
+        let expected = try ManagedStateFile.read(destination, requireOwner: false)
+        // Do not write through symlinks or overwrite an unverified destination.
+        let prepared = try ManagedStateFile.prepareExclusive(encodedLayout(zones), at: destination)
+        defer { ManagedStateFile.discardPrepared(prepared) }
+        guard !isManagedStateURL(url), !isManagedStateURL(destination),
+              url.deletingLastPathComponent().resolvingSymlinksInPath()
+                .appendingPathComponent(url.lastPathComponent).standardizedFileURL == destination else {
+            throw LayoutError.invalidDocument
+        }
+        try ManagedStateFile.publishReplacement(prepared, expected: expected)
+        try ManagedStateFile.verifyExclusive(prepared)
     }
 
     func readImportData(from url: URL) throws -> Data {
@@ -536,6 +550,7 @@ final class LayoutStore {
     }
 
     func importLayout(from url: URL, expected: Data? = nil) throws {
+        guard !writesBlocked else { throw LayoutError.invalidDocument }
         try verifyDiskBaseline()
         let bytes = try readImportData(from: url)
         if let expected, bytes != expected { throw LayoutError.externalChange }
@@ -547,6 +562,9 @@ final class LayoutStore {
         for index in imported.indices where imported[index].displayID == nil {
             imported[index].displayID = primaryDisplayID
         }
+        guard LayoutValidation.valid(imported) else { throw LayoutError.invalidDocument }
+        guard imported != zones else { return }
+        discardScheduledSave()
         let directory = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try RoutineBackupStore.save(encodedLayout(zones), directory: directory,
@@ -568,6 +586,7 @@ final class LayoutStore {
         let merged = try LayoutProfileStore.merged(profile: profile, topology: topology, current: zones)
         guard LayoutValidation.valid(merged) else { throw LayoutProfileError.invalid }
         guard merged != zones else { return }
+        discardScheduledSave()
         let directory = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try RoutineBackupStore.save(encodedLayout(zones), directory: directory,
@@ -664,7 +683,7 @@ final class LayoutStore {
         }
     }
 
-    private func saveInBackground(generation: UInt64) async {
+    private func saveInBackground(generation: UInt64, onPrepared: @MainActor () -> Void = {}) async {
         guard generation == saveGeneration, !writesBlocked else { return }
         guard !saveInFlight else { queuedSaveGeneration = generation; return }
         saveInFlight = true
@@ -682,6 +701,7 @@ final class LayoutStore {
         do {
             let result = try await Self.prepareSave(zones: snapshot, url: storageURL, expected: expected)
             defer { if let prepared = result.prepared { ManagedStateFile.discardPrepared(prepared) } }
+            onPrepared()
             // Staging has no effect on the active layout. A newer edit,
             // explicit flush, reset, import or quit invalidates this generation.
             guard generation == saveGeneration, !writesBlocked, !Task.isCancelled,
@@ -702,11 +722,12 @@ final class LayoutStore {
     }
 
     // Explicit flushes remain synchronous for quit and Finder authorization.
-    // Tests and callers needing a nonblocking save can await this same path.
-    func savePendingInBackground() async {
-        guard !writesBlocked else { return }
+    // The observer also permits deterministic regression tests at the
+    // preparation/publication boundary; it cannot bypass generation checks.
+    func savePendingInBackground(onPrepared: @MainActor () -> Void = {}) async {
+        guard !writesBlocked, !saveInFlight else { return }
         discardScheduledSave()
-        await saveInBackground(generation: saveGeneration)
+        await saveInBackground(generation: saveGeneration, onPrepared: onPrepared)
     }
 
     private func load() {
@@ -754,8 +775,15 @@ final class LayoutStore {
     }
 
     private func isManagedStateURL(_ url: URL) -> Bool {
-        let targets = [url.standardizedFileURL, url.resolvingSymlinksInPath().standardizedFileURL]
-        let livePaths = [storageURL.standardizedFileURL, storageURL.resolvingSymlinksInPath().standardizedFileURL]
+        // Resolve the parent independently: a leaf symlink (including a
+        // dangling one) must not hide a protected filename under a directory alias.
+        func aliases(_ path: URL) -> [URL] {
+            [path.standardizedFileURL, path.resolvingSymlinksInPath().standardizedFileURL,
+             path.deletingLastPathComponent().resolvingSymlinksInPath()
+                .appendingPathComponent(path.lastPathComponent).standardizedFileURL]
+        }
+        let targets = aliases(url)
+        let livePaths = aliases(storageURL)
         // Check the lexical path as well as symlink destinations. A managed
         // filename must remain protected even if it is itself a symlink.
         for target in targets {
