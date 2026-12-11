@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import Darwin
+import Dispatch
 
 /// A filesystem identity survives renames on the same volume. The creation
 /// date reduces the risk of treating a newly created file with a reused inode

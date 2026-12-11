@@ -32,7 +32,7 @@ enum FinderDesktopHit {
 
     static func at(_ point: CGPoint, includeIconTitle: Bool = false,
                    eventTimestamp: TimeInterval? = nil) async -> Result? {
-        guard inFlight < 2, AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite,
+        guard !Task.isCancelled, inFlight < 2, AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite,
               let expectedPID = try? FinderMembershipService.runningFinderPID() else { return nil }
         let deadline = min(ProcessInfo.processInfo.systemUptime + 0.20,
             eventTimestamp.map { $0 + 0.5 } ?? .infinity)
@@ -60,12 +60,11 @@ enum FinderDesktopHit {
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
               let hit else { return nil }
         guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
-        guard configureTimeout(hit, deadline: deadline) else { return nil }
         var pid: pid_t = 0
-        guard AXUIElementGetPid(hit, &pid) == .success,
-              pid == expectedPID,
-              let hitRole = attribute(hit, kAXRoleAttribute as CFString, deadline: deadline) as? String else { return nil }
-        let hitSubrole = attribute(hit, kAXSubroleAttribute as CFString, deadline: deadline) as? String
+        guard AXUIElementGetPid(hit, &pid) == .success, pid == expectedPID,
+              let initial = ancestryAttributes(hit, deadline: deadline) else { return nil }
+        let hitRole = initial.role
+        let hitSubrole = initial.subrole
         var ancestor: AXUIElement? = hit
         var desktop = false
         var ordinaryWindow = false
@@ -78,13 +77,11 @@ enum FinderDesktopHit {
             // Reject multi-element cycles, not only direct self-parenting.
             guard !visited.contains(where: { CFEqual($0, element) }) else { return nil }
             visited.append(element)
-            guard configureTimeout(element, deadline: deadline) else { return nil }
-            // Reuse the initial role query for the hit itself.
             var ancestorPID: pid_t = 0
-            guard AXUIElementGetPid(element, &ancestorPID) == .success, ancestorPID == pid else { return nil }
-            let role = CFEqual(element, hit) ? hitRole : attribute(element, kAXRoleAttribute as CFString, deadline: deadline) as? String
-            let subrole = CFEqual(element, hit) ? hitSubrole : attribute(element, kAXSubroleAttribute as CFString, deadline: deadline) as? String
-            guard let role else { return nil }
+            guard AXUIElementGetPid(element, &ancestorPID) == .success, ancestorPID == pid,
+                  let attributes = CFEqual(element, hit) ? initial : ancestryAttributes(element, deadline: deadline) else { return nil }
+            let role = attributes.role
+            let subrole = attributes.subrole
             if iconElement == nil && ["AXImage", "AXCell", "AXRow", "AXIcon"].contains(role) {
                 iconElement = element
             }
@@ -104,9 +101,7 @@ enum FinderDesktopHit {
             // A failed parent lookup can conceal an icon or ordinary window
             // ancestor. Never substitute window-layer evidence for a failed
             // or truncated ancestry walk.
-            guard let parent = attribute(element, kAXParentAttribute as CFString, deadline: deadline),
-                  CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
-            let parentElement = parent as! AXUIElement
+            guard let parentElement = attributes.parent else { return nil }
             guard !CFEqual(parentElement, element) else { return nil }
             ancestor = parentElement
         }
@@ -146,6 +141,39 @@ enum FinderDesktopHit {
             return owner.int32Value == finderPID && layer.intValue == desktopLayer
         }
         return false
+    }
+
+    private struct AncestryAttributes {
+        let role: String
+        let subrole: String?
+        let parent: AXUIElement?
+    }
+
+    private nonisolated static func ancestryAttributes(_ element: AXUIElement,
+                                                        deadline: TimeInterval) -> AncestryAttributes? {
+        guard configureTimeout(element, deadline: deadline) else { return nil }
+        var result: CFArray?
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXParentAttribute]
+        guard AXUIElementCopyMultipleAttributeValues(element, names as CFArray,
+            AXCopyMultipleAttributeOptions(rawValue: 0), &result) == .success,
+            ProcessInfo.processInfo.systemUptime < deadline,
+            let values = result as? [AnyObject], values.count == names.count,
+            let role = values[0] as? String, !role.isEmpty else { return nil }
+        let subrole: String?
+        if let value = values[1] as? String { subrole = value }
+        else if values[1] is NSNull { subrole = nil }
+        else if CFGetTypeID(values[1]) == AXValueGetTypeID() {
+            let value = values[1] as! AXValue
+            var error = AXError.success
+            guard AXValueGetType(value) == .axError,
+                  AXValueGetValue(value, .axError, &error),
+                  error == .noValue || error == .attributeUnsupported else { return nil }
+            subrole = nil
+        } else { return nil }
+        let parent: AXUIElement?
+        if CFGetTypeID(values[2]) == AXUIElementGetTypeID() { parent = values[2] as! AXUIElement }
+        else { parent = nil }
+        return AncestryAttributes(role: role, subrole: subrole, parent: parent)
     }
 
     private nonisolated static func configureTimeout(_ element: AXUIElement, deadline: TimeInterval) -> Bool {

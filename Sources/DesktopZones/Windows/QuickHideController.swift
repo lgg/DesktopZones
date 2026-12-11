@@ -282,7 +282,8 @@ final class QuickHideController {
             return
         }
         if event.type == .leftMouseDown && event.clickCount == 1 { resetHitSequence() }
-        guard hitEvents.count < 4 else {
+        // The queue contains at most one double-click sequence. No retries.
+        guard hitEvents.count + (hitRunning ? 1 : 0) < 4 else {
             resetHitSequence()
             return
         }
