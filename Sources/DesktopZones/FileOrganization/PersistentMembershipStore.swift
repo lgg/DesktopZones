@@ -627,7 +627,6 @@ final class PersistentMembershipStore {
         try Task.checkCancellation()
         try validateContext()
         let destination = url
-        let manager = fileManager
         let prepared: ManagedStateFile.PreparedExclusive = try await withCheckedThrowingContinuation { continuation in
             Self.stateQueue.async {
                 continuation.resume(with: Result {
@@ -635,7 +634,7 @@ final class PersistentMembershipStore {
                         throw PersistentMembershipError.conflict(["Saved groups changed on disk; retry after reviewing them."])
                     }
                     let directory = destination.deletingLastPathComponent()
-                    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+                    try FileManager().createDirectory(at: directory, withIntermediateDirectories: true)
                     if backup, let baseline {
                         try RoutineBackupStore.save(baseline, directory: directory,
                             prefix: "persistent-membership.previous-") { _ = try Self.decodeDocument($0) }

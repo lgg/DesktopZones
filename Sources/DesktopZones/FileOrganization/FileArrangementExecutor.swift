@@ -141,13 +141,12 @@ final class FileArrangementExecutor {
         try Task.checkCancellation()
         try requireNoPendingRecovery()
         let destination = pendingURL
-        let manager = fileManager
         let prepared: ManagedStateFile.PreparedExclusive = try await withCheckedThrowingContinuation { continuation in
             Self.journalQueue.async {
                 continuation.resume(with: Result {
                     guard transaction.isValid else { throw FileOrganizationError.invalidUndoSnapshot }
                     let directory = destination.deletingLastPathComponent()
-                    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+                    try FileManager().createDirectory(at: directory, withIntermediateDirectories: true)
                     try RoutineBackupStore.requireAvailable(directory: directory,
                         prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
                     if transaction.action == "UNDO" {
@@ -688,7 +687,7 @@ final class FileArrangementExecutor {
         var expected: [String: DesktopFileIdentity] = [:]
         for item in items {
             guard let identity = item.identity, expected.updateValue(identity, forKey: item.name) == nil else {
-                throw PersistentMembershipError.invalidUndoSnapshot
+                throw FileOrganizationError.invalidUndoSnapshot
             }
         }
         try await verifyExpectedIdentities(expected)
