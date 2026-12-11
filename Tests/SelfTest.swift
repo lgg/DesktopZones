@@ -1115,7 +1115,13 @@ enum DesktopZonesSelfTest {
             do {
                 try await store.reset {
                     checks += 1
-                    if checks == 2 { throw CancellationError() }
+                    if checks == 2 {
+                        require(store.isReplacing, "replacement is active at late authorization")
+                        require(!store.confirmPersistedLayout(), "Finder cannot authorize during layout replacement")
+                        store.addZone()
+                        require(store.zones == before, "ordinary edits are blocked during replacement")
+                        throw CancellationError()
+                    }
                 }
                 require(false, "late reset cancellation must abort")
             } catch is CancellationError {}

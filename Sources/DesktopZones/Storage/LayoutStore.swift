@@ -62,9 +62,7 @@ enum ManagedStateFile {
         try verifyExclusive(prepared)
     }
 
-    /// Publish a complete new journal without replacing an existing entry.
-    /// The temporary file is in the same directory; no coordinate writes occur
-    /// until the exclusive rename succeeds. The staging name disappears at publication.
+    /// Identity of a private staging file before its atomic publication.
     fileprivate struct StagedIdentity: Equatable, Sendable {
         let device: Int64
         let inode: UInt64
@@ -111,6 +109,8 @@ enum ManagedStateFile {
         return prepared
     }
 
+    /// Publish without overwriting an existing endpoint. The sibling staging
+    /// name disappears on successful exclusive rename.
     static func publishExclusive(_ prepared: PreparedExclusive) throws {
         guard stillOwnsStage(prepared) else { throw CocoaError(.fileWriteUnknown) }
         guard renamex_np(prepared.staged.path, prepared.destination.path, UInt32(RENAME_EXCL)) == 0 else {
@@ -618,7 +618,7 @@ final class LayoutStore {
             // If publication or an independent edit made the old baseline
             // uncertain, fail closed instead of retrying against stale bytes.
             do { try verifyDiskBaseline() } catch { throw error }
-            lastPersistenceError = error.localizedDescription
+            if !(error is CancellationError) { lastPersistenceError = error.localizedDescription }
             throw error
         }
     }

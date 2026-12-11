@@ -200,15 +200,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         removeObservers()
     }
 
-    private var canStartManualCommand: Bool {
+    private var manualCommandContextAvailable: Bool {
         ManualCommandPolicy.canStart(visible: visibility.visible, dropQueued: dropQueued,
             modal: NSApp.modalWindow != nil, finderActive: fileOrganizationController?.isPerformingOperation == true,
             loginUpdating: loginItemManager.isUpdating)
     }
 
-    private func manualConsentIsCurrent(_ generation: UInt64) -> Bool {
+    private var canStartManualCommand: Bool {
+        manualCommandContextAvailable && store?.isReplacing != true
+    }
+
+    private func manualConsentIsCurrent(_ generation: UInt64, duringLayoutReplacement: Bool = false) -> Bool {
         ManualCommandPolicy.consentStillCurrent(captured: generation, current: dropGeneration,
-            allowed: canStartManualCommand)
+            allowed: duringLayoutReplacement ? manualCommandContextAvailable : canStartManualCommand)
     }
 
     @objc func togglePanelsHidden() {
@@ -392,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
             do {
                 try await store.reset {
-                    guard self.manualConsentIsCurrent(token), DisplayIdentity.topology == topology,
+                    guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true), DisplayIdentity.topology == topology,
                           self.fileOrganizationController?.isBusy != true,
                           self.fileOrganizationController?.hasPendingRecovery != true,
                           store.zones == layoutBaseline else { throw CancellationError() }
@@ -494,7 +498,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
                     do {
                         try await store.restoreProfile(profile, topology: topology) {
-                            guard self.manualConsentIsCurrent(token), DisplayIdentity.topology == topology,
+                            guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true), DisplayIdentity.topology == topology,
                                   self.fileOrganizationController?.isBusy != true,
                                   self.fileOrganizationController?.hasPendingRecovery != true,
                                   store.zones == layoutBaseline else { throw CancellationError() }
@@ -578,15 +582,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let original = store.zones
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
+                defer { self.refreshMenuState() }
                 do {
                     try await store.restoreProfile(profile, topology: topology) {
-                        guard self.manualConsentIsCurrent(token), self.autoProfilesEnabled,
+                        guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true),
+                              self.autoProfilesEnabled, !self.profiles.isWriting,
                               DisplayIdentity.topology == topology, self.overlayCoordinator?.matchesTopology(topology) == true,
-                              self.overlayCoordinator?.mode == .locked, self.quickHide?.isHidden != true,
-                              self.fileOrganizationController?.isBusy == false,
-                              self.fileOrganizationController?.hasPendingRecovery == false,
-                              !self.dragObserver.isTracking, store.zones == original else { throw CancellationError() }
+                              AutomaticProfilePolicy.canRestore(manualAllowed: self.manualCommandContextAvailable,
+                                  locked: self.overlayCoordinator?.mode == .locked,
+                                  sessionVisible: self.overlayCoordinator?.isSessionVisible == true,
+                                  finderBusy: self.fileOrganizationController?.isBusy,
+                                  recoveryPending: self.fileOrganizationController?.hasPendingRecovery,
+                                  quickHidden: self.quickHide?.isHidden == true, dragTracking: self.dragObserver.isTracking),
+                              store.zones == original else { throw CancellationError() }
                         try self.profiles.requireBaseline(baseline)
                     }
                     self.overlayCoordinator?.refreshScreen()
@@ -661,7 +669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
             do {
                 try await store.importLayout(from: url, expected: input) {
-                    guard self.manualConsentIsCurrent(token), DisplayIdentity.topology == topology,
+                    guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true), DisplayIdentity.topology == topology,
                           self.fileOrganizationController?.isBusy != true,
                           self.fileOrganizationController?.hasPendingRecovery != true,
                           store.zones == layoutBaseline else { throw CancellationError() }
@@ -1325,8 +1333,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         }
         if profiles.isWriting || store?.isReplacing == true {
-            // Profile staging has its own authorization boundary. Do not exit
-            // while the requested save or removal is awaiting publication.
+            // A confirmed layout/profile write is still being prepared.
+            // Do not exit until it reaches its publication or cancellation boundary.
+            if NSApp.modalWindow == nil {
+                let alert = NSAlert()
+                alert.messageText = L10n.text("Layout or profile is being saved.")
+                alert.informativeText = L10n.text("Quit after the current layout operation finishes.")
+                alert.runModal()
+            }
             return .terminateCancel
         }
         let decision = TerminationSafetyPolicy.decision(

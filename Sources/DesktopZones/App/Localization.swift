@@ -21,6 +21,8 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
+        "Layout or profile is being saved.": "Раскладка или профиль сохраняется.",
+        "Quit after the current layout operation finishes.": "Закрой приложение после завершения текущей операции с раскладкой.",
         "Launch at Login (Clean Up Legacy Registration)…": "Автозапуск (очистить старую регистрацию)…",
         "A previous Finder operation is still finishing.": "Предыдущая операция Finder ещё завершается.",
         "Desktop Zones did not open or modify recovery data. Reopen after the previous operation exits.": "Desktop Zones не открывал и не изменял данные восстановления. Открой приложение после завершения предыдущей операции.",
