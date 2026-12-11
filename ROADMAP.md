@@ -4,7 +4,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Execution policy
 - On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
-- On 2026-12-11 the owner lifted the CI freeze for standard GitHub-hosted macOS runners. Consolidate changes before CI; keep hosted build verification and native acceptance separate.
+- On 2026-12-11 the owner authorized standard GitHub-hosted macOS runners, then explicitly paused CI and packaging again for repeated source-audit correction passes. Consolidate reviewed code into `main` without triggering CI; do not resume builds or release publication until the owner requests final verification. Keep hosted build verification and native acceptance separate.
 - Hosted CI compiles and runs self-tests and verifies packaged bundles; real Finder/AX behavior still requires separate native acceptance.
 - Preserve upstream attribution.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
@@ -30,7 +30,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
 - [ ] Static audit of every changed path, migration, error handling, memory/lifecycle and race conditions.
 
-## Final gate (CI and preview publication authorized; native acceptance pending)
+## Final gate (CI paused for repeated audits; native acceptance pending)
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.
 - [ ] Package ad-hoc-signed preview DMG and ZIP after both hosted builds pass; notarize if credentials become available.

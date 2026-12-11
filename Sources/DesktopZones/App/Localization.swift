@@ -21,6 +21,9 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
+        "Launch at Login (Clean Up Legacy Registration)…": "Автозапуск (очистить старую регистрацию)…",
+        "A previous Finder operation is still finishing.": "Предыдущая операция Finder ещё завершается.",
+        "Desktop Zones did not open or modify recovery data. Reopen after the previous operation exits.": "Desktop Zones не открывал и не изменял данные восстановления. Открой приложение после завершения предыдущей операции.",
         "Update expanded group assignments while retaining unavailable members and collapsed or disconnected zones. Files and icon coordinates are unchanged.": "Обновить состав развёрнутых групп, сохранив отсутствующие файлы, свёрнутые зоны и зоны отключённых мониторов. Файлы и координаты значков не изменятся.",
         "Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.": "Невозможно сохранить группы по непроверенным координатам Finder. Отключите сортировку и стопки рабочего стола.",
         "Lock the layout and finish any active Finder operation before hiding the desktop.": "Закрепи раскладку и заверши активную операцию Finder перед скрытием рабочего стола.",

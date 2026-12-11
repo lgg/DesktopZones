@@ -434,6 +434,10 @@ final class MenuBarManager: NSObject, NSMenuDelegate {
             loginItem.title = L10n.text("Launch at Login (Needs Approval)…")
             loginItem.state = .mixed
             loginItem.isEnabled = true
+        case .legacyNeedsCleanup:
+            loginItem.title = L10n.text("Launch at Login (Clean Up Legacy Registration)…")
+            loginItem.state = .mixed
+            loginItem.isEnabled = true
         case .unavailable:
             loginItem.title = L10n.text("Launch at Login (Unavailable)")
             loginItem.state = .off

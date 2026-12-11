@@ -7,6 +7,7 @@ enum LoginItemState: Equatable, Sendable {
     case disabled
     case enabled
     case requiresApproval
+    case legacyNeedsCleanup
     case unavailable
     case updating
 }
@@ -86,13 +87,15 @@ final class LoginItemManager {
         guard let bytes = try? ManagedStateFile.read(launchAgentURL), Self.isOwnedLegacyPlist(bytes) else {
             return .unavailable
         }
-        switch SMAppService.statusForLegacyPlist(at: launchAgentURL) {
-        case .requiresApproval:
-            return .requiresApproval
-        case .notRegistered, .enabled, .notFound:
-            return .enabled
-        @unknown default:
-            return .unavailable
+        return Self.legacyState(for: SMAppService.statusForLegacyPlist(at: launchAgentURL))
+    }
+
+    static func legacyState(for status: SMAppService.Status) -> LoginItemState {
+        switch status {
+        case .requiresApproval: return .requiresApproval
+        case .enabled: return .enabled
+        case .notRegistered, .notFound: return .legacyNeedsCleanup
+        @unknown default: return .unavailable
         }
     }
 
@@ -123,7 +126,7 @@ final class LoginItemManager {
             try SMAppService.mainApp.register()
         case .requiresApproval:
             SMAppService.openSystemSettingsLoginItems()
-        case .unavailable, .updating:
+        case .unavailable, .updating, .legacyNeedsCleanup:
             throw LoginItemError.unavailable
         }
     }
@@ -132,7 +135,7 @@ final class LoginItemManager {
         switch legacyState {
         case .disabled:
             try await installLegacyLaunchAgent()
-        case .enabled:
+        case .enabled, .legacyNeedsCleanup:
             try await removeLegacyLaunchAgent()
         case .requiresApproval:
             SMAppService.openSystemSettingsLoginItems()

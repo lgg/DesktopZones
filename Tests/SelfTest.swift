@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import Darwin
 import ImageIO
+import ServiceManagement
 
 @main
 enum DesktopZonesSelfTest {
@@ -12,6 +13,10 @@ enum DesktopZonesSelfTest {
         try await testFinderWorkerTransport()
         testFinderScriptCompilation()
         try await testBoundedLoginProcess()
+        require(LoginItemManager.legacyState(for: .enabled) == .enabled, "registered legacy login item is enabled")
+        require(LoginItemManager.legacyState(for: .notRegistered) == .legacyNeedsCleanup &&
+            LoginItemManager.legacyState(for: .notFound) == .legacyNeedsCleanup,
+            "stale legacy registration is not reported as enabled")
         testAXTimeBudget()
         var hover = DropHoverAdmission()
         let hoverKey = DropHoverAdmission.Key(sequence: 1, pasteboardChange: 2)
@@ -33,6 +38,8 @@ enum DesktopZonesSelfTest {
         try testNativeHideTransitionSession()
         try await testGroupPublicationContext()
         try await testDirectoryEntrySignatures()
+        try await testDropOriginVerification()
+        try await testCancelledWatcherDoesNotReplay()
         try testRoutineBackupRotation()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
@@ -1718,6 +1725,78 @@ enum DesktopZonesSelfTest {
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: firstDirectory)
             require(!watcher.matches(retargeted) && !watcher.running,
                 "stamp authorization independently rejects a retargeted Desktop before event delivery")
+        }
+    }
+
+    @MainActor
+    private static func testDropOriginVerification() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let root = url.deletingLastPathComponent()
+            let desktop = root.appendingPathComponent("Desktop", isDirectory: true)
+            try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: false)
+            let item = desktop.appendingPathComponent("item.txt")
+            try Data([1]).write(to: item)
+            let origin = try DesktopDropOrigin.capture(desktop)
+            let expected = try await PersistentMembershipStore.readDropIdentities(urls: [item], origin: origin)
+            require(expected.count == 1 && expected["item.txt"]?.isValid == true,
+                "drop captures verified identities from the original directory")
+            let outside = root.appendingPathComponent("outside.txt")
+            try Data([2]).write(to: outside)
+            do {
+                _ = try await PersistentMembershipStore.readDropIdentities(urls: [outside], origin: origin)
+                require(false, "external URL must not be accepted by background drop verification")
+            } catch {}
+            let replacement = desktop.appendingPathComponent("replacement.txt")
+            try Data([3]).write(to: replacement)
+            try FileManager.default.removeItem(at: item)
+            try FileManager.default.moveItem(at: replacement, to: item)
+            do {
+                _ = try await PersistentMembershipStore.readDropIdentities(urls: [item], origin: origin)
+                require(false, "same-name replacement after drop must be refused")
+            } catch {}
+            let fresh = try DesktopDropOrigin.capture(desktop)
+            let newIDs = try await PersistentMembershipStore.readDropIdentities(urls: [item], origin: fresh)
+            require(newIDs["item.txt"] != nil && newIDs != expected, "new drop captures a different file identity")
+            let link = root.appendingPathComponent("DesktopLink")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: desktop)
+            let linked = try DesktopDropOrigin.capture(link)
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+            do { try linked.verify(); require(false, "retargeted Desktop alias must be refused") }
+            catch {}
+        }
+    }
+
+    @MainActor
+    private static func testCancelledWatcherDoesNotReplay() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let root = url.deletingLastPathComponent()
+            let watcher = DesktopDirectoryWatcher()
+            var deliveries = 0
+            watcher.onChange = { deliveries += 1 }
+            watcher.canSchedule = { true }
+            let started = await watcher.start(url: root)
+            require(started, "watcher starts for cancellation regression")
+            defer { watcher.stop() }
+            guard started, let original = watcher.stamp else { return }
+            // Write and cancel in the same main-actor turn, before the queued
+            // filesystem notification can be handled.
+            try Data([1]).write(to: root.appendingPathComponent("cancelled.txt"))
+            watcher.cancelPending()
+            require(!watcher.matches(original), "cancel invalidates the old stamp immediately")
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while watcher.running && watcher.stamp == nil && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            require(watcher.running && watcher.stamp != nil, "new baseline completes after cancellation")
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+            require(deliveries == 0, "queued pre-cancellation notification is not replayed")
+            try Data([2]).write(to: root.appendingPathComponent("new-event.txt"))
+            let deliveryDeadline = ProcessInfo.processInfo.systemUptime + 8
+            while deliveries == 0 && watcher.running && ProcessInfo.processInfo.systemUptime < deliveryDeadline {
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            require(deliveries == 1, "independent post-cancellation event is still delivered")
         }
     }
 
