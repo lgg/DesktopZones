@@ -81,11 +81,14 @@ jobs:
             --title "Desktop Zones $version (preview)" \
             --notes "Promoted without rebuilding from successful macOS CI run $RUN_ID, commit $SOURCE_SHA. Ad-hoc signed, not notarized. Native Finder, Accessibility, Quick Hide and multi-display acceptance remains pending." \
             "$PROMOTION_DIR"/dist/*
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$PROMOTION_DIR/draft.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag and .draft == true)] | if length == 1 then .[0] else error("Expected one draft") end' > "$PROMOTION_DIR/draft.json"
           python3 scripts/verify-promotion.py draft "$PROMOTION_DIR" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
+          release_id=$(jq -er '.id | select(type == "number" and . > 0)' "$PROMOTION_DIR/draft.json")
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.draft == false and .prerelease == true' | grep -Fx true
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F draft=false --silent
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.draft == false and .prerelease == true' | grep -Fx true
       - name: Clean promotion workspace
         if: always()
         run: |

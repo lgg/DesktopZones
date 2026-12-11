@@ -110,7 +110,7 @@ final class LayoutProfileStore {
     }
 
     private func stateBytes() throws -> Data? {
-        try ManagedStateFile.read(url)
+        try StateIOObservation.measure("profile catalog read") { try ManagedStateFile.read(url) }
     }
 
     private nonisolated static func decodeCatalog(_ bytes: Data?) throws -> LayoutProfileCatalog {

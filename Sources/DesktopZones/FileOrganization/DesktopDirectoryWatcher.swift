@@ -158,20 +158,18 @@ final class DesktopDirectoryWatcher {
 
     func matches(_ expected: Stamp) -> Bool {
         guard stamp == expected, let requestedURL, let watchedURL, let baseline else { return false }
-        do {
-            guard requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
-                invalidate()
-                return false
-            }
-            // Final authorization must be synchronous, but must not enumerate
-            // thousands of directory entries. A changed root version vetoes
-            // the operation until a new full background observation completes.
-            let current = try StateIOObservation.measure("desktop root authorization") {
-                try DesktopDirectoryEntries.currentVersion(at: watchedURL)
-            }
-            guard current.root == baseline.root else { invalidate(); return false }
-            return current == baseline.version
-        } catch { invalidate(); return false }
+        return StateIOObservation.measure("desktop root authorization") {
+            do {
+                guard requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
+                    invalidate()
+                    return false
+                }
+                // Compare the root revision without enumerating its entries.
+                let current = try DesktopDirectoryEntries.currentVersion(at: watchedURL)
+                guard current.root == baseline.root else { invalidate(); return false }
+                return current == baseline.version
+            } catch { invalidate(); return false }
+        }
     }
 
     func matchesFull(_ expected: Stamp) async -> Bool {

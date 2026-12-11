@@ -3,8 +3,6 @@ import Foundation
 import Darwin
 import Dispatch
 
-/// App-owned state must be a regular file. Missing is distinct from an
-/// unreadable path or dangling symlink; neither may be silently overwritten.
 enum StateIOObservation {
     // Emit only slow boundaries; no paths, contents, polling or new workers.
     static func measure<T>(_ operation: String, _ body: () throws -> T) rethrows -> T {
@@ -19,6 +17,8 @@ enum StateIOObservation {
     }
 }
 
+/// App-owned state must be a regular file. Missing is distinct from an
+/// unreadable path or dangling symlink; neither may be silently overwritten.
 enum ManagedStateFile {
     static func existsOrUncertain(_ url: URL) -> Bool {
         var info = stat()

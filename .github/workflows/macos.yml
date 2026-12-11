@@ -43,6 +43,9 @@ jobs:
           xcodebuild -version
           swift --version
           swift package dump-package >/dev/null
+      - name: Test release promotion contract
+        if: matrix.arch == 'arm64'
+        run: python3 scripts/test-promotion.py
       - name: Run full self-tests and verify release ZIP
         run: ./scripts/verify-release.sh
       - name: Validate architecture and prepare installation image

@@ -39,6 +39,7 @@ enum DesktopZonesSelfTest {
         try testNativeHideTransitionSession()
         try await testGroupPublicationContext()
         try await testDirectoryEntrySignatures()
+        try await testDirectoryEntryBudget()
         try await testDropOriginVerification()
         try await testCancelledWatcherDoesNotReplay()
         try testRoutineBackupRotation()
@@ -1949,6 +1950,34 @@ enum DesktopZonesSelfTest {
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: firstDirectory)
             require(!watcher.matches(retargeted) && !watcher.running,
                 "stamp authorization independently rejects a retargeted Desktop before event delivery")
+        }
+    }
+
+    @MainActor
+    private static func testDirectoryEntryBudget() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let root = url.deletingLastPathComponent()
+            for index in 0..<4096 {
+                try Data().write(to: root.appendingPathComponent("entry-\(index)"))
+            }
+            let watcher = DesktopDirectoryWatcher()
+            let started = await watcher.start(url: root)
+            require(started, "watcher admits 4096 visible entries")
+            defer { watcher.stop() }
+            guard let stamp = watcher.stamp else {
+                require(false, "large directory baseline available")
+                return
+            }
+            require(watcher.matches(stamp), "large directory root admission succeeds")
+            let fullMatch = await watcher.matchesFull(stamp)
+            require(fullMatch, "large directory background verification succeeds")
+            try Data().write(to: root.appendingPathComponent("overflow"))
+            require(!watcher.matches(stamp), "large directory mutation revokes prior admission")
+            let stale = await watcher.matchesFull(stamp)
+            require(!stale, "overflow directory rejects stale full verification")
+            watcher.stop()
+            let overflow = await watcher.start(url: root)
+            require(!overflow, "watcher refuses 4097 visible entries")
         }
     }
 

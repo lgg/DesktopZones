@@ -97,7 +97,7 @@ def package_names(version, arch):
 def extract_verified(archive, target, version, arch, metadata):
     expected = package_names(version, arch)
     _, size, checksum = metadata
-    require(0 < archive.stat().st_size <= MAX_BYTES, "Invalid archive size")
+    require(archive.stat().st_size == size and 0 < size <= MAX_BYTES, "Artifact size mismatch")
     # GitHub's artifact digest, when present, authenticates the downloaded ZIP.
     if checksum is not None:
         require(digest(archive) == checksum.removeprefix("sha256:"), "Artifact digest mismatch")

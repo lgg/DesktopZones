@@ -614,7 +614,7 @@ final class PersistentMembershipStore {
     }
 
     private func stateBytes() throws -> Data? {
-        try ManagedStateFile.read(url)
+        try StateIOObservation.measure("membership state read") { try ManagedStateFile.read(url) }
     }
 
     private nonisolated static let stateQueue = DispatchQueue(label: "com.steven.DesktopZones.membership-state", qos: .userInitiated)
