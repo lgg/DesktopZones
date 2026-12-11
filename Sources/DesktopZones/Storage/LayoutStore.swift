@@ -353,6 +353,10 @@ final class LayoutStore {
     private var displayViewports: [String: CGSize] = [:]
     private var primaryDisplayID: String?
     private var saveTimer: Timer?
+    private var saveGeneration: UInt64 = 0
+    private var saveInFlight = false
+    private var queuedSaveGeneration: UInt64?
+    private nonisolated static let saveQueue = DispatchQueue(label: "com.steven.DesktopZones.layout-save", qos: .utility)
     private(set) var writesBlocked = false
     private(set) var lastPersistenceError: String?
     private(set) var loadedValidDocument = false
@@ -410,14 +414,14 @@ final class LayoutStore {
             lastSavedData = bytes
             zones = candidate
             nextOffset = 0
-            saveTimer?.invalidate()
-            saveTimer = nil
+            discardScheduledSave()
             lastPersistenceError = nil
         } catch { lastPersistenceError = error.localizedDescription }
     }
 
     func delete(id: String) {
         guard !writesBlocked else { return }
+        guard zones.contains(where: { $0.id == id }) else { return }
         zones.removeAll { $0.id == id }
         scheduleSave()
     }
@@ -553,8 +557,7 @@ final class LayoutStore {
         try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
         lastSavedData = data
         lastPersistenceError = nil
-        saveTimer?.invalidate()
-        saveTimer = nil
+        discardScheduledSave()
         zones = imported
         nextOffset = 0
     }
@@ -574,13 +577,16 @@ final class LayoutStore {
         try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
         lastSavedData = data
         lastPersistenceError = nil
-        saveTimer?.invalidate()
-        saveTimer = nil
+        discardScheduledSave()
         zones = merged
         nextOffset = 0
     }
 
     private func encodedLayout(_ zones: [Zone]) throws -> Data {
+        try Self.encode(zones)
+    }
+
+    private nonisolated static func encode(_ zones: [Zone]) throws -> Data {
         guard LayoutValidation.valid(zones) else { throw LayoutError.invalidDocument }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -594,11 +600,15 @@ final class LayoutStore {
     func updateViewport(_ size: CGSize) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return }
         viewport = size
-        zones = zones.map { $0.displayID == nil ? ZoneLayout.clamp($0, to: size) : $0 }
+        let updated = zones.map { $0.displayID == nil ? ZoneLayout.clamp($0, to: size) : $0 }
+        guard updated != zones else { return }
+        zones = updated
         scheduleSave()
     }
 
     func discardScheduledSave() {
+        saveGeneration &+= 1
+        queuedSaveGeneration = nil
         saveTimer?.invalidate()
         saveTimer = nil
     }
@@ -622,14 +632,81 @@ final class LayoutStore {
     }
 
     private func scheduleSave() {
+        discardScheduledSave()
         guard !writesBlocked else { return }
-        saveTimer?.invalidate()
+        let generation = saveGeneration
         saveTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.saveTimer = nil
-                self?.save()
+            Task { @MainActor [weak self] in
+                guard let self, self.saveGeneration == generation else { return }
+                self.saveTimer = nil
+                await self.saveInBackground(generation: generation)
             }
         }
+    }
+
+    private struct BackgroundSave: Sendable {
+        let bytes: Data
+        let prepared: ManagedStateFile.PreparedExclusive?
+    }
+
+    private nonisolated static func prepareSave(zones: [Zone], url: URL, expected: Data?) async throws -> BackgroundSave {
+        try await withCheckedThrowingContinuation { continuation in
+            saveQueue.async {
+                continuation.resume(with: Result {
+                    let bytes = try Self.encode(zones)
+                    guard try ManagedStateFile.read(url) == expected else { throw LayoutError.externalChange }
+                    guard bytes != expected else { return BackgroundSave(bytes: bytes, prepared: nil) }
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    let prepared = try ManagedStateFile.prepareExclusive(bytes, at: url)
+                    return BackgroundSave(bytes: bytes, prepared: prepared)
+                })
+            }
+        }
+    }
+
+    private func saveInBackground(generation: UInt64) async {
+        guard generation == saveGeneration, !writesBlocked else { return }
+        guard !saveInFlight else { queuedSaveGeneration = generation; return }
+        saveInFlight = true
+        defer {
+            saveInFlight = false
+            if let queued = queuedSaveGeneration {
+                queuedSaveGeneration = nil
+                Task { @MainActor [weak self] in
+                    await self?.saveInBackground(generation: queued)
+                }
+            }
+        }
+        let snapshot = zones
+        let expected = lastSavedData
+        do {
+            let result = try await Self.prepareSave(zones: snapshot, url: storageURL, expected: expected)
+            defer { if let prepared = result.prepared { ManagedStateFile.discardPrepared(prepared) } }
+            // Staging has no effect on the active layout. A newer edit,
+            // explicit flush, reset, import or quit invalidates this generation.
+            guard generation == saveGeneration, !writesBlocked, !Task.isCancelled,
+                  zones == snapshot, lastSavedData == expected else { return }
+            try verifyDiskBaseline()
+            if let prepared = result.prepared {
+                try ManagedStateFile.publishReplacement(prepared, expected: expected)
+                try ManagedStateFile.verifyExclusive(prepared)
+                lastSavedData = result.bytes
+            }
+            lastPersistenceError = nil
+        } catch {
+            guard generation == saveGeneration, !Task.isCancelled else { return }
+            do { try verifyDiskBaseline() } catch { return }
+            lastPersistenceError = error.localizedDescription
+            NSLog("Desktop Zones background layout save failed: %@", error.localizedDescription)
+        }
+    }
+
+    // Explicit flushes remain synchronous for quit and Finder authorization.
+    // Tests and callers needing a nonblocking save can await this same path.
+    func savePendingInBackground() async {
+        guard !writesBlocked else { return }
+        discardScheduledSave()
+        await saveInBackground(generation: saveGeneration)
     }
 
     private func load() {
@@ -710,7 +787,10 @@ final class LayoutStore {
             flushSave()
             // save() verifies the replacement bytes before reporting success.
             return lastPersistenceError == nil && !writesBlocked && lastSavedData == encoded
-        } catch { return false }
+        } catch {
+            lastPersistenceError = error.localizedDescription
+            return false
+        }
     }
 
     /// CLI acceptance runs with layout writes disabled. Before permitting

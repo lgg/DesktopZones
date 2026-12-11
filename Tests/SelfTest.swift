@@ -1029,6 +1029,7 @@ enum DesktopZonesSelfTest {
         try testLaunchAgentConfiguration()
 
         try testPersistence()
+        try await testBackgroundLayoutSave()
         try testCorruptLayoutFallback()
         try testFutureLayoutPreserved()
         try testReadOnlyLayout()
@@ -1060,6 +1061,31 @@ enum DesktopZonesSelfTest {
             let second = LayoutStore(storageURL: url, viewport: viewport)
             require(second.zones.count == 2, "zone count persistence")
             require(second.zones == first.zones, "layout value persistence")
+        }
+    }
+
+    @MainActor
+    private static func testBackgroundLayoutSave() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
+            store.addZone()
+            await store.savePendingInBackground()
+            let persisted = try ManagedStateFile.read(url)
+            require(!store.hasUnsavedChanges && persisted != nil, "background save publishes current layout")
+            store.addZone()
+            let obsolete = Task { @MainActor in await store.savePendingInBackground() }
+            await Task.yield()
+            store.reset()
+            let resetBytes = try ManagedStateFile.read(url)
+            await obsolete.value
+            let after = try ManagedStateFile.read(url)
+            require(after == resetBytes && !store.hasUnsavedChanges, "obsolete save cannot overwrite a synchronous reset")
+            store.addZone()
+            let external = Data("{\"version\":99,\"zones\":[]}".utf8)
+            try external.write(to: url)
+            await store.savePendingInBackground()
+            let preserved = try ManagedStateFile.read(url)
+            require(store.writesBlocked && preserved == external, "background save preserves independently changed layout")
         }
     }
 
