@@ -110,9 +110,9 @@ Layouts, saved groups and recovery data are stored locally under `~/Library/Appl
 | Quick Hide | Menu cover and restoration observed on that earlier build; desktop double-click hiding failed. A source correction is pending verification |
 | Native icon hiding | Not implemented; safe native visibility and unchanged dynamic wallpaper remain unresolved |
 | Native acceptance | Finder dragging, zone editing, mixed displays, permissions and interrupted operations still require real-Mac checks |
-| Releases | No validated fork binary published |
+| Releases | [Hosted-CI preview packages](https://github.com/lgg/DesktopZones/releases); native acceptance remains pending |
 
-See the [current technical status](docs/current-status.md), [native validation checklist](docs/native-validation.md) and [roadmap](ROADMAP.md) for details. Report reproducible problems through [GitHub Issues](https://github.com/lgg/DesktopZones/issues), including your macOS version and display configuration.
+See the [0.7.2 reliability audit](docs/reliability-audit-0.7.2.md), the [current technical status](docs/current-status.md), [native validation checklist](docs/native-validation.md) and [roadmap](ROADMAP.md) for details. Report reproducible problems through [GitHub Issues](https://github.com/lgg/DesktopZones/issues), including your macOS version and display configuration.
 
 ## Credits
 

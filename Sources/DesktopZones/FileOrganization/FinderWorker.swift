@@ -101,6 +101,7 @@ enum FinderWorker {
     }
 
     private enum WaitOutcome: Sendable { case exited, timedOut, undrained }
+    private enum ReadyOutcome: Sendable, Equatable { case ready, ended, timedOut }
 
     static func cancelActiveWrite() {
         guard activeWrites else { return }
@@ -114,7 +115,7 @@ enum FinderWorker {
             guard !undrained.process.isRunning else {
                 throw FileOrganizationError.finder(message: "The previous Finder worker has not exited.", number: nil)
             }
-            cleanup(undrained.directory)
+            scheduleCleanup(undrained.directory)
             self.undrained = nil
         }
         guard !running else {
@@ -130,9 +131,10 @@ enum FinderWorker {
         active = session
         defer {
             if session.process.isRunning { undrained = session }
-            else { cleanup(session.directory) }
+            else { scheduleCleanup(session.directory) }
         }
-        let ready = await awaitReady(session)
+        let readiness = await awaitReady(session)
+        let ready = readiness == .ready
         if ready {
             do {
                 try Task.checkCancellation()
@@ -150,7 +152,7 @@ enum FinderWorker {
             // No authorization is sent if compilation, worker startup or the
             // readiness handshake fails. An error response may already exist.
             try? session.permit.close()
-            if session.process.isRunning { session.process.terminate() }
+            if readiness == .timedOut, session.process.isRunning { session.process.terminate() }
         }
         let outcome = await awaitExit(session, timeout: ready ? 25 : 1)
         guard case .exited = outcome else {
@@ -158,16 +160,32 @@ enum FinderWorker {
         }
         try Task.checkCancellation()
         guard !cancelled else { throw CancellationError() }
-        guard let data = try ManagedStateFile.read(session.directory.appendingPathComponent("result.json")),
-              session.process.terminationReason == .exit, session.process.terminationStatus == 0 else {
-            throw FileOrganizationError.finder(message: "Finder worker exited without a valid result.", number: nil)
-        }
-        let response = try JSONDecoder().decode(FinderWorkerResponse.self, from: data)
+        let response = try await readResponse(session)
+        try Task.checkCancellation()
+        guard !cancelled else { throw CancellationError() }
         if case let .failed(message, number) = response {
             throw FileOrganizationError.finder(message: message, number: number)
         }
         guard ready else { throw FileOrganizationError.malformedFinderResult }
         return response
+    }
+
+    private nonisolated static func scheduleCleanup(_ directory: URL) {
+        queue.async { cleanup(directory) }
+    }
+
+    private nonisolated static func readResponse(_ session: Session) async throws -> FinderWorkerResponse {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result {
+                    guard session.process.terminationReason == .exit, session.process.terminationStatus == 0,
+                          let data = try ManagedStateFile.read(session.directory.appendingPathComponent("result.json")) else {
+                        throw FileOrganizationError.finder(message: "Finder worker exited without a valid result.", number: nil)
+                    }
+                    return try JSONDecoder().decode(FinderWorkerResponse.self, from: data)
+                })
+            }
+        }
     }
 
     private nonisolated static func cleanup(_ directory: URL) {
@@ -215,18 +233,22 @@ enum FinderWorker {
         }
     }
 
-    private nonisolated static func awaitReady(_ session: Session) async -> Bool {
+    private nonisolated static func awaitReady(_ session: Session) async -> ReadyOutcome {
         await withCheckedContinuation { continuation in
             queue.async {
                 var descriptor = pollfd(fd: session.readiness.fileDescriptor,
                     events: Int16(POLLIN | POLLHUP), revents: 0)
                 let result = poll(&descriptor, 1, 10_000)
-                guard result > 0, descriptor.revents & Int16(POLLIN) != 0 else {
-                    continuation.resume(returning: false)
+                guard result > 0 else {
+                    continuation.resume(returning: .timedOut)
+                    return
+                }
+                guard descriptor.revents & Int16(POLLIN) != 0 else {
+                    continuation.resume(returning: .ended)
                     return
                 }
                 let byte = try? session.readiness.read(upToCount: 1)
-                continuation.resume(returning: byte == Data([0x52]))
+                continuation.resume(returning: byte == Data([0x52]) ? .ready : .ended)
             }
         }
     }

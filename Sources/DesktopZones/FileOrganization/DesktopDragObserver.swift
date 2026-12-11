@@ -23,6 +23,9 @@ final class DesktopDragObserver {
     var canObserve: (() -> Bool)?
     var onBeginDesktopDrag: (@MainActor () async -> NativeDragBaseline?)?
     var onDesktopDrag: (@MainActor (NativeDragBaseline, NativeDragEvidence) async -> Void)?
+    var hasConfirmedDrag: Bool {
+        checkedSource || captureTask != nil || completionTask != nil
+    }
     var isTracking: Bool {
         if sourceHitTask != nil || captureTask != nil || completionTask != nil { return true }
         guard startPoint != nil, let startTimestamp else { return false }

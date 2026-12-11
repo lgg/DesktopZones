@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return false }
             guard let topology = DisplayIdentity.topology, overlayCoordinator?.matchesTopology(topology) == true else { return false }
             return self.canStartManualCommand && !self.nativeHideJournal.hasPending &&
-                !self.dragObserver.isTracking && self.fileOrganizationController?.isBusy != true &&
+                !self.dragObserver.hasConfirmedDrag && self.fileOrganizationController?.isBusy != true &&
                 overlayCoordinator?.mode == .locked && overlayCoordinator?.isSessionVisible == true && NSApp.modalWindow == nil
         }
         quickHide.onVisibilityChanged = { [weak self, weak overlayCoordinator, weak menuBarManager] hidden in
