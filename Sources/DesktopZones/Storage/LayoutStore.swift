@@ -429,18 +429,18 @@ final class LayoutStore {
 
     func move(id: String, x: CGFloat, y: CGFloat) {
         guard x.isFinite, y.isFinite else { return }
-        if update(id: id, transform: { zone in
+        update(id: id, transform: { zone in
             let size = viewportFor(zone)
             return ZoneLayout.move(ZoneLayout.clamp(zone, to: size), toX: x, y: y, in: size)
-        }) { scheduleSave() }
+        })
     }
 
     func resize(id: String, width: CGFloat, height: CGFloat) {
         guard width.isFinite, height.isFinite else { return }
-        if update(id: id, transform: { zone in
+        update(id: id, transform: { zone in
             let size = viewportFor(zone)
             return ZoneLayout.resize(ZoneLayout.clamp(zone, to: size), width: width, height: height, in: size)
-        }) { scheduleSave() }
+        })
     }
 
     // Persist display assignment once; disconnected zones remain in storage untouched.
@@ -470,19 +470,19 @@ final class LayoutStore {
 
     func rename(id: String, name: String?) {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if update(id: id, transform: { original in
+        update(id: id, transform: { original in
             var zone = original
             zone.name = trimmed.flatMap { $0.isEmpty ? nil : String($0.prefix(256)) }
             return zone
-        }) { scheduleSave() }
+        })
     }
 
     func setCollapsed(id: String, collapsed: Bool) {
-        if update(id: id, transform: { original in
+        update(id: id, transform: { original in
             var zone = original
             zone.collapsed = collapsed ? true : nil
             return zone
-        }) { scheduleSave() }
+        })
     }
 
     @discardableResult
@@ -491,15 +491,13 @@ final class LayoutStore {
             lastPersistenceError = "Invalid zone transparency."
             return false
         }
-        let updated = update(id: id) { original in
+        return update(id: id) { original in
             var zone = original
             zone.transparencyOverride = transparency.map { min(max($0, 0), 1) }
             zone.extensionRules = extensions.isEmpty ? nil : extensions
             zone.excludedNames = exclusions.isEmpty ? nil : exclusions
             return zone
         }
-        if updated { scheduleSave() }
-        return updated
     }
 
     @discardableResult
@@ -511,8 +509,10 @@ final class LayoutStore {
         var candidate = zones
         candidate[index] = ZoneLayout.clamp(zone, to: size)
         guard LayoutValidation.valid(candidate) else { lastPersistenceError = "Invalid zone geometry."; return false }
-        zones = candidate
-        scheduleSave()
+        if candidate != zones {
+            zones = candidate
+            scheduleSave()
+        }
         return true
     }
 
@@ -524,7 +524,7 @@ final class LayoutStore {
         let destination = url.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent(url.lastPathComponent).standardizedFileURL
         guard !isManagedStateURL(destination) else { throw LayoutError.invalidDocument }
-        let expected = try ManagedStateFile.read(destination, requireOwner: false)
+        let expected = try ManagedStateFile.read(destination)
         // Do not write through symlinks or overwrite an unverified destination.
         let prepared = try ManagedStateFile.prepareExclusive(encodedLayout(zones), at: destination)
         defer { ManagedStateFile.discardPrepared(prepared) }
@@ -563,7 +563,10 @@ final class LayoutStore {
             imported[index].displayID = primaryDisplayID
         }
         guard LayoutValidation.valid(imported) else { throw LayoutError.invalidDocument }
-        guard imported != zones else { return }
+        if imported == zones {
+            guard confirmPersistedLayout() else { throw LayoutError.externalChange }
+            return
+        }
         discardScheduledSave()
         let directory = storageURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -646,7 +649,10 @@ final class LayoutStore {
         var candidate = zones
         candidate[index] = transform(zones[index])
         guard LayoutValidation.valid(candidate) else { lastPersistenceError = "Invalid zone settings."; return false }
-        zones = candidate
+        if candidate != zones {
+            zones = candidate
+            scheduleSave()
+        }
         return true
     }
 
@@ -756,10 +762,10 @@ final class LayoutStore {
         }
     }
 
-    private func save() {
+    private func save(encoded: Data? = nil) {
         guard !writesBlocked else { return }
         do {
-            let data = try encodedLayout(zones)
+            let data = try encoded ?? encodedLayout(zones)
             try verifyDiskBaseline()
             if data != lastSavedData {
                 try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
@@ -812,7 +818,8 @@ final class LayoutStore {
                 lastPersistenceError = nil
                 return true
             }
-            flushSave()
+            discardScheduledSave()
+            save(encoded: encoded)
             // save() verifies the replacement bytes before reporting success.
             return lastPersistenceError == nil && !writesBlocked && lastSavedData == encoded
         } catch {

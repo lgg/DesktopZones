@@ -24,3 +24,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Recheck authorization generations after every suspension. Test denied and canceled operations by observing state, not just error type. Avoid shared non-Sendable contexts, and do not suppress Swift isolation diagnostics as a shortcut.
 
 - For a multi-endpoint Finder transaction, stage and synchronize replacement payloads before native mutation. Keep the final postflight-to-publication sequence non-suspending; recheck exact staged source and destination identities, preserve uncertain evidence, and never recursively delete an unexpectedly replaced staging path. These rules do not imply an OS-level CAS against unrelated processes.
+
+- Debounced persistence must coalesce actual edits, stage on a bounded worker and revoke stale publication on explicit flush, reset, import or quit. Profile catalog consent binds the exact source bytes and store. Verify changed paths and late cancellation in regression tests; preserve explicit no-op success semantics.

@@ -331,6 +331,15 @@ enum DesktopZonesSelfTest {
             } catch {}
             let remainingProfiles = try profiles.matching(topology)
             require(remainingProfiles.contains(profile) && remainingProfiles.count == 2, "stale removal preserves both profiles")
+            let beforeNoop = try profiles.captureBaseline()
+            try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
+            let afterNoop = try profiles.captureBaseline()
+            require(beforeNoop.bytes == afterNoop.bytes, "saving an unchanged first profile does not reorder the catalog")
+            let otherStore = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("other-profiles.json"))
+            do {
+                try otherStore.requireBaseline(emptyCatalog)
+                require(false, "profile baseline is bound to the original store")
+            } catch {}
             require(profile.zones.count == 1, "profile contains only topology zones")
             try loaded.restoreProfile(profile, topology: topology)
             try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: false)

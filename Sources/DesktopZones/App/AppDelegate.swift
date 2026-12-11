@@ -434,7 +434,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                           self.fileOrganizationController?.isBusy != true, store.zones == layoutBaseline,
                           store.confirmDiskBaseline() else { throw CancellationError() }
                 }
-            } catch is CancellationError {} catch {
+            } catch is CancellationError {
+                NSLog("Desktop Zones canceled profile save because the confirmed context changed.")
+            } catch {
                 if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
                 else { NSLog("Desktop Zones profile save failed: %@", error.localizedDescription) }
             }
@@ -496,7 +498,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                 guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
                                       self.fileOrganizationController?.isBusy != true else { throw CancellationError() }
                             }
-                        } catch is CancellationError {} catch {
+                        } catch is CancellationError {
+                            NSLog("Desktop Zones canceled profile removal because the confirmed context changed.")
+                        } catch {
                             if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
                             else { NSLog("Desktop Zones profile removal failed: %@", error.localizedDescription) }
                         }
@@ -1261,6 +1265,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The CLI has its own exit status and recovery boundary. Invalidate
             // authorization but let the active script/read drain and report.
             cancelDeferredOrganization()
+            return .terminateCancel
+        }
+        if profiles.isWriting {
+            // Profile staging has its own authorization boundary. Do not exit
+            // while the requested save or removal is awaiting publication.
             return .terminateCancel
         }
         let decision = TerminationSafetyPolicy.decision(
