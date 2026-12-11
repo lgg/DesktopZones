@@ -68,7 +68,7 @@ final class LayoutProfileStore {
         self.url = url
     }
 
-    struct Baseline {
+    struct Baseline: Sendable {
         let bytes: Data?
         fileprivate let catalog: LayoutProfileCatalog
         fileprivate let destination: URL
@@ -77,6 +77,26 @@ final class LayoutProfileStore {
     func captureBaseline() throws -> Baseline {
         let bytes = try stateBytes()
         return Baseline(bytes: bytes, catalog: try Self.decodeCatalog(bytes), destination: url.standardizedFileURL)
+    }
+
+    private var isReadingBaseline = false
+
+    func captureBaselineAsync() async throws -> Baseline {
+        guard !isReadingBaseline else { throw LayoutProfileError.invalid }
+        isReadingBaseline = true
+        defer { isReadingBaseline = false }
+        try Task.checkCancellation()
+        let destination = url.standardizedFileURL
+        let baseline: Baseline = try await withCheckedThrowingContinuation { continuation in
+            Self.writeQueue.async {
+                continuation.resume(with: Result {
+                    let bytes = try ManagedStateFile.read(destination)
+                    return Baseline(bytes: bytes, catalog: try Self.decodeCatalog(bytes), destination: destination)
+                })
+            }
+        }
+        try Task.checkCancellation()
+        return baseline
     }
 
     func requireBaseline(_ baseline: Baseline) throws {

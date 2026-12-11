@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dropGeneration: UInt64 = 0
     private var deferredDrop: (@MainActor () -> Void)?
     private let profiles = LayoutProfileStore()
+    private var automaticProfileReadActive = false
     private var lastTopology: LayoutTopology?
     private var autoProfilesEnabled = false
     private var multiDisplayFinderEnabled = false
@@ -537,6 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleAutomaticProfiles() {
         guard canStartManualCommand else { return }
+        cancelDeferredOrganization()
         autoProfilesEnabled.toggle()
         lastTopology = DisplayIdentity.topology
         refreshMenuState()
@@ -560,7 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func reconsiderAutomaticProfile() {
-        guard automaticProfileContextAvailable,
+        guard !automaticProfileReadActive, automaticProfileContextAvailable,
               let topology = DisplayIdentity.topology, topology != lastTopology else { return }
         scheduleOverlayRefresh(after: 0.25)
     }
@@ -568,48 +570,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handleTopologyChange() {
         guard let topology = DisplayIdentity.topology else { return }
         guard autoProfilesEnabled else { lastTopology = topology; return }
-        guard topology != lastTopology, automaticProfileContextAvailable,
+        guard !automaticProfileReadActive, topology != lastTopology, automaticProfileContextAvailable,
               overlayCoordinator?.matchesTopology(topology) == true,
               let store else { return }
         cancelDeferredOrganization()
         let token = dropGeneration
-        do {
-            let baseline = try profiles.captureBaseline()
-            guard let profile = try profiles.automatic(for: topology, baseline: baseline) else {
-                lastTopology = topology
-                return
+        let original = store.zones
+        automaticProfileReadActive = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.automaticProfileReadActive = false
+                self.refreshMenuState()
+                if DisplayIdentity.topology != topology { self.reconsiderAutomaticProfile() }
             }
-            let original = store.zones
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                defer { self.refreshMenuState() }
-                do {
-                    try await store.restoreProfile(profile, topology: topology) {
-                        guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true),
-                              self.autoProfilesEnabled, !self.profiles.isWriting,
-                              DisplayIdentity.topology == topology, self.overlayCoordinator?.matchesTopology(topology) == true,
-                              AutomaticProfilePolicy.canRestore(manualAllowed: self.manualCommandContextAvailable,
-                                  locked: self.overlayCoordinator?.mode == .locked,
-                                  sessionVisible: self.overlayCoordinator?.isSessionVisible == true,
-                                  finderBusy: self.fileOrganizationController?.isBusy,
-                                  recoveryPending: self.fileOrganizationController?.hasPendingRecovery,
-                                  quickHidden: self.quickHide?.isHidden == true, dragTracking: self.dragObserver.isTracking),
-                              store.zones == original else { throw CancellationError() }
-                        try self.profiles.requireBaseline(baseline)
-                    }
-                    self.overlayCoordinator?.refreshScreen()
+            do {
+                let baseline = try await self.profiles.captureBaselineAsync()
+                guard self.manualConsentIsCurrent(token), self.automaticProfileContextAvailable,
+                      DisplayIdentity.topology == topology,
+                      self.overlayCoordinator?.matchesTopology(topology) == true,
+                      store.zones == original else { throw CancellationError() }
+                try self.profiles.requireBaseline(baseline)
+                guard let profile = try self.profiles.automatic(for: topology, baseline: baseline) else {
                     self.lastTopology = topology
-                } catch is CancellationError {
-                    NSLog("Desktop Zones automatic profile context changed before publication.")
-                } catch {
-                    self.autoProfilesEnabled = false
-                    self.reportLayoutOperationFailure(error)
+                    return
                 }
+                try await store.restoreProfile(profile, topology: topology) {
+                    guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true),
+                          self.autoProfilesEnabled, !self.profiles.isWriting,
+                          DisplayIdentity.topology == topology, self.overlayCoordinator?.matchesTopology(topology) == true,
+                          AutomaticProfilePolicy.canRestore(manualAllowed: self.manualCommandContextAvailable,
+                              locked: self.overlayCoordinator?.mode == .locked,
+                              sessionVisible: self.overlayCoordinator?.isSessionVisible == true,
+                              finderBusy: self.fileOrganizationController?.isBusy,
+                              recoveryPending: self.fileOrganizationController?.hasPendingRecovery,
+                              quickHidden: self.quickHide?.isHidden == true, dragTracking: self.dragObserver.isTracking),
+                          store.zones == original else { throw CancellationError() }
+                    try self.profiles.requireBaseline(baseline)
+                }
+                self.overlayCoordinator?.refreshScreen()
+                self.lastTopology = topology
+            } catch is CancellationError {
+                NSLog("Desktop Zones automatic profile context changed before publication.")
+            } catch {
+                guard self.dropGeneration == token, self.autoProfilesEnabled,
+                      DisplayIdentity.topology == topology else { return }
+                self.autoProfilesEnabled = false
+                self.reportLayoutOperationFailure(error)
             }
-        } catch {
-            autoProfilesEnabled = false
-            reportLayoutOperationFailure(error)
-            refreshMenuState()
         }
     }
 

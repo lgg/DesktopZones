@@ -60,3 +60,8 @@ Remaining acceptance: Swift 6.1 macOS compilation and full hosted tests, actual 
 - Add regression source for late cancellation, preservation of earlier unsaved changes, concurrent external edits after preparation, refused Finder authorization, stale selected imports and cancelled/competing exports. These tests have not been executed. The changed production call sites and diff were reviewed statically.
 
 Remaining acceptance: Swift 6.1 macOS compilation and full hosted tests, Finder/AX permissions and rapid-gesture latency, crash/interruption recovery including already-delivered AppleEvents, mixed displays, measured final synchronous checks/rename, catalog reads and display-migration backup. No CI or release requested during this pass. Issue #3 remains open; this pass does not establish that the entire project is defect-free.
+
+## Seventh source correction pass (targeted) — CI remains paused
+
+- Decode automatic profile catalogs on the existing serial background queue and admit only one automatic selection at a time. Revalidate consent, topology, layout and exact catalog after suspension, including the no-matching-profile path. An obsolete failed read cannot disable automatic profiles for a newer topology or command. Changing the automatic-profile setting invalidates earlier consent.
+- Extend regression source for background catalog capture, absent state, exact bytes and stale baselines. No tests or builds executed. Manual catalog reads, final synchronous checks and the broader native acceptance remain outstanding; this is a targeted review rather than a clean whole-source audit. Issue #3 remains open.

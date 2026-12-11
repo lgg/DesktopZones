@@ -301,8 +301,17 @@ enum DesktopZonesSelfTest {
                 }
             } else { require(false, "valid topology prepares reusable frames") }
             let profiles = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("profiles.json"))
-            let emptyCatalog = try profiles.captureBaseline()
+            let emptyCatalog = try await profiles.captureBaselineAsync()
+            require(emptyCatalog.bytes == nil, "async profile capture preserves missing catalog")
             try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
+            let backgroundCatalog = try await profiles.captureBaselineAsync()
+            let foregroundCatalog = try profiles.captureBaseline()
+            require(backgroundCatalog.bytes == foregroundCatalog.bytes, "async profile capture binds exact catalog bytes")
+            try profiles.requireBaseline(backgroundCatalog)
+            do {
+                try profiles.requireBaseline(emptyCatalog)
+                require(false, "async capture of missing catalog becomes stale after save")
+            } catch {}
             do {
                 try await profiles.save(name: "Stale", topology: topology, zones: loaded.zones, automatic: false, expected: emptyCatalog)
                 require(false, "stale profile catalog confirmation rejected")
