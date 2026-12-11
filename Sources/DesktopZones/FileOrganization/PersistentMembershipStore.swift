@@ -438,25 +438,49 @@ final class PersistentMembershipStore {
         }
     }
 
-    /// The caller has persisted the journal and verified identities. Restore
-    /// absence by archiving the app-owned file, never deleting user files.
-    func applyTransition(_ transition: PersistentGroupTransition, allowAlreadyApplied: Bool = false) throws {
+    struct PreparedTransition {
+        let transition: PersistentGroupTransition
+        let allowAlreadyApplied: Bool
+        let replacement: ManagedStateFile.PreparedExclusive?
+
+        func discard() {
+            if let replacement { ManagedStateFile.discardPrepared(replacement) }
+        }
+    }
+
+    /// Prepare bytes before the coordinate operation. The final publication
+    /// stays synchronous with the executor's verified postflight.
+    func prepareTransition(_ transition: PersistentGroupTransition,
+                           allowAlreadyApplied: Bool = false) async throws -> PreparedTransition {
         guard transition.before != transition.after else { throw PersistentMembershipError.invalidDocument }
-        // Validate both serialized endpoints, including the source of a
-        // restore-to-absence operation and idempotent recovery.
         if let before = transition.before { _ = try Self.decodeDocument(before) }
         if let after = transition.after { _ = try Self.decodeDocument(after) }
         let current = try stateBytes()
-        if allowAlreadyApplied, current == transition.after { return }
+        if allowAlreadyApplied, current == transition.after {
+            return PreparedTransition(transition: transition, allowAlreadyApplied: true, replacement: nil)
+        }
         guard current == transition.before else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
         }
+        let replacement: ManagedStateFile.PreparedExclusive?
         if let after = transition.after {
-            try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            guard try stateBytes() == current else { throw PersistentMembershipError.invalidDocument }
-            try ManagedStateFile.replace(after, at: url, expected: current)
+            replacement = try await ManagedStateFile.prepareReplacementAsync(after, at: url, expected: current)
+        } else { replacement = nil }
+        return PreparedTransition(transition: transition, allowAlreadyApplied: allowAlreadyApplied, replacement: replacement)
+    }
+
+    func commitTransition(_ prepared: PreparedTransition) throws {
+        let transition = prepared.transition
+        let current = try stateBytes()
+        if prepared.allowAlreadyApplied, current == transition.after { return }
+        guard current == transition.before else {
+            throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
+        }
+        if transition.after != nil {
+            guard let replacement = prepared.replacement else { throw PersistentMembershipError.invalidDocument }
+            try ManagedStateFile.publishReplacement(replacement, expected: current)
         } else {
-            guard let current, try stateBytes() == current else { throw PersistentMembershipError.invalidDocument }
+            guard let current else { throw PersistentMembershipError.invalidDocument }
             try RoutineBackupStore.archive(url, expected: current, prefix: "persistent-membership.restored-absence-") {
                 _ = try Self.decodeDocument($0)
             }

@@ -273,9 +273,32 @@ final class FileArrangementExecutor {
                 throw PersistentMembershipError.conflict(["Reconnect the original display configuration before recovery."])
             }
         }
+        let preparedGroup: PersistentMembershipStore.PreparedTransition?
+        if let change = transaction.document.groupChange {
+            preparedGroup = try await groupStore.prepareTransition(change.reversed, allowAlreadyApplied: true)
+        } else { preparedGroup = nil }
+        defer { preparedGroup?.discard() }
+        let quarantineCurrent = transaction.action == "ARRANGE" &&
+            expectedUndo.map { !transaction.isActivePredecessor($0) } == true
+        let restoredDocument: FileArrangementUndoDocument?
+        if transaction.action == "ARRANGE", expectedUndo == nil || quarantineCurrent {
+            restoredDocument = transaction.previousUndo
+        } else if transaction.action == "UNDO", expectedUndo == nil {
+            restoredDocument = transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
+                createdAt: transaction.document.createdAt, items: transaction.originalUndoItems,
+                topology: transaction.document.topology, iconMetrics: transaction.document.iconMetrics)
+        } else { restoredDocument = nil }
+        let stagedUndo: ManagedStateFile.PreparedExclusive?
+        if let restoredDocument {
+            stagedUndo = try await prepareUndo(restoredDocument, expected: expectedUndo, exactBytes: transaction.previousUndoBytes)
+        } else { stagedUndo = nil }
+        defer { if let stagedUndo { ManagedStateFile.discardPrepared(stagedUndo) } }
         try await verifyIdentities(transaction.document.items)
         try validateContext()
         try checkedTopology(transaction.document.topology)
+        try requireUndoBytes(expectedUndo)
+        guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+        if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
         let finderPID = try access.runningPID()
         let snapshot = try await access.read()
         try checkFinder(finderPID)
@@ -328,38 +351,18 @@ final class FileArrangementExecutor {
         try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
-        if let change = transaction.document.groupChange {
-            try groupStore.applyTransition(change.reversed, allowAlreadyApplied: true)
-        }
+        if let preparedGroup { try groupStore.commitTransition(preparedGroup) }
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
         // Restore the preceding Undo, never silently accept an unrelated one.
         var finalUndoBytes = expectedUndo
-        if transaction.action == "ARRANGE" {
-            if let bytes = expectedUndo, !transaction.isActivePredecessor(bytes) {
-                _ = try quarantineUndoSnapshot(expected: bytes)
-                finalUndoBytes = nil
-            }
-            if finalUndoBytes == nil, let previous = transaction.previousUndo {
-                finalUndoBytes = try await saveUndo(previous, exactBytes: transaction.previousUndoBytes) {
-                    try validateContext()
-                    try self.checkFinder(finderPID)
-                    try self.checkedTopology(transaction.document.topology)
-                    guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
-                    if let change = transaction.document.groupChange { try self.groupStore.requireTransitionSource(change) }
-                }
-            }
-        } else if finalUndoBytes == nil {
-            let previous = transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
-                createdAt: transaction.document.createdAt, items: transaction.originalUndoItems,
-                topology: transaction.document.topology, iconMetrics: transaction.document.iconMetrics)
-            finalUndoBytes = try await saveUndo(previous, exactBytes: transaction.previousUndoBytes) {
-                try validateContext()
-                try self.checkFinder(finderPID)
-                try self.checkedTopology(transaction.document.topology)
-                guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
-                if let change = transaction.document.groupChange { try self.groupStore.requireTransitionSource(change) }
-            }
+        if quarantineCurrent, let bytes = expectedUndo {
+            _ = try quarantineUndoSnapshot(expected: bytes)
+            finalUndoBytes = nil
+        }
+        if let stagedUndo {
+            guard finalUndoBytes == nil else { throw FileOrganizationError.invalidUndoSnapshot }
+            finalUndoBytes = try publishUndo(stagedUndo, expected: nil)
         }
         try requireUndoBytes(finalUndoBytes)
         try checkedTopology(transaction.document.topology)
@@ -443,6 +446,12 @@ final class FileArrangementExecutor {
             createdAt: ISO8601DateFormatter().string(from: Date()),
             items: items, topology: topology, groupChange: groupChange, iconMetrics: verified.metrics)
         let preparedUndo = try document.encodedForStorage()
+        let stagedUndo = try await prepareUndo(document, expected: expectedUndoBytes, exactBytes: preparedUndo)
+        defer { ManagedStateFile.discardPrepared(stagedUndo) }
+        let preparedGroup: PersistentMembershipStore.PreparedTransition?
+        if let groupChange { preparedGroup = try await groupStore.prepareTransition(groupChange) }
+        else { preparedGroup = nil }
+        defer { preparedGroup?.discard() }
         let transaction = PendingFinderTransaction(version: 1, action: "ARRANGE", document: document,
             previousUndo: previousUndo, previousUndoBytes: previousUndo == nil ? nil : expectedUndoBytes,
             committedUndoDigest: PendingFinderTransaction.digest(preparedUndo))
@@ -468,16 +477,10 @@ final class FileArrangementExecutor {
             try checkFinder(finderPID)
             try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            if let groupChange { try groupStore.applyTransition(groupChange) }
+            if let preparedGroup { try groupStore.commitTransition(preparedGroup) }
             try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            let committedUndo = try await saveUndo(document, expected: expectedUndoBytes, exactBytes: preparedUndo) {
-                try validateContext()
-                try self.checkFinder(finderPID)
-                try self.checkedTopology(topology)
-                guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-                if let groupChange { try self.groupStore.requireTransitionSource(groupChange.reversed) }
-            }
+            let committedUndo = try publishUndo(stagedUndo, expected: expectedUndoBytes)
             if let groupChange { try groupStore.requireTransitionSource(groupChange.reversed) }
             try requireUndoBytes(committedUndo)
             try archivePending(expected: journal)
@@ -563,6 +566,13 @@ final class FileArrangementExecutor {
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         let transaction = PendingFinderTransaction(version: 1, action: "UNDO", document: pending,
             previousUndo: document, previousUndoBytes: baselineBytes)
+        let preparedGroup: PersistentMembershipStore.PreparedTransition?
+        if let change = pending.groupChange { preparedGroup = try await groupStore.prepareTransition(change) }
+        else { preparedGroup = nil }
+        defer { preparedGroup?.discard() }
+        try validateContext()
+        try checkFinder(finderPID)
+        try checkedTopology(baseline)
         try requireUndoBytes(baselineBytes)
         if let change = pending.groupChange { try groupStore.requireTransitionSource(change) }
         let journal = try await writePending(transaction) {
@@ -584,7 +594,7 @@ final class FileArrangementExecutor {
             try checkFinder(finderPID)
             try requireUndoBytes(baselineBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            if let change = pending.groupChange { try groupStore.applyTransition(change) }
+            if let preparedGroup { try groupStore.commitTransition(preparedGroup) }
             try requireUndoBytes(baselineBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
             try RoutineBackupStore.archive(undoURL, expected: baselineBytes,
@@ -629,10 +639,8 @@ final class FileArrangementExecutor {
         }
     }
 
-    @discardableResult
-    private func saveUndo(_ document: FileArrangementUndoDocument, expected: Data? = nil,
-                          exactBytes: Data? = nil,
-                          authorize: @MainActor () throws -> Void) async throws -> Data {
+    private func prepareUndo(_ document: FileArrangementUndoDocument, expected: Data?,
+                             exactBytes: Data? = nil) async throws -> ManagedStateFile.PreparedExclusive {
         guard document.isValidForWrites else { throw FileOrganizationError.invalidUndoSnapshot }
         let bytes: Data
         if let exactBytes {
@@ -643,17 +651,13 @@ final class FileArrangementExecutor {
         } else {
             bytes = try document.encodedForStorage()
         }
-        let prepared = try await ManagedStateFile.prepareReplacementAsync(bytes, at: undoURL, expected: expected)
-        do {
-            try Task.checkCancellation()
-            try authorize()
-            try ManagedStateFile.publishReplacement(prepared, expected: expected)
-        } catch {
-            await ManagedStateFile.discardPreparedAsync(prepared)
-            throw error
-        }
+        return try await ManagedStateFile.prepareReplacementAsync(bytes, at: undoURL, expected: expected)
+    }
+
+    private func publishUndo(_ prepared: ManagedStateFile.PreparedExclusive, expected: Data?) throws -> Data {
+        try ManagedStateFile.publishReplacement(prepared, expected: expected)
         try ManagedStateFile.verifyExclusive(prepared)
-        return bytes
+        return prepared.bytes
     }
 
     private func quarantineUndoSnapshot(expected: Data) throws -> URL {

@@ -685,29 +685,45 @@ enum DesktopZonesSelfTest {
             let groups = PersistentMembershipStore(url: url, desktop: nil)
             try priorBytes.write(to: url)
             try groups.requireTransitionSource(groupChange)
-            try groups.applyTransition(groupChange)
+            let prepared = try await groups.prepareTransition(groupChange)
+            defer { prepared.discard() }
+            let beforePublish = try ManagedStateFile.read(url)
+            require(beforePublish == priorBytes, "prepared group transition does not publish early")
+            try groups.commitTransition(prepared)
             let committed = try Data(contentsOf: url)
             require(committed == explicitBytes, "group endpoint committed exactly")
-            try groups.applyTransition(groupChange.reversed)
+            let reverse = try await groups.prepareTransition(groupChange.reversed)
+            defer { reverse.discard() }
+            try groups.commitTransition(reverse)
             let restoredBytes = try Data(contentsOf: url)
             require(restoredBytes == priorBytes, "group undo restores exact prior bytes")
-            try groups.applyTransition(groupChange.reversed, allowAlreadyApplied: true)
+            let idempotent = try await groups.prepareTransition(groupChange.reversed, allowAlreadyApplied: true)
+            defer { idempotent.discard() }
+            try groups.commitTransition(idempotent)
+            let competing = try await groups.prepareTransition(groupChange)
+            defer { competing.discard() }
             let conflicting = Data("external-change".utf8)
             try conflicting.write(to: url)
-            do { try groups.applyTransition(groupChange); require(false, "external group update blocks transaction") }
+            do { try groups.commitTransition(competing); require(false, "external group update blocks prepared transaction") }
             catch {}
             let actualConflict = try Data(contentsOf: url)
             require(actualConflict == conflicting, "external group update not overwritten")
         }
-        try withTemporaryLayout { url in
+        try await withTemporaryLayoutAsync { url in
             let groups = PersistentMembershipStore(url: url, desktop: nil)
             let initial = PersistentZoneDocument(version: 1, members: [PersistentZoneMember(identity: identity, zoneID: defaultZone.id)])
             let create = PersistentGroupTransition(before: nil, after: try JSONEncoder().encode(initial))
             require(create.isValid(for: [identity]), "group creation is a valid transition")
-            try groups.applyTransition(create)
-            try groups.applyTransition(create.reversed)
+            let prepared = try await groups.prepareTransition(create)
+            defer { prepared.discard() }
+            try groups.commitTransition(prepared)
+            let reverse = try await groups.prepareTransition(create.reversed)
+            defer { reverse.discard() }
+            try groups.commitTransition(reverse)
             require(!FileManager.default.fileExists(atPath: url.path), "undo restores absent group file")
-            try groups.applyTransition(create.reversed, allowAlreadyApplied: true)
+            let idempotent = try await groups.prepareTransition(create.reversed, allowAlreadyApplied: true)
+            defer { idempotent.discard() }
+            try groups.commitTransition(idempotent)
         }
         require(Set(explicit.members) == Set([
             PersistentZoneMember(identity: identity, zoneID: secondZone.id),
