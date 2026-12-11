@@ -1671,6 +1671,12 @@ enum DesktopZonesSelfTest {
             require(watcher.matches(stamp), "rejected different path preserves original watch")
             watcher.cancelPending()
             require(!watcher.matches(stamp), "cancellation revokes a previously dispatched directory stamp")
+            require(watcher.running && watcher.stamp == nil,
+                "cancelled observation cannot authorize work until its new baseline is ready")
+            let deadline = ProcessInfo.processInfo.systemUptime + 3
+            while watcher.running && watcher.stamp == nil && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
             guard let renewed = watcher.stamp else { require(false, "new stamp after cancellation"); return }
             require(renewed != stamp && watcher.matches(renewed),
                 "cancellation does not stop the watcher or change its entry baseline")
@@ -2851,7 +2857,9 @@ enum DesktopZonesSelfTest {
         var authorized = false
         require(FinderWorker.isDrained, "no helper active before probe")
         let response = try await FinderWorker.run(.probe) {
-            require(!FinderWorker.isDrained, "active helper lease excludes recovery")
+            require(!FinderWorker.isDrained, "active helper excludes recovery")
+            require(SingleInstanceGuard.acquire(identifier: FinderWorker.leaseIdentifier) == nil,
+                "child itself holds the cross-process lease before authorization")
             authorized = true
         }
         if case .probe = response { require(authorized, "worker waits for authorization") }
@@ -2893,6 +2901,13 @@ enum DesktopZonesSelfTest {
             let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             require(files.filter { $0.lastPathComponent.hasPrefix(prefix + "slot-") }.count == RoutineBackupStore.slotCount,
                 "archive rotation remains bounded")
+            let corrupt = directory.appendingPathComponent(prefix + "slot-0.json")
+            try Data().write(to: corrupt)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+                ofItemAtPath: corrupt.path)
+            _ = try RoutineBackupStore.save(Data([66]), directory: directory, prefix: prefix, validate: validate)
+            let preservedCorrupt = try ManagedStateFile.read(corrupt)
+            require(preservedCorrupt == Data(), "rotation preserves corrupt oldest slot and selects another")
             let target = directory.appendingPathComponent("foreign.json")
             try ManagedStateFile.createExclusive(Data([77]), at: target)
             let protected = directory.appendingPathComponent("protected-slot-0.json")

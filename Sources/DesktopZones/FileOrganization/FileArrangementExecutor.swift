@@ -135,7 +135,14 @@ final class FileArrangementExecutor {
 
     private func writePending(_ transaction: PendingFinderTransaction) throws -> Data {
         guard transaction.isValid else { throw FileOrganizationError.invalidUndoSnapshot }
-        try fileManager.createDirectory(at: pendingURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let directory = pendingURL.deletingLastPathComponent()
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try RoutineBackupStore.requireAvailable(directory: directory,
+            prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
+        if transaction.action == "UNDO" {
+            try RoutineBackupStore.requireAvailable(directory: directory,
+                prefix: "file-organization-undo.completed-", validate: RoutineBackupStore.validateUndo)
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try requireNoPendingRecovery()
@@ -164,7 +171,7 @@ final class FileArrangementExecutor {
                 prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
         } else {
             let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
-            try ManagedStateFile.archive(pendingURL, to: archive, expected: expected, fileManager: fileManager)
+            try ManagedStateFile.archive(pendingURL, to: archive, expected: expected)
         }
     }
 
@@ -563,7 +570,7 @@ final class FileArrangementExecutor {
         let archiveURL = undoURL.deletingLastPathComponent().appendingPathComponent(
             "file-organization-undo.stale-\(formatter.string(from: Date()))-\(UUID().uuidString).json"
         )
-        try ManagedStateFile.archive(undoURL, to: archiveURL, expected: expected, fileManager: fileManager)
+        try ManagedStateFile.archive(undoURL, to: archiveURL, expected: expected)
         try requireUndoBytes(nil)
         return archiveURL
     }

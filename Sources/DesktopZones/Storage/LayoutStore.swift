@@ -85,15 +85,18 @@ enum ManagedStateFile {
     /// Move an exact app-owned endpoint to a fresh sibling archive. The
     /// postcondition covers both the preserved bytes and source absence.
     /// This is not a filesystem CAS against a non-cooperating process.
-    static func archive(_ url: URL, to destination: URL, expected: Data,
-                        fileManager: FileManager = .default) throws {
+    static func archive(_ url: URL, to destination: URL, expected: Data) throws {
         guard url.isFileURL, destination.isFileURL,
               url.standardizedFileURL.deletingLastPathComponent() == destination.standardizedFileURL.deletingLastPathComponent(),
               url.standardizedFileURL != destination.standardizedFileURL,
               !existsOrUncertain(destination), try read(url) == expected else {
             throw CocoaError(.fileWriteUnknown)
         }
-        try fileManager.moveItem(at: url, to: destination)
+        // The exclusive Darwin rename is atomic within this directory and
+        // cannot overwrite a destination created after the preflight check.
+        guard renamex_np(url.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
         // Do not discard the archive if verification fails: it may contain
         // an independent edit and is needed for manual reconciliation.
         guard try read(destination) == expected, !existsOrUncertain(url) else {
@@ -134,7 +137,7 @@ enum RoutineBackupStore {
         guard directory.isFileURL, !prefix.isEmpty, !prefix.contains("/") else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        var oldest: (url: URL, seconds: Int64, nanos: Int64)?
+        var candidates: [(url: URL, seconds: Int64, nanos: Int64)] = []
         for index in 0..<slotCount {
             let url = directory.appendingPathComponent("\(prefix)slot-\(index).json")
             var info = stat()
@@ -146,17 +149,29 @@ enum RoutineBackupStore {
                   info.st_uid == geteuid(), info.st_nlink == 1 else {
                 throw CocoaError(.fileWriteNoPermission)
             }
-            let candidate = (url, Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec))
-            if let previous = oldest {
-                if candidate.1 < previous.seconds ||
-                    (candidate.1 == previous.seconds && candidate.2 < previous.nanos) { oldest = candidate }
-            } else { oldest = candidate }
+            candidates.append((url, Int64(info.st_mtimespec.tv_sec), Int64(info.st_mtimespec.tv_nsec)))
         }
-        guard let oldest, let bytes = try ManagedStateFile.read(oldest.url) else {
-            throw CocoaError(.fileWriteUnknown)
+        candidates.sort {
+            if $0.seconds != $1.seconds { return $0.seconds < $1.seconds }
+            if $0.nanos != $1.nanos { return $0.nanos < $1.nanos }
+            return $0.url.lastPathComponent < $1.url.lastPathComponent
         }
-        try validate(bytes)
-        return Slot(url: oldest.url, expected: bytes)
+        for candidate in candidates {
+            do {
+                guard let bytes = try ManagedStateFile.read(candidate.url) else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                try validate(bytes)
+                return Slot(url: candidate.url, expected: bytes)
+            } catch {
+                NSLog("Desktop Zones retained an invalid backup slot %@: %@", candidate.url.lastPathComponent, error.localizedDescription)
+            }
+        }
+        throw CocoaError(.fileWriteNoPermission)
+    }
+
+    static func requireAvailable(directory: URL, prefix: String, validate: (Data) throws -> Void) throws {
+        _ = try select(directory: directory, prefix: prefix, validate: validate)
     }
 
     @discardableResult

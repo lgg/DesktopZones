@@ -343,12 +343,13 @@ final class DesktopDirectoryWatcher {
     }
 
     func cancelPending() {
-        let hadWork = needsRebaseline || observationRunning || observationRequested || pending != nil || deliveryGeneration != nil
         deliveryGeneration = nil
         debounceGeneration += 1
         pending?.cancel()
         pending = nil
-        if running, !isStarting, baseline != nil, hadWork {
+        // A filesystem notification may already be queued on the main run loop.
+        // Refresh the baseline even when no delivered event is currently pending.
+        if running, !isStarting, baseline != nil {
             needsRebaseline = true
             observationRequested = true
             scheduleObservation()
