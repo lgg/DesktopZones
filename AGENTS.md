@@ -19,7 +19,7 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 
 ## Current audit cadence (owner instruction, 2026-12-11)
 
-- Continue implementation and repeated whole-source comment/reliability audits before running CI or producing packages. The current review cycle is explicitly CI-paused. Do not trigger or rerun hosted builds, dispatch release jobs, push a release marker, or change the workflow/version in a way that starts a build until the owner explicitly requests the final verification. Keep every existing assertion and strict Swift compiler check intact.
+- On 2026-12-11 the owner explicitly lifted the CI/build freeze after the ninth source correction pass. Run final hosted verification on standard macOS 15 arm64 and Intel runners for 0.7.3 (build 21), retaining every existing assertion and strict Swift compiler check. Consolidate fixes before rerunning failed verification. Preview publication remains a separate authorization; no release marker for the final verification build.
 - The owner authorized code-only consolidation into the default branch `main` during this cycle. Use a separate working branch and a compare-and-swap fast-forward after reviewing its diff. Do not represent an unbuilt revision as a verified release; the next audit must review the exact merged SHA.
 - Recheck authorization generations after every suspension. Test denied and canceled operations by observing state, not just error type. Avoid shared non-Sendable contexts, and do not suppress Swift isolation diagnostics as a shortcut.
 

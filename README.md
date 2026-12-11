@@ -55,11 +55,11 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** The latest fork source is available on `main`. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** The 0.7.3 candidate (build 21) is undergoing final hosted verification on `main`; native acceptance is still pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
 ### Hosted CI
 
-Pull requests to `main` run the full self-test and archive verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. No native Finder interaction is claimed from CI. To publish a preview, dispatch the macOS workflow on `main` with `publish` enabled, or push a version/workflow update to `main` with `[release]` in the commit message. Both architecture builds must pass before publishing ZIP and DMG packages with SHA-256 checksums. Builds are ad-hoc signed, not notarized.
+Pull requests to `main` run the full self-test and archive verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. No native Finder interaction is claimed from CI. To publish a preview, dispatch the macOS workflow on `main` with `publish` enabled, or push a version/workflow update to `main` with `[release]` in the commit message. Final verification on `main` also uploads architecture-specific ZIP and DMG packages with SHA-256 checksums as workflow artifacts without publishing a release. Both architecture builds must pass before any preview publication. Builds are ad-hoc signed, not notarized.
 
 ### Requirements
 

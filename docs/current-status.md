@@ -1,5 +1,7 @@
 # Current fork status — development preview
 
+> **Current gate (2026-12-11):** 0.7.3 (build 21), final hosted CI and packaging explicitly authorized after nine correction passes. ARM64 and Intel results pending; native acceptance and publication remain separate. Earlier freeze statements are historical.
+
 ## 2026-12-11 hosted CI follow-up
 
 The owner authorized GitHub-hosted CI. The proposed workflow builds on standard macOS 15 arm64 and Intel runners, runs the existing full self-test, verifies the extracted signed ZIP and produces DMG and SHA-256 files. Both hosted builds passed in run 48789927124 attempt 5 and PR #2 was merged. The owner authorized preview publication; the release workflow uploads packages after both builds pass. Real Finder/AX and multi-display validation remain required. The earlier freeze statements below describe historical checkpoints.

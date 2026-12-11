@@ -69,14 +69,14 @@ jobs:
           hdiutil create -volname "Desktop Zones" -srcfolder "$staging" -format UDZO "dist/Desktop-Zones-$version-$EXPECTED_ARCH.dmg"
           hdiutil verify "dist/Desktop-Zones-$version-$EXPECTED_ARCH.dmg"
           (cd dist && shasum -a 256 ./*.zip ./*.dmg > "SHA256SUMS-$EXPECTED_ARCH.txt")
-      - name: Upload authorized release packages
-        if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')))
+      - name: Upload verified main-branch packages
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: desktop-zones-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
 
   publish:
