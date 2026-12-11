@@ -1180,6 +1180,8 @@ enum DesktopZonesSelfTest {
         try testFinderDescriptorDecoding()
         try await testChangedRecoveryConfirmation()
         try await testAsyncGroupTransactionCancellation()
+        try await testPartialCoordinateFailure()
+        try await testExportConsentBaseline()
         try await testLegacyUndoMetricChange()
         try testManagedStateSafety()
         testAppearancePersistence()
@@ -1615,6 +1617,84 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
+    private static func testPartialCoordinateFailure() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let zone = ZoneLayout.defaultZones(in: CGSize(width: 1200, height: 800))[0]
+            let names = ["first.txt", "second.txt"]
+            let ids = Dictionary(uniqueKeysWithValues: names.enumerated().map {
+                ($0.element, DesktopFileIdentity(volume: "fixture", inode: UInt64($0.offset + 10),
+                    created: Date(timeIntervalSince1970: 1)))
+            })
+            var points = [names[0]: [100, 100], names[1]: [500, 100]]
+            let original = points
+            let moves = names.map { name in
+                PlannedFinderMove(name: name, originalPosition: points[name]!,
+                    targetPosition: [points[name]![0], 350])
+            }
+            func entry(_ name: String) -> FinderDesktopEntry {
+                FinderDesktopEntry(name: name, position: points[name]!, finderURL: "file:///fixture/Desktop/" + name)
+            }
+            var fail = true
+            var writes = 0
+            let access = FinderTransactionAccess(read: {
+                FileMembershipSnapshot(finderItemCount: 2, memberships: [],
+                    outsideItems: names.map(entry), failures: [], iconMetrics: .baseline)
+            }, identify: { name in
+                guard let id = ids[name] else { throw PersistentMembershipError.unavailable(name) }
+                return id
+            }, runningPID: { 1234 }, simulatedWrite: { item in
+                writes += 1
+                if fail && writes == 2 { throw FileOrganizationError.malformedFinderResult }
+                points[item.name] = item.targetPosition
+                return entry(item.name)
+            })
+            let executor = FileArrangementExecutor(undoURL: url, access: access)
+            let preview = FileArrangementPreview(zonePlans: [ZoneFileArrangement(zone: FileZoneGeometry(zone: zone),
+                columns: 2, rows: 1, horizontalGap: 12, verticalGap: 12, moves: moves)],
+                warnings: [], typeGroupingEnabled: false, iconMetrics: .baseline)
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids)
+                require(false, "partial coordinate failure cannot commit")
+            } catch FileOrganizationError.recoveryRequired {}
+            require(writes == 2 && points[names[0]] == moves[0].targetPosition &&
+                points[names[1]] == original[names[1]] && executor.hasPendingRecovery && !executor.canUndo,
+                "partial failure retains journal and exact coordinate evidence")
+            let journal = try executor.pendingBaseline()
+            fail = false
+            _ = try await executor.recoverPending(expected: journal)
+            require(points == original && writes == 3 && !executor.hasPendingRecovery && !executor.canUndo,
+                "recovery writes only unrestored coordinate and retires journal")
+        }
+    }
+
+    @MainActor
+    private static func testExportConsentBaseline() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
+            let export = url.deletingLastPathComponent().appendingPathComponent("export.json")
+            let absent = try store.captureExportBaseline(to: export)
+            let bytes = Data("independent".utf8)
+            try ManagedStateFile.createExclusive(bytes, at: export)
+            do {
+                try await store.exportLayout(to: export, expected: absent)
+                require(false, "new export file cannot inherit absent destination consent")
+            } catch LayoutError.externalChange {}
+            let existing = try store.captureExportBaseline(to: export)
+            let other = export.deletingLastPathComponent().appendingPathComponent("replacement.json")
+            try ManagedStateFile.createExclusive(bytes, at: other)
+            try FileManager.default.removeItem(at: export)
+            try FileManager.default.moveItem(at: other, to: export)
+            do {
+                try await store.exportLayout(to: export, expected: existing)
+                require(false, "same-byte independent replacement cannot inherit export consent")
+            } catch let error as CocoaError {
+                require(error.code == .fileWriteUnknown, "export refused for changed identity")
+            }
+            let preserved = try ManagedStateFile.read(export)
+            require(preserved == bytes, "independent export destination preserved")
+        }
+    }
+
     private static func testFinderDescriptorDecoding() throws {
         func list(_ descriptors: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
             let result = NSAppleEventDescriptor.list()

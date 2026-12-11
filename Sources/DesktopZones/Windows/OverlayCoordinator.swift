@@ -606,6 +606,7 @@ final class OverlayCoordinator {
     }
 
     private func renderDropTarget(zone: Zone, rect: NSRect) {
+        guard dropWindows[zone.id] != nil || dropWindows.count < 64 else { return }
         let window = dropWindows[zone.id] ?? DesktopOverlayWindow(frame: rect,
             level: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1),
             interactive: true, keyable: false)

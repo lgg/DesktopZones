@@ -97,6 +97,27 @@ class PromotionTests(unittest.TestCase):
                 with self.subTest(checksum=checksum), self.assertRaises(ValueError):
                     promotion.validate_draft(draft, root, "0.7.3")
 
+    def test_reuse_exact_verified_run(self):
+        reuse_spec = importlib.util.spec_from_file_location("reuse", Path(__file__).with_name("reuse-ci.py"))
+        reuse = importlib.util.module_from_spec(reuse_spec)
+        reuse_spec.loader.exec_module(reuse)
+        steps = [dict(name=name, status="completed", conclusion="success") for name in promotion.REQUIRED_STEPS]
+        jobs = [dict(id=i, name=f"macOS {arch}", head_sha=self.sha, run_attempt=2,
+                     status="completed", conclusion="success", steps=steps)
+                for i, arch in enumerate(promotion.ARCHES, 1)]
+        def evidence(run_id):
+            artifacts = [dict(id=i, name=f"desktop-zones-{arch}", expired=False, size_in_bytes=10,
+                              digest="sha256:" + "1" * 64,
+                              workflow_run={"id": run_id, "head_sha": self.sha, "head_branch": "main"})
+                         for i, arch in enumerate(promotion.ARCHES, 1)]
+            if run_id == 11:
+                artifacts[0]["expired"] = True
+            return [dict(total_count=2, jobs=jobs)], dict(total_count=2, artifacts=artifacts)
+        runs = [self.run, {**self.run, "id": 11}, {**self.run, "id": 12, "head_sha": "b" * 40},
+                {**self.run, "id": 13, "event": "pull_request"}, {**self.run, "id": 14}]
+        self.assertEqual(reuse.reusable_run(runs, self.repo, self.sha, 20, 14, evidence), 10)
+        self.assertIsNone(reuse.reusable_run(runs[1:], self.repo, self.sha, 20, 14, evidence))
+
     def test_outer_digest_required(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

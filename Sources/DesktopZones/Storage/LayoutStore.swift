@@ -224,7 +224,7 @@ enum ManagedStateFile {
         guard try read(url) == expected else { throw CocoaError(.fileWriteUnknown) }
         if let expected {
             let version = try ownedVersion(at: url)
-            let file = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            let file = Darwin.open(url.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard file >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             defer { Darwin.close(file) }
             var info = stat()

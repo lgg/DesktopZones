@@ -225,14 +225,17 @@ final class FileArrangementExecutor {
         return bytes
     }
 
-    private func archivePending(reason: String = "resolved", expected: Data) throws {
+    private func archivePending(reason: String = "resolved", expected: Data,
+                                committedUndo: Data? = nil, groupChange: PersistentGroupTransition? = nil) throws {
         // Both archive implementations validate the exact source before moving
         // it and verify the resulting archive and source absence.
         if reason == "resolved" {
             // Flush committed endpoints before retiring the recovery record.
-            try ManagedStateFile.synchronizeEndpoint(undoURL, expected: ManagedStateFile.read(undoURL))
-            let groups = undoURL.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
-            try ManagedStateFile.synchronizeEndpoint(groups, expected: ManagedStateFile.read(groups))
+            try ManagedStateFile.synchronizeEndpoint(undoURL, expected: committedUndo)
+            if let groupChange {
+                let groups = undoURL.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
+                try ManagedStateFile.synchronizeEndpoint(groups, expected: groupChange.after)
+            }
             try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: expected)
             try RoutineBackupStore.archive(pendingURL, expected: expected,
                 prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
@@ -376,7 +379,8 @@ final class FileArrangementExecutor {
         try checkedTopology(transaction.document.topology)
         if let change = transaction.document.groupChange { try groupStore.requireTransitionSource(change) }
         try requireUndoBytes(finalUndoBytes)
-        try archivePending(expected: expected)
+        try archivePending(expected: expected, committedUndo: finalUndoBytes,
+            groupChange: transaction.document.groupChange?.reversed)
         let affected = Set(transaction.document.items.map(\.name))
         return FileArrangementExecutionResult(action: "RECOVER", items: finalSnapshot.outsideItems.filter { affected.contains($0.name) })
     }
@@ -491,7 +495,7 @@ final class FileArrangementExecutor {
             let committedUndo = try publishUndo(stagedUndo, expected: expectedUndoBytes)
             if let groupChange { try groupStore.requireTransitionSource(groupChange.reversed) }
             try requireUndoBytes(committedUndo)
-            try archivePending(expected: journal)
+            try archivePending(expected: journal, committedUndo: committedUndo, groupChange: groupChange)
             return result
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
     }
@@ -609,7 +613,7 @@ final class FileArrangementExecutor {
                 prefix: "file-organization-undo.completed-", validate: RoutineBackupStore.validateUndo)
             if let change = pending.groupChange { try groupStore.requireTransitionSource(change.reversed) }
             try requireUndoBytes(nil)
-            try archivePending(expected: journal)
+            try archivePending(expected: journal, groupChange: pending.groupChange)
             return result
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
     }

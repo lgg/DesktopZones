@@ -7,13 +7,38 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: desktopzones-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  admission:
+    runs-on: ubuntu-latest
+    outputs:
+      reuse: ${{ steps.lookup.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Find existing verified packages
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          reuse=""
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]; then
+            reuse=$(python3 scripts/reuse-ci.py "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID")
+          fi
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
+          if [[ -n "$reuse" ]]; then
+            echo "Reusing verified main run $reuse: https://github.com/$GITHUB_REPOSITORY/actions/runs/$reuse" >> "$GITHUB_STEP_SUMMARY"
+          fi
   build:
+    needs: admission
+    if: needs.admission.outputs.reuse == ''
     name: macOS ${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -44,6 +69,7 @@ jobs:
           python3 scripts/test-promotion.py
           python3 scripts/test-install-state.py
           zsh -n scripts/install-app.sh
+          zsh -n scripts/build-app.sh
       - name: Run full self-tests and verify release ZIP
         run: ./scripts/verify-release.sh
       - name: Validate architecture and prepare installation image
