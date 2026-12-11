@@ -355,6 +355,7 @@ final class LayoutStore {
     private var saveTimer: Timer?
     private var saveGeneration: UInt64 = 0
     private var saveInFlight = false
+    private(set) var isReplacing = false
     private var queuedSaveGeneration: UInt64?
     private nonisolated static let saveQueue = DispatchQueue(label: "com.steven.DesktopZones.layout-save", qos: .utility)
     private(set) var writesBlocked = false
@@ -383,7 +384,7 @@ final class LayoutStore {
     }
 
     func addZone(on displayID: String? = nil) {
-        guard !writesBlocked, zones.count < 512 else { return }
+        guard !writesBlocked, !isReplacing, zones.count < 512 else { return }
         if let displayID, displayViewports[displayID] == nil { return }
         let target = displayID ?? primaryDisplayID
         let size = target.flatMap { displayViewports[$0] } ?? viewport
@@ -397,31 +398,19 @@ final class LayoutStore {
         scheduleSave()
     }
 
-    func reset() {
-        guard !writesBlocked else { return }
-        discardScheduledSave()
+    func reset(validateContext: @MainActor () throws -> Void = {}) async throws {
+        guard !writesBlocked, !isReplacing else { throw LayoutError.invalidDocument }
         let candidate = ZoneLayout.defaultZones(in: viewport).map { original in
             var zone = original
             zone.displayID = primaryDisplayID
             zone.id = "zone-" + UUID().uuidString.lowercased()
             return zone
         }
-        do {
-            try verifyDiskBaseline()
-            try backupCurrent(reason: "reset")
-            let bytes = try encodedLayout(candidate)
-            try verifyDiskBaseline()
-            try ManagedStateFile.replace(bytes, at: storageURL, expected: lastSavedData)
-            lastSavedData = bytes
-            zones = candidate
-            nextOffset = 0
-            discardScheduledSave()
-            lastPersistenceError = nil
-        } catch { lastPersistenceError = error.localizedDescription }
+        try await replaceLayout(candidate, reason: "reset", validateContext: validateContext)
     }
 
     func delete(id: String) {
-        guard !writesBlocked else { return }
+        guard !writesBlocked, !isReplacing else { return }
         guard zones.contains(where: { $0.id == id }) else { return }
         zones.removeAll { $0.id == id }
         scheduleSave()
@@ -502,7 +491,7 @@ final class LayoutStore {
 
     @discardableResult
     func transfer(id: String, to displayID: String) -> Bool {
-        guard !writesBlocked, let size = displayViewports[displayID],
+        guard !writesBlocked, !isReplacing, let size = displayViewports[displayID],
               let index = zones.firstIndex(where: { $0.id == id }) else { return false }
         var zone = zones[index]
         zone.displayID = displayID
@@ -549,59 +538,89 @@ final class LayoutStore {
         return bytes
     }
 
-    func importLayout(from url: URL, expected: Data? = nil) throws {
-        guard !writesBlocked else { throw LayoutError.invalidDocument }
-        try verifyDiskBaseline()
+    func importLayout(from url: URL, expected: Data? = nil,
+                      validateContext: @MainActor () throws -> Void = {}) async throws {
+        guard !writesBlocked, !isReplacing else { throw LayoutError.invalidDocument }
         let bytes = try readImportData(from: url)
         if let expected, bytes != expected { throw LayoutError.externalChange }
         let document = try JSONDecoder().decode(LayoutDocument.self, from: bytes)
-        guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else {
-            throw LayoutError.invalidDocument
-        }
         var imported = document.zones
         for index in imported.indices where imported[index].displayID == nil {
             imported[index].displayID = primaryDisplayID
         }
-        guard LayoutValidation.valid(imported) else { throw LayoutError.invalidDocument }
-        if imported == zones {
+        try await replaceLayout(imported, reason: "import", validateContext: {
+            try validateContext()
+            guard try self.readImportData(from: url) == bytes else { throw LayoutError.externalChange }
+        })
+    }
+
+    func restoreProfile(_ profile: NamedLayoutProfile, topology: LayoutTopology,
+                        validateContext: @MainActor () throws -> Void = {}) async throws {
+        guard !writesBlocked, !isReplacing else { throw LayoutProfileError.invalid }
+        let merged = try LayoutProfileStore.merged(profile: profile, topology: topology, current: zones)
+        try await replaceLayout(merged, reason: "profile", validateContext: validateContext)
+    }
+
+    private func replaceLayout(_ candidate: [Zone], reason: String,
+                               validateContext: @MainActor () throws -> Void) async throws {
+        guard !writesBlocked, !isReplacing, LayoutValidation.valid(candidate) else { throw LayoutError.invalidDocument }
+        try Task.checkCancellation()
+        try validateContext()
+        try verifyDiskBaseline()
+        if candidate == zones {
             guard confirmPersistedLayout() else { throw LayoutError.externalChange }
             return
         }
         discardScheduledSave()
-        let directory = storageURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try RoutineBackupStore.save(encodedLayout(zones), directory: directory,
-            prefix: "layout.before-import-", validate: RoutineBackupStore.validateLayout)
-        // Do not change in-memory state before the complete imported document is saved.
-        let data = try encodedLayout(imported)
-        try verifyDiskBaseline()
-        try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
-        lastSavedData = data
-        lastPersistenceError = nil
-        discardScheduledSave()
-        zones = imported
-        nextOffset = 0
-    }
-
-    func restoreProfile(_ profile: NamedLayoutProfile, topology: LayoutTopology) throws {
-        guard !writesBlocked else { throw LayoutProfileError.invalid }
-        try verifyDiskBaseline()
-        let merged = try LayoutProfileStore.merged(profile: profile, topology: topology, current: zones)
-        guard LayoutValidation.valid(merged) else { throw LayoutProfileError.invalid }
-        guard merged != zones else { return }
-        discardScheduledSave()
-        let directory = storageURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try RoutineBackupStore.save(encodedLayout(zones), directory: directory,
-            prefix: "layout.before-profile-", validate: RoutineBackupStore.validateLayout)
-        let data = try encodedLayout(merged)
-        try verifyDiskBaseline()
-        try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
-        lastSavedData = data
-        lastPersistenceError = nil
-        discardScheduledSave()
-        zones = merged
-        nextOffset = 0
+        let generation = saveGeneration
+        let previous = zones
+        let previousViewport = viewport
+        let previousDisplays = displayViewports
+        let previousPrimary = primaryDisplayID
+        let expected = lastSavedData
+        let destination = storageURL
+        isReplacing = true
+        var committed = false
+        defer {
+            isReplacing = false
+            // A failed replacement must not discard an earlier unsaved edit.
+            if !committed, !writesBlocked, hasUnsavedChanges { scheduleSave() }
+        }
+        do {
+            let prepared: ManagedStateFile.PreparedExclusive = try await withCheckedThrowingContinuation { continuation in
+                Self.saveQueue.async {
+                    continuation.resume(with: Result {
+                        guard try ManagedStateFile.read(destination) == expected else { throw LayoutError.externalChange }
+                        let directory = destination.deletingLastPathComponent()
+                        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                        let replacement = try Self.encode(candidate)
+                        try RoutineBackupStore.save(Self.encode(previous), directory: directory,
+                            prefix: "layout.before-\(reason)-", validate: RoutineBackupStore.validateLayout)
+                        return try ManagedStateFile.prepareExclusive(replacement, at: destination)
+                    })
+                }
+            }
+            defer { ManagedStateFile.discardPrepared(prepared) }
+            try Task.checkCancellation()
+            guard saveGeneration == generation, zones == previous, viewport == previousViewport,
+                  displayViewports == previousDisplays, primaryDisplayID == previousPrimary,
+                  lastSavedData == expected, !writesBlocked else { throw CancellationError() }
+            try validateContext()
+            try verifyDiskBaseline()
+            try ManagedStateFile.publishReplacement(prepared, expected: expected)
+            try ManagedStateFile.verifyExclusive(prepared)
+            lastSavedData = prepared.bytes
+            zones = candidate
+            nextOffset = 0
+            lastPersistenceError = nil
+            committed = true
+        } catch {
+            // If publication or an independent edit made the old baseline
+            // uncertain, fail closed instead of retrying against stale bytes.
+            do { try verifyDiskBaseline() } catch { throw error }
+            lastPersistenceError = error.localizedDescription
+            throw error
+        }
     }
 
     private func encodedLayout(_ zones: [Zone]) throws -> Data {
@@ -636,13 +655,14 @@ final class LayoutStore {
     }
 
     func flushSave() {
+        guard !isReplacing else { return }
         discardScheduledSave()
         save()
     }
 
     @discardableResult
     private func update(id: String, transform: (Zone) -> Zone) -> Bool {
-        guard !writesBlocked, let index = zones.firstIndex(where: { $0.id == id }) else {
+        guard !writesBlocked, !isReplacing, let index = zones.firstIndex(where: { $0.id == id }) else {
             if lastPersistenceError == nil { lastPersistenceError = "Layout is read-only or the zone is unavailable." }
             return false
         }
@@ -690,7 +710,7 @@ final class LayoutStore {
     }
 
     private func saveInBackground(generation: UInt64, onPrepared: @MainActor () -> Void = {}) async {
-        guard generation == saveGeneration, !writesBlocked else { return }
+        guard generation == saveGeneration, !writesBlocked, !isReplacing else { return }
         guard !saveInFlight else { queuedSaveGeneration = generation; return }
         saveInFlight = true
         defer {
@@ -710,7 +730,7 @@ final class LayoutStore {
             onPrepared()
             // Staging has no effect on the active layout. A newer edit,
             // explicit flush, reset, import or quit invalidates this generation.
-            guard generation == saveGeneration, !writesBlocked, !Task.isCancelled,
+            guard generation == saveGeneration, !writesBlocked, !isReplacing, !Task.isCancelled,
                   zones == snapshot, lastSavedData == expected else { return }
             try verifyDiskBaseline()
             if let prepared = result.prepared {
@@ -731,7 +751,7 @@ final class LayoutStore {
     // The observer also permits deterministic regression tests at the
     // preparation/publication boundary; it cannot bypass generation checks.
     func savePendingInBackground(onPrepared: @MainActor () -> Void = {}) async {
-        guard !writesBlocked, !saveInFlight else { return }
+        guard !writesBlocked, !isReplacing, !saveInFlight else { return }
         discardScheduledSave()
         await saveInBackground(generation: saveGeneration, onPrepared: onPrepared)
     }
@@ -809,7 +829,7 @@ final class LayoutStore {
     /// Coordinate writes must not rely on an unsaved in-memory layout.
     /// Flush the debounced edit, then require exact persisted bytes.
     func confirmPersistedLayout() -> Bool {
-        guard !writesBlocked else { return false }
+        guard !writesBlocked, !isReplacing else { return false }
         do {
             let encoded = try encodedLayout(zones)
             if encoded == lastSavedData {
@@ -849,7 +869,7 @@ final class LayoutStore {
     }
 
     func confirmDiskBaseline() -> Bool {
-        guard !writesBlocked else { return false }
+        guard !writesBlocked, !isReplacing else { return false }
         do { try verifyDiskBaseline(); return true }
         catch { return false }
     }

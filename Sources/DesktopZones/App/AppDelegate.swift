@@ -221,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func currentOrganizationZones() -> [Zone]? {
         guard visibility.visible, !nativeHideJournal.hasPending, overlayCoordinator?.isSessionVisible == true,
               let topology = DisplayIdentity.topology, overlayCoordinator?.matchesTopology(topology) == true,
-              let store, !store.writesBlocked,
+              let store, !store.writesBlocked, !store.isReplacing,
               topology.screens.count == 1 || multiDisplayFinderEnabled else { return nil }
         let zones = topology.screens.flatMap { store.zones(on: $0.id) }
         return FinderCoordinateMapper.map(zones: zones, topology: topology)
@@ -385,13 +385,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               store?.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.cancelEditInteractions()
-        overlayCoordinator?.resetLayout()
-        if let error = store?.lastPersistenceError {
-            let notice = NSAlert()
-            notice.messageText = error
-            notice.runModal()
-        } else if store?.zones != layoutBaseline {
-            markExplicitLayoutChange(for: topology)
+        guard let store else { return }
+        let token = dropGeneration
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
+            do {
+                try await store.reset {
+                    guard self.manualConsentIsCurrent(token), DisplayIdentity.topology == topology,
+                          self.fileOrganizationController?.isBusy != true,
+                          self.fileOrganizationController?.hasPendingRecovery != true,
+                          store.zones == layoutBaseline else { throw CancellationError() }
+                }
+                self.overlayCoordinator?.refreshScreen()
+                self.markExplicitLayoutChange(for: topology)
+            } catch { self.reportLayoutOperationFailure(error) }
         }
     }
 
@@ -480,9 +488,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 try profiles.requireBaseline(profileBaseline)
                 cancelDeferredOrganization()
                 overlayCoordinator?.cancelEditInteractions()
-                try store.restoreProfile(profile, topology: topology)
-                overlayCoordinator?.refreshScreen()
-                markExplicitLayoutChange(for: topology)
+                let token = dropGeneration
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
+                    do {
+                        try await store.restoreProfile(profile, topology: topology) {
+                            guard self.manualConsentIsCurrent(token), DisplayIdentity.topology == topology,
+                                  self.fileOrganizationController?.isBusy != true,
+                                  self.fileOrganizationController?.hasPendingRecovery != true,
+                                  store.zones == layoutBaseline else { throw CancellationError() }
+                            try self.profiles.requireBaseline(profileBaseline)
+                        }
+                        self.overlayCoordinator?.refreshScreen()
+                        self.markExplicitLayoutChange(for: topology)
+                    } catch { self.reportLayoutOperationFailure(error) }
+                }
             } else if choice == .alertThirdButtonReturn {
                 let confirm = NSAlert()
                 confirm.messageText = L10n.text("Remove saved profile?")
@@ -518,7 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var automaticProfileContextAvailable: Bool {
-        autoProfilesEnabled && !profiles.isWriting && AutomaticProfilePolicy.canRestore(
+        autoProfilesEnabled && !profiles.isWriting && store?.isReplacing != true && AutomaticProfilePolicy.canRestore(
             manualAllowed: canStartManualCommand, locked: overlayCoordinator?.mode == .locked,
             sessionVisible: overlayCoordinator?.isSessionVisible == true,
             finderBusy: fileOrganizationController?.isBusy,
@@ -547,21 +568,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               overlayCoordinator?.matchesTopology(topology) == true,
               let store else { return }
         cancelDeferredOrganization()
+        let token = dropGeneration
         do {
-            if let profile = try profiles.automatic(for: topology) {
-                guard DisplayIdentity.topology == topology,
-                      overlayCoordinator?.matchesTopology(topology) == true else { return }
-                try store.restoreProfile(profile, topology: topology)
-                overlayCoordinator?.refreshScreen()
-            }
-            if DisplayIdentity.topology == topology,
-               overlayCoordinator?.matchesTopology(topology) == true {
+            let baseline = try profiles.captureBaseline()
+            guard let profile = try profiles.automatic(for: topology, baseline: baseline) else {
                 lastTopology = topology
+                return
+            }
+            let original = store.zones
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
+                do {
+                    try await store.restoreProfile(profile, topology: topology) {
+                        guard self.manualConsentIsCurrent(token), self.autoProfilesEnabled,
+                              DisplayIdentity.topology == topology, self.overlayCoordinator?.matchesTopology(topology) == true,
+                              self.overlayCoordinator?.mode == .locked, self.quickHide?.isHidden != true,
+                              self.fileOrganizationController?.isBusy == false,
+                              self.fileOrganizationController?.hasPendingRecovery == false,
+                              !self.dragObserver.isTracking, store.zones == original else { throw CancellationError() }
+                        try self.profiles.requireBaseline(baseline)
+                    }
+                    self.overlayCoordinator?.refreshScreen()
+                    self.lastTopology = topology
+                } catch is CancellationError {
+                    NSLog("Desktop Zones automatic profile context changed before publication.")
+                } catch {
+                    self.autoProfilesEnabled = false
+                    self.reportLayoutOperationFailure(error)
+                }
             }
         } catch {
             autoProfilesEnabled = false
-            NSLog("Desktop Zones automatic profile restore stopped: %@", error.localizedDescription)
+            reportLayoutOperationFailure(error)
             refreshMenuState()
+        }
+    }
+
+    private func reportLayoutOperationFailure(_ error: Error) {
+        NSLog("Desktop Zones layout operation did not complete: %@", error.localizedDescription)
+        if !(error is CancellationError), visibility.visible, NSApp.modalWindow == nil {
+            NSAlert(error: error).runModal()
         }
     }
 
@@ -608,11 +655,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               store.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.cancelEditInteractions()
-        do {
-            try store.importLayout(from: url, expected: input)
-            overlayCoordinator?.refreshScreen()
-            markExplicitLayoutChange(for: topology)
-        } catch { NSAlert(error: error).runModal() }
+        let token = dropGeneration
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
+            do {
+                try await store.importLayout(from: url, expected: input) {
+                    guard self.manualConsentIsCurrent(token), DisplayIdentity.topology == topology,
+                          self.fileOrganizationController?.isBusy != true,
+                          self.fileOrganizationController?.hasPendingRecovery != true,
+                          store.zones == layoutBaseline else { throw CancellationError() }
+                }
+                self.overlayCoordinator?.refreshScreen()
+                self.markExplicitLayoutChange(for: topology)
+            } catch { self.reportLayoutOperationFailure(error) }
+        }
     }
 
     /// Manual journal review only. Never write a Finder or WindowManager
@@ -1267,7 +1324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancelDeferredOrganization()
             return .terminateCancel
         }
-        if profiles.isWriting {
+        if profiles.isWriting || store?.isReplacing == true {
             // Profile staging has its own authorization boundary. Do not exit
             // while the requested save or removal is awaiting publication.
             return .terminateCancel

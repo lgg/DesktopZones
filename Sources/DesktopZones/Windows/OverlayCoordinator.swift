@@ -113,14 +113,6 @@ final class OverlayCoordinator {
         render()
     }
 
-    func resetLayout() {
-        // reset() already publishes the replacement synchronously. A
-        // subsequent flush of the unchanged old layout could clear a failed
-        // reset's error before the caller can show it.
-        store.reset()
-        render()
-    }
-
     func setSessionVisible(_ visible: Bool) {
         guard sessionVisible != visible else { return }
         sessionVisible = visible

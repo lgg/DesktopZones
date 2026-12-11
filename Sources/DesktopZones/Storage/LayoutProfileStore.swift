@@ -162,8 +162,12 @@ final class LayoutProfileStore {
         if catalog != original { try await write(catalog, replacing: baseline, validateContext: validateContext) }
     }
 
-    func automatic(for topology: LayoutTopology) throws -> NamedLayoutProfile? {
-        let catalog = try load()
+    func automatic(for topology: LayoutTopology, baseline: Baseline? = nil) throws -> NamedLayoutProfile? {
+        let catalog: LayoutProfileCatalog
+        if let baseline {
+            guard baseline.destination == url.standardizedFileURL else { throw LayoutProfileError.invalid }
+            catalog = baseline.catalog
+        } else { catalog = try load() }
         return catalog.profiles.first { $0.topology == topology && catalog.automaticIDs.contains($0.id) }
     }
 

@@ -341,7 +341,7 @@ enum DesktopZonesSelfTest {
                 require(false, "profile baseline is bound to the original store")
             } catch {}
             require(profile.zones.count == 1, "profile contains only topology zones")
-            try loaded.restoreProfile(profile, topology: topology)
+            try await loaded.restoreProfile(profile, topology: topology)
             try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: false)
             let profileBackups = try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)
             require(profileBackups.contains { $0.lastPathComponent.hasPrefix("layout-profiles.previous-") }, "profile replacement keeps backup")
@@ -351,12 +351,12 @@ enum DesktopZonesSelfTest {
             require(loaded.transfer(id: added.id, to: "main"), "transfer to connected display")
             require(loaded.zones(on: "external").isEmpty, "old display no longer owns transferred zone")
             require(!loaded.transfer(id: added.id, to: "unavailable"), "unknown display rejected")
-            try loaded.importLayout(from: snapshot)
+            try await loaded.importLayout(from: snapshot)
             require(loaded.zones(on: "external").first?.id == added.id, "snapshot restores display assignment")
             let bad = url.deletingLastPathComponent().appendingPathComponent("bad.json")
             try Data("invalid".utf8).write(to: bad)
             do {
-                try loaded.importLayout(from: bad)
+                try await loaded.importLayout(from: bad)
                 require(false, "bad snapshot rejected")
             } catch {
                 require(loaded.zones(on: "external").first?.id == added.id, "invalid import preserves state")
@@ -1055,10 +1055,10 @@ enum DesktopZonesSelfTest {
         try testPersistence()
         try await testBackgroundLayoutSave()
         try testCorruptLayoutFallback()
-        try testFutureLayoutPreserved()
+        try await testFutureLayoutPreserved()
         try testReadOnlyLayout()
         try testExternalLayoutChange()
-        try testLayoutBackupRestore()
+        try await testLayoutBackupRestore()
         try testFinderDescriptorDecoding()
         try await testChangedRecoveryConfirmation()
         try await testAsyncGroupTransactionCancellation()
@@ -1101,12 +1101,29 @@ enum DesktopZonesSelfTest {
             var reachedBoundary = false
             await store.savePendingInBackground {
                 reachedBoundary = true
-                store.reset()
+                store.delete(id: store.zones.last!.id)
+                store.flushSave()
                 resetBytes = try? ManagedStateFile.read(url)
             }
             let after = try ManagedStateFile.read(url)
             require(reachedBoundary && resetBytes != nil && after == resetBytes && !store.hasUnsavedChanges,
-                "obsolete prepared save cannot overwrite a synchronous reset")
+                "obsolete prepared save cannot overwrite a newer synchronous flush")
+            store.addZone()
+            let before = store.zones
+            let beforeBytes = try ManagedStateFile.read(url)
+            var checks = 0
+            do {
+                try await store.reset {
+                    checks += 1
+                    if checks == 2 { throw CancellationError() }
+                }
+                require(false, "late reset cancellation must abort")
+            } catch is CancellationError {}
+            let afterCancelled = try ManagedStateFile.read(url)
+            require(checks == 2 && before == store.zones && beforeBytes == afterCancelled && store.hasUnsavedChanges,
+                "cancelled reset preserves both prior edits and disk baseline")
+            await store.savePendingInBackground()
+            require(!store.hasUnsavedChanges, "previous edits remain savable after cancellation")
             store.addZone()
             let external = Data("{\"version\":99,\"zones\":[]}".utf8)
             try external.write(to: url)
@@ -1117,13 +1134,13 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
-    private static func testLayoutBackupRestore() throws {
-        try withTemporaryLayout { url in
+    private static func testLayoutBackupRestore() async throws {
+        try await withTemporaryLayoutAsync { url in
             let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
             store.addZone()
             store.flushSave()
             let expected = store.zones
-            store.reset()
+            try await store.reset()
             require(store.lastPersistenceError == nil, "reset persists without a subsequent flush")
             let resetBytes = try Data(contentsOf: url)
             let resetDocument = try JSONDecoder().decode(LayoutDocument.self, from: resetBytes)
@@ -1133,7 +1150,7 @@ enum DesktopZonesSelfTest {
                 require(false, "reset backup exists")
                 return
             }
-            try store.importLayout(from: backup)
+            try await store.importLayout(from: backup)
             require(store.zones == expected, "managed layout backup can be restored directly")
             do { try store.exportLayout(to: backup); require(false, "backup cannot be overwritten by export") }
             catch {}
@@ -1708,21 +1725,22 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
-    private static func testFutureLayoutPreserved() throws {
-        try withTemporaryLayout { url in
+    private static func testFutureLayoutPreserved() async throws {
+        try await withTemporaryLayoutAsync { url in
             let data = Data("{\"version\":99,\"zones\":[]}".utf8)
             try data.write(to: url)
             let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
             require(store.writesBlocked, "future layout is read-only")
-            store.reset()
+            do { try await store.reset(); require(false, "future layout reset refused") }
+            catch {}
             store.flushSave()
             let persisted = try Data(contentsOf: url)
             require(persisted == data, "future version preserved byte-for-byte")
         }
-        try withTemporaryLayout { url in
+        try await withTemporaryLayoutAsync { url in
             let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
             let old = store.zones[0].id
-            store.reset()
+            try await store.reset()
             require(store.zones[0].id != old, "reset does not resurrect old membership IDs")
             store.flushSave()
         }
