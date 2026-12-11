@@ -253,12 +253,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleQuickHide() {
-        defer { reconsiderAutomaticProfile() }
-        guard let quickHide else { return }
-        // A rejected hotkey/menu invocation must not open a modal while
-        // another Finder transaction is draining. Restoration stays available.
-        guard quickHide.isHidden || canStartManualCommand else { return }
-        if !quickHide.toggle() {
+        guard let quickHide, quickHide.isHidden || canStartManualCommand else { return }
+        Task { @MainActor [weak self, weak quickHide] in
+            guard let self, let quickHide else { return }
+            defer { self.reconsiderAutomaticProfile() }
+            guard quickHide.isHidden || self.canStartManualCommand else { return }
+            if !(await quickHide.toggle()) { self.showQuickHideFailure(quickHide) }
+        }
+    }
+
+    private func showQuickHideFailure(_ quickHide: QuickHideController) {
+        do {
             guard canStartManualCommand else { return }
             cancelDeferredOrganization()
             overlayCoordinator?.cancelEditInteractions()
@@ -844,6 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func cancelDeferredOrganization(invalidateOperation: Bool = true) {
+        quickHide?.cancelPreparation()
         desktopWatcher.cancelPending()
         dragObserver.cancelPending()
         if invalidateOperation {

@@ -12,6 +12,9 @@ final class QuickHideController {
     private var localMonitor: Any?
     private var gesture = DesktopDoubleClickState()
     private var monitorGeneration = 0
+    private var preparationGeneration: UInt64 = 0
+    private var preparationActive = false
+    private var preparationRequested = false
     private let defaults: UserDefaults
     private let enabledKey = "DesktopZonesDoubleClickQuickHide"
     enum Failure: String {
@@ -66,10 +69,17 @@ final class QuickHideController {
     }
 
     @discardableResult
-    func toggle() -> Bool {
+    func toggle() async -> Bool {
         lastFailure = nil
         if isHidden { restore(); return true }
-        guard canHide?() == true else { lastFailure = .unavailable; return false }
+        if preparationRequested { cancelPreparation(); return true }
+        guard !preparationActive, canHide?() == true else { lastFailure = .unavailable; return false }
+        preparationGeneration &+= 1
+        let generation = preparationGeneration
+        preparationActive = true
+        preparationRequested = true
+        defer { preparationActive = false; preparationRequested = false }
+        let requestedFallback = fallback
         guard let displaySnapshot = DisplayIdentity.capture() else { lastFailure = .displayChanged; return false }
         let baseline = displaySnapshot.topology
         let screens = displaySnapshot.screens
@@ -84,12 +94,15 @@ final class QuickHideController {
         for screen in screens {
             let snapshot: WallpaperSnapshot?
             if let url = NSWorkspace.shared.desktopImageURL(for: screen),
-               let loaded = wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale), requireStatic: true), loaded.staticImage,
+               let loaded = await wallpaperProvider.load(for: screen, scaleLimit: CGFloat(scale), requireStatic: true), loaded.staticImage,
                loaded.sourceURL == url, let source = loaded.sourceState,
                WallpaperSourceState.read(for: screen) == source {
                 snapshot = loaded
             } else { snapshot = nil }
-            guard snapshot != nil || fallback == .solid else { lastFailure = .wallpaperUnavailable; return false }
+            guard preparationGeneration == generation, preparationRequested, !Task.isCancelled else { return true }
+            guard canHide?() == true, fallback == requestedFallback,
+                  DisplayIdentity.topology == baseline else { lastFailure = .unavailable; return false }
+            guard snapshot != nil || requestedFallback == .solid else { lastFailure = .wallpaperUnavailable; return false }
             if let snapshot {
                 guard let cost = QuickHidePolicy.rasterCost(width: Double(snapshot.image.width),
                     height: Double(snapshot.image.height), budget: remainingPixels) else {
@@ -148,7 +161,15 @@ final class QuickHideController {
         return true
     }
 
+    func cancelPreparation() {
+        if preparationRequested {
+            preparationGeneration &+= 1
+            preparationRequested = false
+        }
+    }
+
     func restore() {
+        cancelPreparation()
         gesture.reset()
         guard isHidden else { return }
         coverWindows.forEach { $0.orderOut(nil) }
@@ -158,6 +179,7 @@ final class QuickHideController {
     }
 
     func cancelGestures() {
+        cancelPreparation()
         gesture.reset()
         for window in coverWindows { (window.contentView as? QuickHideCoverView)?.resetGesture() }
     }
@@ -174,6 +196,7 @@ final class QuickHideController {
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged]) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, self.monitorGeneration == token else { return }
+                self.cancelPreparation()
                 self.gesture.reset()
                 for window in self.coverWindows where event.type != .leftMouseDown || event.window !== window {
                     (window.contentView as? QuickHideCoverView)?.resetGesture()
@@ -207,6 +230,11 @@ final class QuickHideController {
 
     private func handle(_ event: NSEvent) {
         guard revalidateGesturePermission() else { return }
+        if preparationRequested {
+            cancelPreparation()
+            gesture.reset()
+            return
+        }
         if isHidden {
             // Global events belong to another window/application, not our
             // covers. They invalidate an incomplete local double-click.
@@ -268,7 +296,13 @@ final class QuickHideController {
             if complete {
                 // Still require every button released at the actual hide.
                 if NSEvent.pressedMouseButtons == 0 {
-                    lastSecondUp = toggle() ? "desktop hidden" : "hide refused: " + (lastFailure?.rawValue ?? "unknown")
+                    lastSecondUp = "preparing desktop cover"
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let accepted = await self.toggle()
+                        self.lastSecondUp = self.isHidden ? "desktop hidden" :
+                            (accepted ? "hide cancelled" : "hide refused: " + (self.lastFailure?.rawValue ?? "unknown"))
+                    }
                 } else { lastSecondUp = "button held at hide" }
             }
         default: gesture.reset()

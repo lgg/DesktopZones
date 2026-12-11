@@ -12,11 +12,26 @@ final class OverlayCoordinator {
         var snapshotScale: CGFloat
         var wallpaperSource: WallpaperSourceState?
         var wallpaper: WallpaperSnapshot?
+        var wallpaperRevision: UInt64
+        var attemptedWallpaper: Bool
         let editor: DesktopOverlayWindow
         let canvas: OverlayCanvasView
     }
     private var displays: [String: DisplayState] = [:]
     private var renderedTopology: LayoutTopology?
+    private var wallpaperRevision: UInt64 = 0
+    private var wallpaperLoading = false
+    private struct CropKey: Equatable {
+        let displayID: String
+        let revision: UInt64
+        let zones: [Zone]
+        let appearance: AppearanceSettings
+    }
+    private var cropKey: [CropKey]?
+    private var desiredCropKey: [CropKey] = []
+    private var cropImages: [String: [String: CGImage]] = [:]
+    private var cropLoading = false
+    private var cropGeneration: UInt64 = 0
     private var lockedWindows: [String: (DesktopOverlayWindow, ZoneView)] = [:]
     private var collapsedWindows: [String: DesktopOverlayWindow] = [:]
     private var dropWindows: [String: DesktopOverlayWindow] = [:]
@@ -109,6 +124,15 @@ final class OverlayCoordinator {
     func setSessionVisible(_ visible: Bool) {
         guard sessionVisible != visible else { return }
         sessionVisible = visible
+        if !visible {
+            for id in Array(displays.keys) {
+                guard var state = displays[id], state.wallpaper == nil else { continue }
+                wallpaperRevision &+= 1
+                state.wallpaperRevision = wallpaperRevision
+                state.attemptedWallpaper = false
+                displays[id] = state
+            }
+        }
         cancelEditInteractions()
         if visible { syncDisplays(); render() }
         showCurrentMode()
@@ -143,6 +167,7 @@ final class OverlayCoordinator {
     func saveNow() { store.flushSave() }
 
     func updateAppearance(_ settings: AppearanceSettings) {
+        guard appearance != settings else { return }
         appearance = settings
         render()
     }
@@ -170,7 +195,6 @@ final class OverlayCoordinator {
         let sizes = screens.map { CGSize(width: $0.frame.width * $0.backingScaleFactor,
             height: $0.frame.height * $0.backingScaleFactor) }
         let snapshotScale = CGFloat(QuickHidePolicy.snapshotScale(sizes: sizes) ?? 0)
-        var remainingPixels = 32_000_000
         for screen in screens {
             guard let id = DisplayIdentity.id(for: screen),
                   topology.displayIDs.contains(id), connected.insert(id).inserted else {
@@ -180,16 +204,11 @@ final class OverlayCoordinator {
             let source = WallpaperSourceState.read(for: screen)
             if var state = displays[id] {
                 if forceWallpaper || state.frame.size != screen.frame.size || state.backingScale != screen.backingScaleFactor ||
-                    state.snapshotScale != snapshotScale || state.wallpaperSource != source ||
-                    (state.wallpaper == nil && source != nil) {
-                    // A stale crop from a different geometry or source is not safe to reuse.
-                    state.wallpaper = snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil
-                }
-                if let wallpaper = state.wallpaper {
-                    if let cost = QuickHidePolicy.rasterCost(width: Double(wallpaper.image.width),
-                        height: Double(wallpaper.image.height), budget: remainingPixels) {
-                        remainingPixels -= cost
-                    } else { state.wallpaper = nil }
+                    state.snapshotScale != snapshotScale || state.wallpaperSource != source {
+                    wallpaperRevision &+= 1
+                    state.wallpaperRevision = wallpaperRevision
+                    state.wallpaper = nil
+                    state.attemptedWallpaper = false
                 }
                 state.snapshotScale = snapshotScale
                 state.wallpaperSource = source
@@ -209,29 +228,108 @@ final class OverlayCoordinator {
                 let canvas = OverlayCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
                 configureEditCallbacks(canvas, displayID: id)
                 editor.contentView = canvas
-                var wallpaper = snapshotScale >= 0.05 ? wallpaperProvider.load(for: screen, scaleLimit: snapshotScale) : nil
-                if let loaded = wallpaper {
-                    if let cost = QuickHidePolicy.rasterCost(width: Double(loaded.image.width),
-                        height: Double(loaded.image.height), budget: remainingPixels) {
-                        remainingPixels -= cost
-                    } else { wallpaper = nil }
-                }
+                wallpaperRevision &+= 1
                 displays[id] = DisplayState(frame: screen.frame, backingScale: screen.backingScaleFactor,
-                    snapshotScale: snapshotScale, wallpaperSource: source,
-                    wallpaper: wallpaper, editor: editor, canvas: canvas)
+                    snapshotScale: snapshotScale, wallpaperSource: source, wallpaper: nil,
+                    wallpaperRevision: wallpaperRevision, attemptedWallpaper: false,
+                    editor: editor, canvas: canvas)
             }
         }
         for id in Array(displays.keys) where !connected.contains(id) {
             displays.removeValue(forKey: id)?.editor.orderOut(nil)
         }
-        // Wallpaper decoding can take time. Do not assign orphan zones or
-        // publish windows for a topology which changed while preparing them.
         guard connected == topology.displayIDs, DisplayIdentity.topology == topology else {
             discardDisplayPresentation()
             return
         }
         DisplayIdentity.apply(topology, to: store)
         renderedTopology = topology
+        scheduleWallpaperLoad()
+    }
+
+    private func scheduleWallpaperLoad() {
+        guard sessionVisible, !wallpaperLoading,
+              let topology = renderedTopology, DisplayIdentity.topology == topology,
+              let id = displays.keys.sorted().first(where: { key in
+                  guard let state = displays[key] else { return false }
+                  return !state.attemptedWallpaper && state.wallpaperSource != nil && state.snapshotScale >= 0.05
+              }), var state = displays[id],
+              let screen = NSScreen.screens.first(where: { DisplayIdentity.id(for: $0) == id }) else { return }
+        state.attemptedWallpaper = true
+        displays[id] = state
+        let revision = state.wallpaperRevision
+        let scale = state.snapshotScale
+        wallpaperLoading = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let loaded = await self.wallpaperProvider.load(for: screen, scaleLimit: scale)
+            self.wallpaperLoading = false
+            if self.sessionVisible, self.renderedTopology == topology, DisplayIdentity.topology == topology,
+               var current = self.displays[id], current.wallpaperRevision == revision,
+               let loaded, loaded.sourceState == current.wallpaperSource {
+                var budget = 32_000_000
+                for (otherID, other) in self.displays where otherID != id {
+                    if let image = other.wallpaper?.image {
+                        budget -= image.width * image.height
+                    }
+                }
+                if QuickHidePolicy.rasterCost(width: Double(loaded.image.width),
+                    height: Double(loaded.image.height), budget: budget) != nil {
+                    self.wallpaperRevision &+= 1
+                    current.wallpaperRevision = self.wallpaperRevision
+                    current.wallpaper = loaded
+                    self.displays[id] = current
+                    self.render()
+                }
+            }
+            self.scheduleWallpaperLoad()
+        }
+    }
+
+    private func currentCropKey() -> [CropKey] {
+        guard mode == .locked, sessionVisible, !panelsHidden, !desktopCovered,
+              GlassRenderer.resolved(saved: appearance.renderer) == .wallpaperGlass else { return [] }
+        return displays.keys.sorted().compactMap { id in
+            guard let state = displays[id], state.wallpaper != nil else { return nil }
+            let zones = store.zones(on: id).filter { $0.collapsed != true }
+            guard !zones.isEmpty else { return nil }
+            return CropKey(displayID: id, revision: state.wallpaperRevision,
+                zones: zones, appearance: appearance)
+        }
+    }
+
+    private func scheduleCropRender() {
+        let key = currentCropKey()
+        if desiredCropKey != key {
+            desiredCropKey = key
+            cropGeneration &+= 1
+            cropKey = nil
+            cropImages.removeAll()
+        }
+        guard !key.isEmpty, cropKey != key, !cropLoading else { return }
+        cropLoading = true
+        let generation = cropGeneration
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var budget = 16_000_000
+            var images: [String: [String: CGImage]] = [:]
+            for request in key {
+                guard self.cropGeneration == generation, self.currentCropKey() == key,
+                      let snapshot = self.displays[request.displayID]?.wallpaper else { break }
+                let result = await self.wallpaperProvider.renderZonesAsync(snapshot: snapshot,
+                    zones: request.zones, settings: request.appearance, pixelBudget: budget)
+                budget = result.remaining
+                images[request.displayID] = result.images
+            }
+            self.cropLoading = false
+            if self.cropGeneration == generation, self.currentCropKey() == key {
+                self.cropKey = key
+                self.cropImages = images
+                self.render()
+            } else {
+                self.scheduleCropRender()
+            }
+        }
     }
 
     private func isCurrentCanvas(_ canvas: OverlayCanvasView?, displayID: String, zoneID: String) -> Bool {
@@ -400,15 +498,15 @@ final class OverlayCoordinator {
         var currentIDs: Set<String> = []
         var collapsedIDs: Set<String> = []
         var dropIDs: Set<String> = []
-        var cropBudget = 16_000_000
+        scheduleCropRender()
         var collapseBudget = 16_000_000
         for id in displays.keys.sorted() {
             guard let state = displays[id] else { continue }
             let zones = store.zones(on: id)
             currentIDs.formUnion(zones.map(\.id))
             let images: [String: CGImage]
-            if renderLocked, renderer == .wallpaperGlass, let wallpaper = state.wallpaper {
-                images = wallpaperProvider.renderZones(snapshot: wallpaper, zones: zones.filter { $0.collapsed != true }, settings: appearance, pixelBudget: &cropBudget)
+            if renderLocked, renderer == .wallpaperGlass {
+                images = cropImages[id] ?? [:]
             } else {
                 images = [:]
             }
@@ -576,6 +674,12 @@ final class OverlayCoordinator {
     }
 
     private func discardLockedPresentation() {
+        if !desiredCropKey.isEmpty || cropKey != nil {
+            cropGeneration &+= 1
+            desiredCropKey = []
+            cropKey = nil
+            cropImages.removeAll()
+        }
         lockedWindows.values.forEach { $0.0.orderOut(nil) }
         collapsedWindows.values.forEach { $0.orderOut(nil) }
         lockedWindows.removeAll()
