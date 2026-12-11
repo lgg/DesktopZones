@@ -32,7 +32,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Final gate (build 25 CI deferred; native acceptance pending)
 - [x] Build 24: successful hosted CI, both architectures, ZIP/DMG artifacts and checksums; historical verified revision only.
-- [x] Implement separate promotion workflow and offline regression fixtures (five local Python tests passed).
+- [x] Implement separate promotion workflow and offline regression fixtures (six local Python tests passed).
 - [ ] Verify build 25 on both hosted architectures and run its new Swift regressions.
 - [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.

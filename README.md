@@ -61,7 +61,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 The **macOS CI and packages** workflow runs the full self-test and package verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. Dispatch it on `main` for final verification; the resulting architecture-specific ZIP, DMG and SHA-256 files remain available as artifacts for seven days. No native Finder interaction is claimed from CI.
 
-To distribute a verified preview, use the separate [Publish verified macOS preview workflow](https://github.com/lgg/DesktopZones/actions/workflows/publish-preview.yml) with the successful run ID, its exact source SHA and confirmed owner/upstream distribution authorization. It promotes existing artifacts without rebuilding. The published tag identifies the verified source, not a newer untested commit. See [promotion instructions](docs/hosted-ci-audit.md#preview-promotion). Builds are ad-hoc signed, not notarized.
+To distribute a verified preview, use the separate [Publish verified macOS preview workflow](https://github.com/lgg/DesktopZones/actions/workflows/publish-preview.yml) with the successful run ID, its exact source SHA and confirmed owner/upstream distribution authorization. It promotes existing artifacts without rebuilding and refuses missing provenance or SHA-256 digests. The published tag identifies the verified source, not a newer untested commit. See [promotion instructions](docs/hosted-ci-audit.md#preview-promotion). Builds are ad-hoc signed, not notarized.
 
 ### Requirements
 

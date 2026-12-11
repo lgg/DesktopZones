@@ -16,13 +16,17 @@ Both hosted builds and self-tests passed on attempt 5 of run 48789927124; PR #2 
 
 ## Build 24 hosted result and build 25 follow-up
 
-Build 24 passed both architectures at `15ef84e51b5428b5606e423198f56ebf6069ad83`, [run 48856306867 attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867). Both logs reported 43.67% line, 50.26% function, 43.88% region coverage; branch coverage unavailable. Build 25 adds a separate promotion workflow, five offline Python regression tests (all passed locally), profile-drain and directory-size Swift regression sources. No new remote CI or publication was run.
+Build 24 passed both architectures at `15ef84e51b5428b5606e423198f56ebf6069ad83`, [run 48856306867 attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867). Both logs reported 43.67% line, 50.26% function, 43.88% region coverage; branch coverage unavailable. Build 25 adds a separate promotion workflow, six offline Python regression tests (all passed locally), profile-drain and directory-size Swift regression sources. No new remote CI or publication was run.
 
 ## Preview promotion
 
 1. Run **macOS CI and packages** once on the intended `main` revision after explicit authorization. Require successful ARM64 and Intel jobs and unexpired artifacts (seven-day retention).
 2. Record the successful run ID and full source SHA. Do not select an untested newer revision. A different build of the same version cannot overwrite an existing release tag.
 3. After confirming upstream distribution permission and owner approval, manually dispatch **Publish verified macOS preview** on main with `run_id`, `source_sha`, and `distribution_authorized=true`. No macOS build or self-test is dispatched by promotion.
-4. Promotion checks source workflow, repository, branch, successful architecture jobs/steps, source ancestry, artifact IDs, digests and SHA-256 manifests, source version and expected package names. It creates a new immutable tag at the source SHA, uploads a draft, verifies assets, then publishes. A failed operation may retain a tag/draft for manual reconciliation; never move an existing tag or overwrite a published asset. If artifacts expire, the exact source requires fresh authorized verification before it can be promoted.
+4. Promotion checks source workflow, repository, branch, successful architecture jobs/steps, source ancestry, artifact IDs, mandatory origin metadata and SHA-256 digests, and SHA-256 manifests, source version and expected package names. It creates a new immutable tag at the source SHA, uploads a draft, verifies assets, then publishes. A failed operation may retain a tag/draft for manual reconciliation; never move an existing tag or overwrite a published asset. If artifacts expire, the exact source requires fresh authorized verification before it can be promoted.
 
 Actual promotion has not been dispatched. Native acceptance is separate from hosted verification and promotion.
+
+### Promotion integrity follow-up
+
+The promotion verifier now requires a non-duplicated complete job listing, artifact run/branch/commit provenance, the API-reported archive SHA-256 and exact size, and a matching API-reported digest for every draft asset. Missing metadata fails closed. Six local Python tests passed against the exact repository blobs (Git blob hashes verified), including missing digests, mismatched origins, expired artifacts, duplicate jobs, corrupted payloads and unexpected archive paths. Live download and draft creation are still untested; no publication was attempted. Build 25 is unchanged at the application-source level.

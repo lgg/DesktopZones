@@ -1,6 +1,6 @@
 # Current fork status — development preview
 
-> **Current gate:** 0.7.3 build 24 passed both hosted macOS architectures on exact commit `15ef84e51b5428b5606e423198f56ebf6069ad83` ([run 48856306867, attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867)); line/function/region coverage 43.67% / 50.26% / 43.88%. Build 25 contains post-CI corrections and remains unvalidated by hosted Swift tests. Five offline promotion tests passed. No new release or intermediate CI; native acceptance and upstream permission remain open.
+> **Current gate:** 0.7.3 build 24 passed both hosted macOS architectures on exact commit `15ef84e51b5428b5606e423198f56ebf6069ad83` ([run 48856306867, attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867)); line/function/region coverage 43.67% / 50.26% / 43.88%. Build 25 contains post-CI corrections and remains unvalidated by hosted Swift tests. Six offline promotion tests passed. No new release or intermediate CI; native acceptance and upstream permission remain open.
 
 ## 2026-12-11 hosted CI follow-up
 
