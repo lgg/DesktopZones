@@ -1500,6 +1500,17 @@ enum DesktopZonesSelfTest {
             try ManagedStateFile.replace(second, at: url, expected: first)
             let replaced = try ManagedStateFile.read(url)
             require(replaced == second, "exact baseline allows state replacement")
+            let replacement = try ManagedStateFile.prepareExclusive(first, at: url)
+            defer { ManagedStateFile.discardPrepared(replacement) }
+            do {
+                try ManagedStateFile.publishReplacement(replacement, expected: first)
+                require(false, "prepared replacement must still check its original endpoint")
+            } catch {}
+            let unchanged = try ManagedStateFile.read(url)
+            require(unchanged == second, "stale prepared replacement preserves current state")
+            var publishedInfo = stat()
+            require(lstat(url.path, &publishedInfo) == 0 && publishedInfo.st_nlink == 1,
+                "exclusive publication leaves no second staging hard link")
             let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
             require(permissions?.intValue == 0o600, "new managed state is private to the current user")
             let dangling = url.deletingLastPathComponent().appendingPathComponent("dangling.json")

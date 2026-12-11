@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Darwin
+import Dispatch
 
 /// App-owned state must be a regular file. Missing is distinct from an
 /// unreadable path or dangling symlink; neither may be silently overwritten.
@@ -55,22 +56,15 @@ enum ManagedStateFile {
         guard url.isFileURL, bytes.count <= maximumBytes, try read(url) == expected else {
             throw CocoaError(.fileWriteUnknown)
         }
-        if expected == nil { try createExclusive(bytes, at: url) }
-        else {
-            let staged = try stage(bytes, beside: url)
-            defer { try? FileManager.default.removeItem(at: staged) }
-            guard try read(url) == expected else { throw CocoaError(.fileWriteUnknown) }
-            guard Darwin.rename(staged.path, url.path) == 0 else {
-                let code = errno
-                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-            }
-        }
-        guard try read(url) == bytes else { throw CocoaError(.fileWriteUnknown) }
+        let prepared = try prepareExclusive(bytes, at: url)
+        defer { discardPrepared(prepared) }
+        try publishReplacement(prepared, expected: expected)
+        try verifyExclusive(prepared)
     }
 
     /// Publish a complete new journal without replacing an existing entry.
     /// The temporary file is in the same directory; no coordinate writes occur
-    /// until the link succeeds.
+    /// until the exclusive rename succeeds. The staging name disappears at publication.
     struct PreparedExclusive: Sendable {
         fileprivate let staged: URL
         fileprivate let destination: URL
@@ -84,9 +78,44 @@ enum ManagedStateFile {
     }
 
     static func publishExclusive(_ prepared: PreparedExclusive) throws {
-        guard link(prepared.staged.path, prepared.destination.path) == 0 else {
+        guard renamex_np(prepared.staged.path, prepared.destination.path, UInt32(RENAME_EXCL)) == 0 else {
             let code = errno
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+    }
+
+    static func publishReplacement(_ prepared: PreparedExclusive, expected: Data?) throws {
+        guard try read(prepared.destination) == expected else { throw CocoaError(.fileWriteUnknown) }
+        if expected == nil {
+            try publishExclusive(prepared)
+        } else {
+            guard Darwin.rename(prepared.staged.path, prepared.destination.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+    }
+
+    private static let stagingQueue = DispatchQueue(label: "com.steven.DesktopZones.state-staging", qos: .userInitiated)
+
+    static func prepareReplacementAsync(_ bytes: Data, at url: URL, expected: Data?) async throws -> PreparedExclusive {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+            stagingQueue.async {
+                continuation.resume(with: Result {
+                    guard try read(url) == expected else { throw CocoaError(.fileWriteUnknown) }
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    return try prepareExclusive(bytes, at: url)
+                })
+            }
+        }
+    }
+
+    static func discardPreparedAsync(_ prepared: PreparedExclusive) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            stagingQueue.async {
+                discardPrepared(prepared)
+                continuation.resume()
+            }
         }
     }
 
@@ -97,6 +126,7 @@ enum ManagedStateFile {
     }
 
     static func discardPrepared(_ prepared: PreparedExclusive) {
+        guard existsOrUncertain(prepared.staged) else { return }
         do { try FileManager.default.removeItem(at: prepared.staged) }
         catch {
             if existsOrUncertain(prepared.staged) {

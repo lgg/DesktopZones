@@ -341,13 +341,25 @@ final class FileArrangementExecutor {
                 finalUndoBytes = nil
             }
             if finalUndoBytes == nil, let previous = transaction.previousUndo {
-                finalUndoBytes = try saveUndo(previous, exactBytes: transaction.previousUndoBytes)
+                finalUndoBytes = try await saveUndo(previous, exactBytes: transaction.previousUndoBytes) {
+                    try validateContext()
+                    try self.checkFinder(finderPID)
+                    try self.checkedTopology(transaction.document.topology)
+                    guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+                    if let change = transaction.document.groupChange { try self.groupStore.requireTransitionSource(change) }
+                }
             }
         } else if finalUndoBytes == nil {
             let previous = transaction.previousUndo ?? FileArrangementUndoDocument(version: transaction.document.version,
                 createdAt: transaction.document.createdAt, items: transaction.originalUndoItems,
                 topology: transaction.document.topology, iconMetrics: transaction.document.iconMetrics)
-            finalUndoBytes = try saveUndo(previous, exactBytes: transaction.previousUndoBytes)
+            finalUndoBytes = try await saveUndo(previous, exactBytes: transaction.previousUndoBytes) {
+                try validateContext()
+                try self.checkFinder(finderPID)
+                try self.checkedTopology(transaction.document.topology)
+                guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+                if let change = transaction.document.groupChange { try self.groupStore.requireTransitionSource(change) }
+            }
         }
         try requireUndoBytes(finalUndoBytes)
         try checkedTopology(transaction.document.topology)
@@ -459,7 +471,13 @@ final class FileArrangementExecutor {
             if let groupChange { try groupStore.applyTransition(groupChange) }
             try requireUndoBytes(expectedUndoBytes)
             guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
-            let committedUndo = try saveUndo(document, expected: expectedUndoBytes, exactBytes: preparedUndo)
+            let committedUndo = try await saveUndo(document, expected: expectedUndoBytes, exactBytes: preparedUndo) {
+                try validateContext()
+                try self.checkFinder(finderPID)
+                try self.checkedTopology(topology)
+                guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
+                if let groupChange { try self.groupStore.requireTransitionSource(groupChange.reversed) }
+            }
             if let groupChange { try groupStore.requireTransitionSource(groupChange.reversed) }
             try requireUndoBytes(committedUndo)
             try archivePending(expected: journal)
@@ -613,7 +631,8 @@ final class FileArrangementExecutor {
 
     @discardableResult
     private func saveUndo(_ document: FileArrangementUndoDocument, expected: Data? = nil,
-                          exactBytes: Data? = nil) throws -> Data {
+                          exactBytes: Data? = nil,
+                          authorize: @MainActor () throws -> Void) async throws -> Data {
         guard document.isValidForWrites else { throw FileOrganizationError.invalidUndoSnapshot }
         let bytes: Data
         if let exactBytes {
@@ -624,12 +643,16 @@ final class FileArrangementExecutor {
         } else {
             bytes = try document.encodedForStorage()
         }
-        try fileManager.createDirectory(
-            at: undoURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        try ManagedStateFile.replace(bytes, at: undoURL, expected: expected)
-        try requireUndoBytes(bytes)
+        let prepared = try await ManagedStateFile.prepareReplacementAsync(bytes, at: undoURL, expected: expected)
+        do {
+            try Task.checkCancellation()
+            try authorize()
+            try ManagedStateFile.publishReplacement(prepared, expected: expected)
+        } catch {
+            await ManagedStateFile.discardPreparedAsync(prepared)
+            throw error
+        }
+        try ManagedStateFile.verifyExclusive(prepared)
         return bytes
     }
 
@@ -828,7 +851,6 @@ final class FileArrangementExecutor {
             try authorizeWrite()
             try self.checkedTopology(topology)
             // The child revalidates every file identity after receiving the permit.
-            try authorizeWrite()
             guard try self.access.runningPID() == finderPID,
                   FinderDesktopPreferenceEvidence.read() == .compatible,
                   PendingFinderTransaction.digest(try self.pendingBaseline()) == request.journalDigest else {
