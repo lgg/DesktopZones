@@ -63,16 +63,19 @@ struct FinderTransactionAccess {
     let runningPID: @MainActor () throws -> pid_t
     private(set) var usesLiveWriter = false
     let simulatedWrite: (@MainActor (FileArrangementUndoItem) throws -> FinderDesktopEntry)?
+    let synchronizeJournal: @Sendable (URL, Data?) throws -> Void
     var allowsCoordinateWrites: Bool { usesLiveWriter || simulatedWrite != nil }
 
     init(read: @escaping @MainActor () async throws -> FileMembershipSnapshot,
          identify: @escaping @MainActor (String) throws -> DesktopFileIdentity,
          runningPID: @escaping @MainActor () throws -> pid_t,
-         simulatedWrite: (@MainActor (FileArrangementUndoItem) throws -> FinderDesktopEntry)? = nil) {
+         simulatedWrite: (@MainActor (FileArrangementUndoItem) throws -> FinderDesktopEntry)? = nil,
+         synchronizeJournal: @escaping @Sendable (URL, Data?) throws -> Void = { try ManagedStateFile.synchronizeEndpoint($0, expected: $1) }) {
         self.read = read
         self.identify = identify
         self.runningPID = runningPID
         self.simulatedWrite = simulatedWrite
+        self.synchronizeJournal = synchronizeJournal
     }
 
     static var live: Self {
@@ -181,7 +184,7 @@ final class FileArrangementExecutor {
             throw error
         }
         do {
-            try await Self.verifyStagedJournal(prepared, destination: destination)
+            try await Self.verifyStagedJournal(prepared, destination: destination, synchronize: access.synchronizeJournal)
             try Task.checkCancellation()
             try authorize()
             return prepared.bytes
@@ -201,13 +204,14 @@ final class FileArrangementExecutor {
         }
     }
 
-    private nonisolated static func verifyStagedJournal(_ prepared: ManagedStateFile.PreparedExclusive, destination: URL) async throws {
+    private nonisolated static func verifyStagedJournal(_ prepared: ManagedStateFile.PreparedExclusive, destination: URL,
+                                                        synchronize: @escaping @Sendable (URL, Data?) throws -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             journalQueue.async {
                 let result = Result<Void, Error> {
                     defer { ManagedStateFile.discardPrepared(prepared) }
                     try ManagedStateFile.verifyExclusive(prepared)
-                    try ManagedStateFile.synchronizeEndpoint(destination, expected: prepared.bytes)
+                    try synchronize(destination, prepared.bytes)
                 }
                 continuation.resume(with: result)
             }
@@ -239,6 +243,15 @@ final class FileArrangementExecutor {
             try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: expected)
             try RoutineBackupStore.archive(pendingURL, expected: expected,
                 prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
+            do { try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: nil) }
+            catch {
+                // Keep the archived evidence. Re-establish the active journal
+                // only at an absent endpoint; do not overwrite an external file.
+                if !ManagedStateFile.existsOrUncertain(pendingURL) {
+                    try ManagedStateFile.createExclusive(expected, at: pendingURL)
+                }
+                throw error
+            }
         } else {
             let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
             try ManagedStateFile.archive(pendingURL, to: archive, expected: expected)
@@ -327,6 +340,9 @@ final class FileArrangementExecutor {
         }
         let recoveryPlan = try transaction.recoveryMoves(observed: snapshot.outsideItems, metrics: metrics,
             includeRestored: true)
+        // Recovery can follow a failed journal flush. Do not send a new
+        // external mutation until the existing record has been flushed.
+        try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: expected)
         try validateContext()
         try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)

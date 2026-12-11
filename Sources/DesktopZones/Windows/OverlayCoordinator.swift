@@ -168,7 +168,7 @@ final class OverlayCoordinator {
 
     private func discardDisplayPresentation() {
         cancelEditInteractions()
-        displays.values.forEach { $0.editor.orderOut(nil) }
+        displays.values.forEach { $0.editor.orderOut(nil); $0.editor.close() }
         displays.removeAll()
         renderedTopology = nil
         discardLockedPresentation()
@@ -570,11 +570,11 @@ final class OverlayCoordinator {
                        let cost = QuickHidePolicy.rasterCost(width: Double(crop.width), height: Double(crop.height), budget: collapseBudget) {
                         collapseBudget -= cost
                         collapsedIDs.insert(zone.id)
-                        dropWindows.removeValue(forKey: zone.id)?.orderOut(nil)
-                        lockedWindows.removeValue(forKey: zone.id)?.0.orderOut(nil)
+                        if let drop = dropWindows.removeValue(forKey: zone.id) { drop.orderOut(nil); drop.close() }
+                        if let old = lockedWindows.removeValue(forKey: zone.id)?.0 { old.orderOut(nil); old.close() }
                         renderCollapsed(zone: zone, frame: state.frame, image: crop)
                     } else {
-                        collapsedWindows.removeValue(forKey: zone.id)?.orderOut(nil)
+                        if let old = collapsedWindows.removeValue(forKey: zone.id) { old.orderOut(nil); old.close() }
                         expanded.append(zone)
                     }
                 }
@@ -723,11 +723,11 @@ final class OverlayCoordinator {
             cropKey = nil
             cropImages.removeAll()
         }
-        lockedWindows.values.forEach { $0.0.orderOut(nil) }
-        collapsedWindows.values.forEach { $0.orderOut(nil) }
+        lockedWindows.values.forEach { $0.0.orderOut(nil); $0.0.close() }
+        collapsedWindows.values.forEach { $0.orderOut(nil); $0.close() }
         lockedWindows.removeAll()
         collapsedWindows.removeAll()
-        dropWindows.values.forEach { $0.orderOut(nil) }
+        dropWindows.values.forEach { $0.orderOut(nil); $0.close() }
         dropWindows.removeAll()
     }
 

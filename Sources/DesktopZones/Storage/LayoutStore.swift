@@ -222,6 +222,11 @@ enum ManagedStateFile {
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { Darwin.close(fd) }
         guard try read(url) == expected else { throw CocoaError(.fileWriteUnknown) }
+        // Also persist the state directory's own entry when newly created.
+        let parent = Darwin.open(directory.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard parent >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(parent) }
+        guard fsync(parent) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         if let expected {
             let version = try ownedVersion(at: url)
             let file = Darwin.open(url.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
@@ -677,6 +682,11 @@ final class LayoutStore {
     }
 
     /// The same portable document is used for named snapshots and import/export.
+    enum ExportConsentError: LocalizedError {
+        case destinationChanged
+        var errorDescription: String? { "Export destination changed after confirmation. No export was published." }
+    }
+
     struct ExportBaseline: Sendable {
         fileprivate let destination: URL
         fileprivate let bytes: Data?
@@ -698,10 +708,11 @@ final class LayoutStore {
 
     private nonisolated static func requireExportBaseline(_ baseline: ExportBaseline) throws {
         if let identity = baseline.identity, let bytes = baseline.bytes {
-            try ManagedStateFile.requireOwnedVersion(identity, at: baseline.destination, bytes: bytes)
+            do { try ManagedStateFile.requireOwnedVersion(identity, at: baseline.destination, bytes: bytes) }
+            catch { throw ExportConsentError.destinationChanged }
         } else {
             guard baseline.identity == nil, baseline.bytes == nil,
-                  !ManagedStateFile.existsOrUncertain(baseline.destination) else { throw LayoutError.externalChange }
+                  !ManagedStateFile.existsOrUncertain(baseline.destination) else { throw ExportConsentError.destinationChanged }
         }
     }
 
@@ -716,7 +727,7 @@ final class LayoutStore {
             .appendingPathComponent(url.lastPathComponent).standardizedFileURL
         guard !isManagedStateURL(destination) else { throw LayoutError.invalidDocument }
         let baseline = try expected ?? captureExportBaseline(to: url)
-        guard baseline.destination == destination else { throw LayoutError.externalChange }
+        guard baseline.destination == destination else { throw ExportConsentError.destinationChanged }
         try Self.requireExportBaseline(baseline)
         let snapshot = zones
         isExporting = true

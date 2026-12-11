@@ -14,19 +14,19 @@ struct FinderWriteRequest: Codable, Sendable {
 
     @MainActor
     func validateItem(_ item: FileArrangementUndoItem) throws {
-        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-        guard DisplayIdentity.topology == topology, try FinderMembershipService.runningFinderPID() == finderPID,
-              FinderDesktopPreferenceEvidence.read() == .compatible,
-              let identity = item.identity, try PersistentMembershipStore().identity(for: item.name) == identity,
-              let raw = expectedURLs[item.name],
-              FinderMembershipService.directDesktopURL(raw, name: item.name, desktop: desktop) else {
-            throw PersistentMembershipError.conflict(["Finder item identity or context changed."])
-        }
         let pendingURL = FileArrangementExecutor.defaultUndoURL.deletingLastPathComponent()
             .appendingPathComponent("file-organization-pending.json")
         guard let bytes = try ManagedStateFile.read(pendingURL),
               PendingFinderTransaction.digest(bytes) == journalDigest else {
             throw FileOrganizationError.invalidUndoSnapshot
+        }
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        guard DisplayIdentity.topology == topology, try FinderMembershipService.runningFinderPID() == finderPID,
+              FinderDesktopPreferenceEvidence.read() == .compatible,
+              let raw = expectedURLs[item.name],
+              FinderMembershipService.directDesktopURL(raw, name: item.name, desktop: desktop),
+              let identity = item.identity, try PersistentMembershipStore().identity(for: item.name) == identity else {
+            throw PersistentMembershipError.conflict(["Finder item identity or context changed."])
         }
     }
 

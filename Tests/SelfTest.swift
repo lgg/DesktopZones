@@ -1652,6 +1652,19 @@ enum DesktopZonesSelfTest {
             let preview = FileArrangementPreview(zonePlans: [ZoneFileArrangement(zone: FileZoneGeometry(zone: zone),
                 columns: 2, rows: 1, horizontalGap: 12, verticalGap: 12, moves: moves)],
                 warnings: [], typeGroupingEnabled: false, iconMetrics: .baseline)
+            let denied = FinderTransactionAccess(read: access.read, identify: access.identify,
+                runningPID: access.runningPID, simulatedWrite: access.simulatedWrite,
+                synchronizeJournal: { _, _ in throw CocoaError(.fileWriteUnknown) })
+            let deniedExecutor = FileArrangementExecutor(undoURL: url, access: denied)
+            do {
+                _ = try await deniedExecutor.apply(preview, expectedIdentities: ids)
+                require(false, "failed journal flush cannot authorize coordinate write")
+            } catch FileOrganizationError.recoveryRequired {}
+            require(writes == 0 && points == original && deniedExecutor.hasPendingRecovery,
+                "failed flush retains journal and never dispatches")
+            let deniedJournal = try deniedExecutor.pendingBaseline()
+            _ = try await executor.recoverPending(expected: deniedJournal)
+            require(writes == 0 && !executor.hasPendingRecovery, "unwritten journal recovers without coordinate writes")
             do {
                 _ = try await executor.apply(preview, expectedIdentities: ids)
                 require(false, "partial coordinate failure cannot commit")
@@ -1678,7 +1691,7 @@ enum DesktopZonesSelfTest {
             do {
                 try await store.exportLayout(to: export, expected: absent)
                 require(false, "new export file cannot inherit absent destination consent")
-            } catch LayoutError.externalChange {}
+            } catch LayoutStore.ExportConsentError.destinationChanged {}
             let existing = try store.captureExportBaseline(to: export)
             let other = export.deletingLastPathComponent().appendingPathComponent("replacement.json")
             try ManagedStateFile.createExclusive(bytes, at: other)
@@ -1687,14 +1700,13 @@ enum DesktopZonesSelfTest {
             do {
                 try await store.exportLayout(to: export, expected: existing)
                 require(false, "same-byte independent replacement cannot inherit export consent")
-            } catch let error as CocoaError {
-                require(error.code == .fileWriteUnknown, "export refused for changed identity")
-            }
+            } catch LayoutStore.ExportConsentError.destinationChanged {}
             let preserved = try ManagedStateFile.read(export)
             require(preserved == bytes, "independent export destination preserved")
         }
     }
 
+    @MainActor
     private static func testFinderDescriptorDecoding() throws {
         func list(_ descriptors: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
             let result = NSAppleEventDescriptor.list()
@@ -1938,6 +1950,22 @@ enum DesktopZonesSelfTest {
             do { try ManagedStateFile.unlinkOwned(directoryVersion, at: directoryReplacement, bytes: first); require(false, "directory replacement cannot be removed") }
             catch {}
             require(FileManager.default.fileExists(atPath: untouched.path), "foreign directory contents retained")
+            let archiveSource = folder.appendingPathComponent("archive-source.json")
+            let archiveReplacement = folder.appendingPathComponent("archive-replacement.json")
+            let archiveDestination = folder.appendingPathComponent("archive-destination.json")
+            try ManagedStateFile.createExclusive(first, at: archiveSource)
+            try ManagedStateFile.createExclusive(first, at: archiveReplacement)
+            do {
+                try ManagedStateFile.archive(archiveSource, to: archiveDestination, expected: first) {
+                    try FileManager.default.removeItem(at: archiveSource)
+                    try FileManager.default.moveItem(at: archiveReplacement, to: archiveSource)
+                }
+                require(false, "archive cannot move a same-byte independent replacement")
+            } catch let error as CocoaError {
+                require(error.code == .fileWriteUnknown, "archive rejects changed object identity")
+            }
+            require(ManagedStateFile.existsOrUncertain(archiveSource) &&
+                !ManagedStateFile.existsOrUncertain(archiveDestination), "independent archive source remains")
             let freshArchive = url.deletingLastPathComponent().appendingPathComponent("fresh-archive.json")
             try ManagedStateFile.archive(url, to: freshArchive, expected: second)
             let archived = try ManagedStateFile.read(freshArchive)
@@ -2838,8 +2866,13 @@ enum DesktopZonesSelfTest {
             ("drag completion scan", FinderMembershipService.scanScriptForDragCompletion),
             ("arrangement script", FileArrangementExecutor.appleScript(items: [item])),
             ("guarded arrangement script", FileArrangementExecutor.appleScript(
-                items: [item], expectedURLs: urls, metrics: .baseline))
+                items: [item], expectedURLs: urls, metrics: .baseline)),
+            ("read-only arrangement preflight", FileArrangementExecutor.appleScript(
+                items: [item], expectedURLs: urls, metrics: .baseline, writeCoordinates: false)),
+            ("single-item dispatch", FileArrangementExecutor.appleScript(
+                items: [item], expectedURLs: urls, metrics: .baseline, settle: false))
         ]
+        require(!scripts[5].1.contains("set desktop position of item"), "preflight cannot write coordinates")
         var failures = 0
         for (name, source) in scripts {
             if !checkAppleScriptCompilation(source, name: name) { failures += 1 }
