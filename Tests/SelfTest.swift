@@ -173,6 +173,19 @@ enum DesktopZonesSelfTest {
         require(queuedClick.up(count: 2, point: queuedPoint,
             eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: 0, modified: false),
             timestamp: 1.25), "queued double-click sequence accepted despite live left-bit mismatch")
+        var collapsedClick = DesktopDoubleClickState()
+        collapsedClick.down(count: 1, point: queuedPoint,
+            eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: 0, modified: false),
+            timestamp: 2, maximumInterval: 0.5)
+        require(!collapsedClick.up(count: 1, point: queuedPoint,
+            eligible: QuickHidePolicy.acceptsCoverRelease(count: 1, buttonNumber: 0, liveButtons: 1, modified: false),
+            timestamp: 2.05), "collapsed first queued release admits the later press")
+        collapsedClick.down(count: 2, point: queuedPoint,
+            eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: 0, modified: false),
+            timestamp: 2.2, maximumInterval: 0.5)
+        require(collapsedClick.up(count: 2, point: queuedPoint,
+            eligible: QuickHidePolicy.acceptsCoverRelease(count: 2, buttonNumber: 0, liveButtons: 0, modified: false),
+            timestamp: 2.25), "collapsed cover shares final release admission")
         var windowBudget = OverlayWindowBudget()
         require(windowBudget.reserve(size: CGSize(width: 1920, height: 1080), scale: 2), "Retina editor surface fits")
         require(windowBudget.remainingPixels == 128_000_000 - 3840 * 2160, "window budget accounts for scale")
@@ -451,6 +464,16 @@ enum DesktopZonesSelfTest {
         let compiled = OrganizationRules.firstTargets(zones: largeRules)
         require(compiled.count == 512 * 256 && compiled["ext-511-255"] == "rule-511",
             "maximum rule matrix compiled once without loss")
+        let noMatchItems = (0..<4096).map { index in
+            FinderDesktopEntry(name: "no-match-\(index).xyz", position: [index, 0], nameExtension: "xyz")
+        }
+        let maxRulesSnapshot = FileMembershipSnapshot(finderItemCount: noMatchItems.count,
+            memberships: largeRules.map { ZoneFileMembership(zone: FileZoneGeometry(zone: $0), items: []) },
+            outsideItems: noMatchItems, failures: [], iconMetrics: .baseline)
+        let noMatchPlan = try OrganizationRules.preview(snapshot: maxRulesSnapshot, zones: largeRules,
+            eligible: { _ in true }, groupByType: false)
+        require(noMatchPlan.moves.isEmpty && noMatchPlan.warnings.isEmpty,
+            "maximum rule matrix and item count safely produce an empty unmatched plan")
         var conflicts = OrganizationRules.Conflicts()
         for index in 0..<4096 { conflicts.add("Conflict \(index)") }
         require(conflicts.count == 4096 && conflicts.messages.count == 65 &&
@@ -461,6 +484,24 @@ enum DesktopZonesSelfTest {
                 "English count formatting")
             require(L10n.count(key, count, language: .russian) == "Разместить значки Finder в зонах (количество: \(count))?",
                 "Russian count formatting")
+        }
+        let localizedCountKeys = [
+            "Save %ld current group memberships?",
+            "Restore %ld saved group members?",
+            "Assign %ld Desktop items to this zone?",
+            "Resize Zones and reflow %ld icons?",
+            "Reflow %ld captured icons into the resized Zones?",
+            "Desktop Zones will temporarily preserve the current members of %ld populated Zone(s), then enter Edit Layout. Resize or move the Zones and choose Lock Layout. A complete reflow preview will appear before any Finder coordinates change. New items that enter a Zone during editing will not be added."
+        ]
+        for key in localizedCountKeys {
+            require(L10n.text(key, language: .russian) != key, "confirmation has Russian translation")
+            for count in [0, 1, 2, 5, 4096] {
+                let en = L10n.count(key, count, language: .english)
+                let ru = L10n.count(key, count, language: .russian)
+                require(en.contains(String(count)) && ru.contains(String(count)) &&
+                    !en.contains("%ld") && !ru.contains("%ld") && en != ru,
+                    "both locales interpolate count without losing translated warning")
+            }
         }
         let rulesPreview = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
             eligible: { _ in true }, groupByType: false)
@@ -1807,6 +1848,16 @@ enum DesktopZonesSelfTest {
             try FileManager.default.linkItem(at: sameByteURL, to: linked)
             do { _ = try ManagedStateFile.ownedVersion(at: sameByteURL); require(false, "hard-linked file cannot authorize removal") }
             catch {}
+            let directoryReplacement = folder.appendingPathComponent("directory-replacement")
+            try ManagedStateFile.createExclusive(first, at: directoryReplacement)
+            let directoryVersion = try ManagedStateFile.ownedVersion(at: directoryReplacement)
+            try FileManager.default.removeItem(at: directoryReplacement)
+            try FileManager.default.createDirectory(at: directoryReplacement, withIntermediateDirectories: false)
+            let untouched = directoryReplacement.appendingPathComponent("keep")
+            try first.write(to: untouched)
+            do { try ManagedStateFile.unlinkOwned(directoryVersion, at: directoryReplacement, bytes: first); require(false, "directory replacement cannot be removed") }
+            catch {}
+            require(FileManager.default.fileExists(atPath: untouched.path), "foreign directory contents retained")
             let freshArchive = url.deletingLastPathComponent().appendingPathComponent("fresh-archive.json")
             try ManagedStateFile.archive(url, to: freshArchive, expected: second)
             let archived = try ManagedStateFile.read(freshArchive)
