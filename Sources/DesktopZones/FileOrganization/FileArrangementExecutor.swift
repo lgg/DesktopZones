@@ -298,7 +298,7 @@ final class FileArrangementExecutor {
         try checkedTopology(transaction.document.topology)
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
-        if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
+        if let preparedGroup { try groupStore.requirePreparedSource(preparedGroup) }
         let finderPID = try access.runningPID()
         let snapshot = try await access.read()
         try checkFinder(finderPID)
@@ -320,14 +320,14 @@ final class FileArrangementExecutor {
         try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)
         guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
-        if let change = transaction.document.groupChange { try groupStore.requireTransitionEndpoint(change) }
+        if let preparedGroup { try groupStore.requirePreparedSource(preparedGroup) }
         if recoveryPlan.contains(where: { $0.originalPosition != $0.targetPosition }) {
             guard access.allowsCoordinateWrites else { throw FileOrganizationError.invalidUndoSnapshot }
             _ = try await execute(items: recoveryPlan, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics, finderPID: finderPID) {
                 try validateContext()
                 try self.requireUndoBytes(expectedUndo)
                 guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
-                if let change = transaction.document.groupChange { try self.groupStore.requireTransitionEndpoint(change) }
+                if let preparedGroup { try self.groupStore.requirePreparedSource(preparedGroup) }
             }
         }
         // Recheck the whole journal, including items already at their original

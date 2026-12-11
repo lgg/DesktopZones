@@ -110,15 +110,6 @@ enum ManagedStateFile {
         }
     }
 
-    static func discardPreparedAsync(_ prepared: PreparedExclusive) async {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            stagingQueue.async {
-                discardPrepared(prepared)
-                continuation.resume()
-            }
-        }
-    }
-
     static func verifyExclusive(_ prepared: PreparedExclusive) throws {
         guard try read(prepared.destination) == prepared.bytes else {
             throw CocoaError(.fileWriteUnknown)

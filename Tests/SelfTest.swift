@@ -700,6 +700,12 @@ enum DesktopZonesSelfTest {
             let idempotent = try await groups.prepareTransition(groupChange.reversed, allowAlreadyApplied: true)
             defer { idempotent.discard() }
             try groups.commitTransition(idempotent)
+            let beforeChanged = try groups.prepareTransition(groupChange.reversed, allowAlreadyApplied: true)
+            defer { beforeChanged.discard() }
+            try explicitBytes.write(to: url)
+            do { try groups.requirePreparedSource(beforeChanged); require(false, "recovery must reject changed prepared group endpoint") }
+            catch {}
+            try priorBytes.write(to: url)
             let competing = try await groups.prepareTransition(groupChange)
             defer { competing.discard() }
             let conflicting = Data("external-change".utf8)

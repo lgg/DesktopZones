@@ -257,6 +257,9 @@ final class PersistentMembershipStore {
                     let result = try Self.identities(names: names) {
                         try Self.readIdentity(for: $0, desktop: origin.requested, fileManager: manager)
                     }
+                    guard DesktopItemURLPolicy.dropNames(urls, desktop: origin.requested) == names else {
+                        throw PersistentMembershipError.conflict(["The drop source path changed during verification."])
+                    }
                     try origin.verify()
                     return result
                 })
@@ -393,15 +396,19 @@ final class PersistentMembershipStore {
             guard let identity = captured[name] else { throw PersistentMembershipError.unavailable(name) }
             return identity
         }
-        guard try await captureIdentities(snapshot) == captured else {
-            throw PersistentMembershipError.conflict(["Desktop identities changed during group capture."])
+        func revalidate() async throws {
+            guard try await captureIdentities(snapshot) == captured else {
+                throw PersistentMembershipError.conflict(["Desktop identities changed during group capture."])
+            }
         }
-        try requireBaseline(expectedBaseline)
         if expectedBaseline != nil, Set(previous.members) == Set(document.members) {
+            try await revalidate()
+            try requireBaseline(expectedBaseline)
             try validateContext()
             return document.members.count
         }
-        try write(document, replacing: expectedBaseline, backup: true, validateContext: validateContext)
+        try await write(document, replacing: expectedBaseline, backup: true,
+            revalidate: revalidate, validateContext: validateContext)
         return document.members.count
     }
 
@@ -440,7 +447,7 @@ final class PersistentMembershipStore {
 
     struct PreparedTransition {
         let transition: PersistentGroupTransition
-        let allowAlreadyApplied: Bool
+        let source: Data?
         let replacement: ManagedStateFile.PreparedExclusive?
 
         func discard() {
@@ -457,7 +464,7 @@ final class PersistentMembershipStore {
         if let after = transition.after { _ = try Self.decodeDocument(after) }
         let current = try stateBytes()
         if allowAlreadyApplied, current == transition.after {
-            return PreparedTransition(transition: transition, allowAlreadyApplied: true, replacement: nil)
+            return PreparedTransition(transition: transition, source: current, replacement: nil)
         }
         guard current == transition.before else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
@@ -466,13 +473,20 @@ final class PersistentMembershipStore {
         if let after = transition.after {
             replacement = try await ManagedStateFile.prepareReplacementAsync(after, at: url, expected: current)
         } else { replacement = nil }
-        return PreparedTransition(transition: transition, allowAlreadyApplied: allowAlreadyApplied, replacement: replacement)
+        return PreparedTransition(transition: transition, source: current, replacement: replacement)
+    }
+
+    func requirePreparedSource(_ prepared: PreparedTransition) throws {
+        guard try stateBytes() == prepared.source else {
+            throw PersistentMembershipError.conflict(["Saved groups changed after transaction preparation."])
+        }
     }
 
     func commitTransition(_ prepared: PreparedTransition) throws {
         let transition = prepared.transition
-        let current = try stateBytes()
-        if prepared.allowAlreadyApplied, current == transition.after { return }
+        try requirePreparedSource(prepared)
+        let current = prepared.source
+        if current == transition.after { return }
         guard current == transition.before else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
         }
@@ -518,16 +532,13 @@ final class PersistentMembershipStore {
                 return identity
             }
         guard Set(document.members) != Set(previous.members) else { return }
-        // Recheck identity after constructing the membership document.
-        // Same-name replacement while the first enumeration was in progress
-        // must not give the new file the old file's group.
-        let verified = try await Self.readIdentities(names: names, desktop: desktop, manager: fileManager, strict: false)
-        guard verified == baseline.identities else {
-            throw PersistentMembershipError.conflict(["Desktop identity changed before group publication."])
-        }
-        try validateContext()
-        try requireBaseline(baseline.state)
-        try write(document, replacing: baseline.state, backup: false, validateContext: validateContext)
+        try await write(document, replacing: baseline.state, backup: false, revalidate: {
+            let verified = try await Self.readIdentities(names: names, desktop: self.desktop,
+                manager: self.fileManager, strict: false)
+            guard verified == baseline.identities else {
+                throw PersistentMembershipError.conflict(["Desktop identity changed before group publication."])
+            }
+        }, validateContext: validateContext)
     }
 
     /// Only actual coordinate changes can update membership; an aborted drag
@@ -586,36 +597,49 @@ final class PersistentMembershipStore {
         return document
     }
 
-    func synchronizeVisible(_ snapshot: FileMembershipSnapshot) throws {
+    func synchronizeVisible(_ snapshot: FileMembershipSnapshot) async throws {
         let baseline = try stateBytes()
-        let previous = try baseline.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
-        let document = try Self.mergeVisible(previous: previous, snapshot: snapshot, identify: identity(for:))
-        guard Set(document.members) != Set(previous.members) else { return }
-        try write(document, replacing: baseline, backup: false)
+        _ = try await capture(snapshot, expectedBaseline: baseline)
     }
 
     private func stateBytes() throws -> Data? {
         try ManagedStateFile.read(url)
     }
 
+    private nonisolated static let stateQueue = DispatchQueue(label: "com.steven.DesktopZones.membership-state", qos: .userInitiated)
+
     private func write(_ document: PersistentZoneDocument, replacing baseline: Data?, backup: Bool,
-                       validateContext: () throws -> Void = {}) throws {
-        guard Self.valid(document), try stateBytes() == baseline else {
-            throw PersistentMembershipError.conflict(["Saved groups changed on disk; retry after reviewing them."])
-        }
-        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if backup, let baseline {
-            try RoutineBackupStore.save(baseline, directory: url.deletingLastPathComponent(),
-                prefix: "persistent-membership.previous-") { _ = try Self.decodeDocument($0) }
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let bytes = try encoder.encode(document)
-        guard try stateBytes() == baseline else {
-            throw PersistentMembershipError.conflict(["Saved groups changed on disk; no replacement was written."])
-        }
+                       revalidate: @MainActor () async throws -> Void,
+                       validateContext: () throws -> Void) async throws {
+        try Task.checkCancellation()
         try validateContext()
-        try ManagedStateFile.replace(bytes, at: url, expected: baseline)
+        let destination = url
+        let manager = fileManager
+        let prepared: ManagedStateFile.PreparedExclusive = try await withCheckedThrowingContinuation { continuation in
+            Self.stateQueue.async {
+                continuation.resume(with: Result {
+                    guard Self.valid(document), try ManagedStateFile.read(destination) == baseline else {
+                        throw PersistentMembershipError.conflict(["Saved groups changed on disk; retry after reviewing them."])
+                    }
+                    let directory = destination.deletingLastPathComponent()
+                    try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+                    if backup, let baseline {
+                        try RoutineBackupStore.save(baseline, directory: directory,
+                            prefix: "persistent-membership.previous-") { _ = try Self.decodeDocument($0) }
+                    }
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    return try ManagedStateFile.prepareExclusive(encoder.encode(document), at: destination)
+                })
+            }
+        }
+        defer { ManagedStateFile.discardPrepared(prepared) }
+        try await revalidate()
+        try Task.checkCancellation()
+        try validateContext()
+        try requireBaseline(baseline)
+        try ManagedStateFile.publishReplacement(prepared, expected: baseline)
+        try ManagedStateFile.verifyExclusive(prepared)
     }
 
     static func mergeVisible(previous: PersistentZoneDocument, snapshot: FileMembershipSnapshot,
