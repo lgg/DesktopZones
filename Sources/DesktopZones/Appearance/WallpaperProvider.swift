@@ -2,6 +2,7 @@ import AppKit
 import CoreImage
 import ImageIO
 import Darwin
+import Dispatch
 
 /// Detect same-size/same-mtime replacements and in-place changes.
 struct WallpaperFileRevision: Equatable {
@@ -102,6 +103,7 @@ enum WallpaperLayout {
 
 @MainActor
 final class WallpaperProvider {
+    private nonisolated static let rasterQueue = DispatchQueue(label: "com.steven.DesktopZones.wallpaper", qos: .utility)
     private nonisolated static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
     struct DecodedFrame: Sendable {
@@ -167,13 +169,16 @@ final class WallpaperProvider {
         let scaling = state.scaling
         let allowsClipping = state.allowsClipping
         let fillColor = state.fillColor.cgColor
-        let raster = await Task.detached(priority: .utility) {
-            autoreleasepool {
-                Self.makeRaster(url: url, viewportSize: viewportSize, backingScale: backingScale,
-                    scaling: scaling, allowsClipping: allowsClipping, fillColor: fillColor,
-                    requireStatic: requireStatic)
+        let raster: DecodedFrame? = await withCheckedContinuation { continuation in
+            Self.rasterQueue.async {
+                let frame = autoreleasepool {
+                    Self.makeRaster(url: url, viewportSize: viewportSize, backingScale: backingScale,
+                        scaling: scaling, allowsClipping: allowsClipping, fillColor: fillColor,
+                        requireStatic: requireStatic)
+                }
+                continuation.resume(returning: frame)
             }
-        }.value
+        }
         guard let raster, !Task.isCancelled,
               screen.frame.size == viewportSize,
               WallpaperSourceState.read(for: screen) == state else { return nil }
@@ -207,14 +212,17 @@ final class WallpaperProvider {
                           settings: AppearanceSettings, pixelBudget: Int) async -> (images: [String: CGImage], remaining: Int) {
         let image = snapshot.image
         let viewportSize = snapshot.viewportSize
-        return await Task.detached(priority: .utility) {
-            autoreleasepool {
-                var remaining = pixelBudget
-                let images = Self.makeZoneImages(image: image, viewportSize: viewportSize,
-                    zones: zones, settings: settings, pixelBudget: &remaining)
-                return (images, remaining)
+        return await withCheckedContinuation { continuation in
+            Self.rasterQueue.async {
+                let result = autoreleasepool {
+                    var remaining = pixelBudget
+                    let images = Self.makeZoneImages(image: image, viewportSize: viewportSize,
+                        zones: zones, settings: settings, pixelBudget: &remaining)
+                    return (images, remaining)
+                }
+                continuation.resume(returning: result)
             }
-        }.value
+        }
     }
 
     private nonisolated static func makeZoneImages(image: CGImage, viewportSize: CGSize,

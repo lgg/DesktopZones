@@ -69,7 +69,7 @@ final class QuickHideController {
     }
 
     @discardableResult
-    func toggle() async -> Bool {
+    func toggle(requiresGesturePermission: Bool = false) async -> Bool {
         lastFailure = nil
         if isHidden { restore(); return true }
         if preparationRequested { cancelPreparation(); return true }
@@ -145,7 +145,10 @@ final class QuickHideController {
             window.contentView = cover
             preparedWindows.append(window)
         }
-        guard DisplayIdentity.topology == baseline, canHide?() == true,
+        guard preparationGeneration == generation, preparationRequested, !Task.isCancelled,
+              NSEvent.pressedMouseButtons == 0,
+              !requiresGesturePermission || (gestureEnabled && AXIsProcessTrusted()),
+              DisplayIdentity.topology == baseline, canHide?() == true,
               snapshots.allSatisfy({ screen, snapshot in
                   guard let snapshot else { return true }
                   guard let source = snapshot.sourceState else { return false }
@@ -299,7 +302,7 @@ final class QuickHideController {
                     lastSecondUp = "preparing desktop cover"
                     Task { @MainActor [weak self] in
                         guard let self else { return }
-                        let accepted = await self.toggle()
+                        let accepted = await self.toggle(requiresGesturePermission: true)
                         self.lastSecondUp = self.isHidden ? "desktop hidden" :
                             (accepted ? "hide cancelled" : "hide refused: " + (self.lastFailure?.rawValue ?? "unknown"))
                     }

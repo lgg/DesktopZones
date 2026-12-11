@@ -67,6 +67,10 @@ final class DesktopDirectoryWatcher {
     private var watchedURL: URL?
     private var baseline: DesktopDirectoryEntries?
     private var entryRevision: UInt64 = 0
+    private var observationRunning = false
+    private var observationRequested = false
+    private var deliveryGeneration: Int?
+    private nonisolated static let observationQueue = DispatchQueue(label: "com.steven.DesktopZones.directory", qos: .utility)
 
     struct Stamp: Equatable, Sendable {
         fileprivate let generation: Int
@@ -85,11 +89,18 @@ final class DesktopDirectoryWatcher {
     /// Revalidate the original Desktop path rather than only the directory
     /// descriptor. A symlink retarget can leave the old directory alive.
     private func readCurrent() throws -> DesktopDirectoryEntries {
-        guard let requestedURL, let watchedURL, let baseline,
-              requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
+        guard let requestedURL, let watchedURL, let baseline else {
             throw CocoaError(.fileReadUnknown)
         }
-        let current = try DesktopDirectoryEntries.read(url: watchedURL, expectedRoot: baseline.root)
+        return try Self.readCurrent(requestedURL: requestedURL, watchedURL: watchedURL, root: baseline.root)
+    }
+
+    private nonisolated static func readCurrent(requestedURL: URL, watchedURL: URL,
+                                                 root: DesktopDirectoryEntries.Entry) throws -> DesktopDirectoryEntries {
+        guard requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let current = try DesktopDirectoryEntries.read(url: watchedURL, expectedRoot: root)
         guard requestedURL.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
             throw CocoaError(.fileReadUnknown)
         }
@@ -163,24 +174,53 @@ final class DesktopDirectoryWatcher {
     }
 
     private func observeEntries(token: Int) {
-        guard let baseline else { invalidate(); return }
-        do {
-            let current = try readCurrent()
-            guard current != baseline else { return }
-            self.baseline = current
-            entryRevision &+= 1
-            // Consume entry changes during a paused state without replaying
-            // them after the user resumes work.
-            guard canSchedule?() != false else { cancelPending(); return }
-            debounce(token: token)
-        } catch {
-            // A transiently inconsistent enumeration must not lead to an
-            // unverified background rearrangement.
-            invalidate()
+        guard generation == token, running else { return }
+        observationRequested = true
+        scheduleObservation()
+    }
+
+    private func scheduleObservation() {
+        guard observationRequested, !observationRunning, running,
+              let requestedURL, let watchedURL, let baseline else { return }
+        observationRequested = false
+        observationRunning = true
+        let token = generation
+        let root = baseline.root
+        Task { @MainActor [weak self] in
+            let result: Result<DesktopDirectoryEntries, Error> = await withCheckedContinuation { continuation in
+                Self.observationQueue.async {
+                    continuation.resume(returning: Result {
+                        try Self.readCurrent(requestedURL: requestedURL, watchedURL: watchedURL, root: root)
+                    })
+                }
+            }
+            guard let self else { return }
+            self.observationRunning = false
+            defer { self.scheduleObservation() }
+            guard self.generation == token, self.running else { return }
+            // An event delivered during the read requires a fresh observation;
+            // only one worker is active and only the latest request is retained.
+            guard !self.observationRequested else { return }
+            switch result {
+            case .failure:
+                self.invalidate()
+            case let .success(current):
+                if current != self.baseline {
+                    self.baseline = current
+                    self.entryRevision &+= 1
+                    self.deliveryGeneration = nil
+                    guard self.canSchedule?() != false else { self.cancelPending(); return }
+                    self.debounce(token: token)
+                } else if self.deliveryGeneration == self.debounceGeneration {
+                    self.deliveryGeneration = nil
+                    if self.canSchedule?() != false { self.onChange?() }
+                }
+            }
         }
     }
 
     private func debounce(token: Int) {
+        deliveryGeneration = nil
         pending?.cancel()
         debounceGeneration += 1
         let debounceToken = debounceGeneration
@@ -189,20 +229,8 @@ final class DesktopDirectoryWatcher {
                 guard let self, self.generation == token, self.debounceGeneration == debounceToken else { return }
                 self.pending = nil
                 guard self.canSchedule?() != false else { return }
-                // Validate the watched path again before allowing a Finder scan.
-                guard let baseline = self.baseline else {
-                    self.invalidate(); return
-                }
-                do {
-                    let latest = try self.readCurrent()
-                    if latest != baseline {
-                        self.baseline = latest
-                        self.entryRevision &+= 1
-                        self.debounce(token: token)
-                        return
-                    }
-                } catch { self.invalidate(); return }
-                self.onChange?()
+                self.deliveryGeneration = debounceToken
+                self.observeEntries(token: token)
             }
         }
         pending = work
@@ -210,12 +238,14 @@ final class DesktopDirectoryWatcher {
     }
 
     func cancelPending() {
+        deliveryGeneration = nil
         debounceGeneration += 1
         pending?.cancel()
         pending = nil
     }
 
     func stop() {
+        observationRequested = false
         generation += 1
         cancelPending()
         source?.cancel()

@@ -974,7 +974,7 @@ enum DesktopZonesSelfTest {
         require(absentGlass.blurRadius == fullGlass.blurRadius, "presence does not change blur")
         require(absentGlass.saturation == fullGlass.saturation, "presence does not change color")
         testWallpaperLayout()
-        testWallpaperRendering()
+        await testWallpaperRendering()
         try testWallpaperFrameDecoding()
         try testSingleInstanceGuard()
         try testLaunchAgentConfiguration()
@@ -2153,7 +2153,7 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
-    private static func testWallpaperRendering() {
+    private static func testWallpaperRendering() async {
         let width = 64
         let height = 64
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
@@ -2224,6 +2224,15 @@ enum DesktopZonesSelfTest {
         let clearData = clear?.dataProvider?.data as Data?
         let strongData = strong?.dataProvider?.data as Data?
         require(clearData != strongData, "wallpaper blur changes pixels")
+        let asyncCrop = await renderer.renderZonesAsync(snapshot: snapshot, zones: [zone],
+            settings: AppearanceSettings(transparency: 1, glassPresence: 0, backgroundBlur: 0),
+            pixelBudget: 4096)
+        require(asyncCrop.images[zone.id]?.width == width && asyncCrop.images[zone.id]?.height == height &&
+            asyncCrop.remaining == 0, "background raster retains exact dimensions and budget")
+        let refused = await renderer.renderZonesAsync(snapshot: snapshot, zones: [zone],
+            settings: .default, pixelBudget: 4095)
+        require(refused.images.isEmpty && refused.remaining == 4095,
+            "background raster does not exceed aggregate budget")
     }
 
     /// Compile only: never execute Finder AppleEvents in this preflight.
