@@ -193,6 +193,11 @@ final class PersistentMembershipStore {
     }
 
     func identity(for name: String) throws -> DesktopFileIdentity {
+        try Self.readIdentity(for: name, desktop: desktop, fileManager: fileManager)
+    }
+
+    private nonisolated static func readIdentity(for name: String, desktop: URL?,
+                                                fileManager: FileManager) throws -> DesktopFileIdentity {
         guard let desktop, Self.isSafeName(name) else {
             throw PersistentMembershipError.unavailable(name)
         }
@@ -236,7 +241,39 @@ final class PersistentMembershipStore {
         return result
     }
 
-    static func identities(names: [String], identify: (String) throws -> DesktopFileIdentity) throws -> [String: DesktopFileIdentity] {
+    private nonisolated static let identityQueue = DispatchQueue(label: "com.steven.DesktopZones.identity", qos: .userInitiated)
+
+    nonisolated static func readLiveIdentities(names: [String], strict: Bool = true) async throws -> [String: DesktopFileIdentity] {
+        guard names.count <= 4096, FileMembershipSnapshot.unambiguousNames(names),
+              names.allSatisfy(Self.isSafeName) else { throw PersistentMembershipError.invalidDocument }
+        try Task.checkCancellation()
+        let identities: [String: DesktopFileIdentity] = try await withCheckedThrowingContinuation { continuation in
+            identityQueue.async {
+                continuation.resume(with: Result {
+                    let manager = FileManager.default
+                    let desktop = manager.urls(for: .desktopDirectory, in: .userDomainMask).first
+                    if strict {
+                        return Self.identities(names: names) {
+                            try Self.readIdentity(for: $0, desktop: desktop, fileManager: manager)
+                        }
+                    }
+                    var result: [String: DesktopFileIdentity] = [:]
+                    for name in names {
+                        do { result[name] = try Self.readIdentity(for: name, desktop: desktop, fileManager: manager) }
+                        catch PersistentMembershipError.unavailable { continue }
+                    }
+                    guard Set(result.values).count == result.count else {
+                        throw PersistentMembershipError.invalidDocument
+                    }
+                    return result
+                })
+            }
+        }
+        try Task.checkCancellation()
+        return identities
+    }
+
+    nonisolated static func identities(names: [String], identify: (String) throws -> DesktopFileIdentity) throws -> [String: DesktopFileIdentity] {
         guard FileMembershipSnapshot.unambiguousNames(names), names.allSatisfy(Self.isSafeName) else {
             throw PersistentMembershipError.invalidDocument
         }
@@ -252,7 +289,7 @@ final class PersistentMembershipStore {
         return result
     }
 
-    static func verify(_ expected: [String: DesktopFileIdentity], identify: (String) throws -> DesktopFileIdentity) throws {
+    nonisolated static func verify(_ expected: [String: DesktopFileIdentity], identify: (String) throws -> DesktopFileIdentity) throws {
         let names = Array(expected.keys)
         guard FileMembershipSnapshot.unambiguousNames(names), names.allSatisfy(Self.isSafeName),
               expected.values.allSatisfy(\.isValid), Set(expected.values).count == expected.count else {

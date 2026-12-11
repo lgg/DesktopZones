@@ -124,8 +124,10 @@ final class FileOrganizationController {
         onStateChanged?()
     }
 
-    private func identities(for preview: FileArrangementPreview) throws -> [String: DesktopFileIdentity] {
-        try PersistentMembershipStore.identities(names: preview.moves.map(\.name), identify: persistentGroups.identity(for:))
+    private func identities(for preview: FileArrangementPreview) async throws -> [String: DesktopFileIdentity] {
+        let result = try await PersistentMembershipStore.readLiveIdentities(names: preview.moves.map(\.name))
+        try checkOperationContext()
+        return result
     }
 
     func arrange(zones: [Zone]) {
@@ -142,7 +144,7 @@ final class FileOrganizationController {
                 showReport(title: L10n.text("Zone Arrangement Result"), text: L10n.text("No icons to arrange. Undo is unchanged."))
                 return
             }
-            let expected = try identities(for: preview)
+            let expected = try await identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Arrange \(preview.moves.count) Finder icons in Zones?"
             alert.informativeText = L10n.text("A complete Undo snapshot will be saved first. Finder icon coordinates will change, but files will not be moved or renamed.\n\n") + String(preview.report.prefix(2800))
@@ -183,10 +185,9 @@ final class FileOrganizationController {
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
         guard snapshot.supportsGeometryCapture,
               let selected = snapshot.selectedNames, !selected.isEmpty else { return nil }
-        var identities: [String: DesktopFileIdentity] = [:]
-        for item in snapshot.allItems where item.isDirectDesktopItem {
-            if let identity = try? persistentGroups.identity(for: item.name) { identities[item.name] = identity }
-        }
+        let identities = try await PersistentMembershipStore.readLiveIdentities(
+            names: snapshot.allItems.filter(\.isDirectDesktopItem).map(\.name), strict: false)
+        try ensureCurrent(zones)
         guard Set(identities.values).count == identities.count else {
             throw PersistentMembershipError.invalidDocument
         }
@@ -276,7 +277,7 @@ final class FileOrganizationController {
                     text: L10n.text("No available saved members in expanded connected zones. Undo and saved groups are unchanged.") + "\n" + skipped)
                 return
             }
-            let expected = try identities(for: preview)
+            let expected = try await identities(for: preview)
             let alert = NSAlert()
             alert.messageText = "Restore \(preview.moves.count) saved group members?"
             alert.informativeText = L10n.text("Only available, positively identified members of expanded connected zones will be arranged. Missing files and collapsed or disconnected groups stay recorded. Files are not moved or renamed.\n\n") + skipped + "\n\n" + String(preview.report.prefix(2800))
@@ -308,10 +309,9 @@ final class FileOrganizationController {
         let document = try baseline.map(PersistentMembershipStore.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
         let snapshot = try await requireEnabledScanAsync(zones: zones)
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
-        var identities: [String: DesktopFileIdentity] = [:]
-        for item in snapshot.allItems where item.isDirectDesktopItem {
-            if let identity = try? persistentGroups.identity(for: item.name) { identities[item.name] = identity }
-        }
+        let identities = try await PersistentMembershipStore.readLiveIdentities(
+            names: snapshot.allItems.filter(\.isDirectDesktopItem).map(\.name), strict: false)
+        try ensureCurrent(zones)
         let assignments = try PersistentMembershipStore.savedAssignments(document: document, identities: identities)
         let preview = try OrganizationRules.preview(snapshot: snapshot, zones: zones,
             eligible: { identities[$0.name] != nil }, groupByType: settings.groupByType, savedAssignments: assignments)
@@ -362,20 +362,22 @@ final class FileOrganizationController {
             let groupBaseline = try persistentGroups.captureBaseline()
             @MainActor
             func plan() async throws -> FileArrangementPreview {
-                for (name, identity) in identities {
-                    guard try self.persistentGroups.identity(for: name) == identity else {
-                        throw PersistentMembershipError.conflict(["Dragged item changed: \(name)"])
-                    }
+                let actual = try await PersistentMembershipStore.readLiveIdentities(names: Array(identities.keys))
+                guard actual == identities else {
+                    throw PersistentMembershipError.conflict(["Dragged item changed."])
                 }
                 let snapshot = try await self.requireEnabledScanAsync(zones: zones)
+                let eligibleIdentities = try await PersistentMembershipStore.readLiveIdentities(
+                    names: snapshot.allItems.filter(\.isDirectDesktopItem).map(\.name), strict: false)
+                try self.ensureCurrent(zones)
                 return try OrganizationRules.dropPreview(snapshot: snapshot, zones: zones,
                     names: names, targetID: targetID,
-                    eligible: { $0.isDirectDesktopItem && (try? self.persistentGroups.identity(for: $0.name)) != nil },
+                    eligible: { $0.isDirectDesktopItem && eligibleIdentities[$0.name] != nil },
                     groupByType: self.settings.groupByType)
             }
             let preview = try await plan()
             guard preview.warnings.isEmpty else { throw FileOrganizationError.unsafePreview(preview.warnings) }
-            let expected = try self.identities(for: preview)
+            let expected = try await self.identities(for: preview)
             try PersistentMembershipStore.requireIncludedIdentities(expectedDrop, in: expected)
             let alert = NSAlert()
             alert.messageText = "Assign \(names.count) Desktop items to this zone?"

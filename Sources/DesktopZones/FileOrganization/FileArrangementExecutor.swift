@@ -202,7 +202,7 @@ final class FileArrangementExecutor {
                 throw PersistentMembershipError.conflict(["Reconnect the original display configuration before recovery."])
             }
         }
-        try verifyIdentities(transaction.document.items)
+        try await verifyIdentities(transaction.document.items)
         let finderPID = try access.runningPID()
         let snapshot = try await access.read()
         try checkFinder(finderPID)
@@ -237,7 +237,7 @@ final class FileArrangementExecutor {
         // Recheck the whole journal, including items already at their original
         // endpoints. A successful subset of writes is not proof of full recovery.
         try checkedTopology(transaction.document.topology)
-        try verifyIdentities(transaction.document.items)
+        try await verifyIdentities(transaction.document.items)
         let finalSnapshot = try await access.read()
         try checkFinder(finderPID)
         guard finalSnapshot.isComplete, finalSnapshot.iconMetrics == metrics,
@@ -249,7 +249,7 @@ final class FileArrangementExecutor {
               try transaction.recoveryMoves(observed: finalSnapshot.outsideItems, metrics: metrics).isEmpty else {
             throw FileOrganizationError.recoveryRequired("Not all recorded icons are at their original positions.")
         }
-        try verifyIdentities(transaction.document.items)
+        try await verifyIdentities(transaction.document.items)
         try checkedTopology(transaction.document.topology)
         try validateContext()
         try checkFinder(finderPID)
@@ -299,7 +299,7 @@ final class FileArrangementExecutor {
             throw FileOrganizationError.unsafePreview(preview.warnings)
         }
         guard Set(expectedIdentities.keys) == Set(preview.moves.map(\.name)) else { throw FileOrganizationError.invalidUndoSnapshot }
-        try PersistentMembershipStore.verify(expectedIdentities) { try access.identify($0) }
+        try await verifyExpectedIdentities(expectedIdentities)
         let items = preview.moves.map {
             FileArrangementUndoItem(
                 name: $0.name,
@@ -405,7 +405,7 @@ final class FileArrangementExecutor {
                 throw PersistentMembershipError.conflict(["Undo belongs to another display configuration."])
             }
         }
-        try verifyIdentities(document.items)
+        try await verifyIdentities(document.items)
         guard access.allowsCoordinateWrites || document.items.allSatisfy({ $0.originalPosition == $0.targetPosition }) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
@@ -423,7 +423,7 @@ final class FileArrangementExecutor {
             throw PersistentMembershipError.conflict(["Restore the original Finder view options before Undo."])
         }
         try validateContext()
-        try verifyIdentities(document.items)
+        try await verifyIdentities(document.items)
         let affected = Set(document.items.map(\.name))
         let direct = snapshot.outsideItems.filter { affected.contains($0.name) && $0.isDirectDesktopItem && $0.finderURL != nil }
         guard direct.count == affected.count else {
@@ -552,15 +552,25 @@ final class FileArrangementExecutor {
         return archiveURL
     }
 
-    private func verifyIdentities(_ items: [FileArrangementUndoItem]) throws {
+    private func verifyExpectedIdentities(_ expected: [String: DesktopFileIdentity]) async throws {
+        if access.allowsCoordinateWrites {
+            let actual = try await PersistentMembershipStore.readLiveIdentities(names: Array(expected.keys))
+            guard actual == expected else {
+                throw PersistentMembershipError.conflict(["File identity changed or was not recorded."])
+            }
+        } else {
+            try PersistentMembershipStore.verify(expected) { try access.identify($0) }
+        }
+    }
+
+    private func verifyIdentities(_ items: [FileArrangementUndoItem]) async throws {
+        var expected: [String: DesktopFileIdentity] = [:]
         for item in items {
-            // Legacy undo records have no stable identity and must not change
-            // an unrelated same-name file. Require a new verified arrangement.
-            guard let identity = item.identity,
-                  try access.identify(item.name) == identity else {
-                throw PersistentMembershipError.conflict(["File identity changed or was not recorded: \(item.name)"])
+            guard let identity = item.identity, expected.updateValue(identity, forKey: item.name) == nil else {
+                throw PersistentMembershipError.invalidUndoSnapshot
             }
         }
+        try await verifyExpectedIdentities(expected)
     }
 
     private struct VerifiedPreflight {
@@ -573,7 +583,7 @@ final class FileArrangementExecutor {
     private func preflight(items: [FileArrangementUndoItem], topology: LayoutTopology?, action: String,
                            expectedMetrics: FinderIconMetrics? = nil) async throws -> VerifiedPreflight {
         try checkedTopology(topology)
-        try verifyIdentities(items)
+        try await verifyIdentities(items)
         let snapshot = try await access.read()
         try Task.checkCancellation()
         guard snapshot.isComplete else {
@@ -593,7 +603,8 @@ final class FileArrangementExecutor {
             throw PersistentMembershipError.conflict(["A Finder item is not a verified direct Desktop file."])
         }
         try checkedTopology(topology)
-        try verifyIdentities(items)
+        try await verifyIdentities(items)
+        try checkedTopology(topology)
         return VerifiedPreflight(urls: Dictionary(uniqueKeysWithValues: verified.compactMap { item in
             item.finderURL.map { (item.name, $0) }
         }), entries: snapshot.outsideItems, metrics: metrics)
@@ -688,7 +699,7 @@ final class FileArrangementExecutor {
         guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted during verification.", number: nil)
         }
-        try verifyIdentities(items)
+        try await verifyIdentities(items)
         try checkedTopology(topology)
         try authorizeWrite()
         let affected = Set(items.map(\.name))
@@ -702,7 +713,8 @@ final class FileArrangementExecutor {
         let changesCoordinates = items.contains { $0.originalPosition != $0.targetPosition }
         try authorizeWrite()
         try checkedTopology(topology)
-        try verifyIdentities(items)
+        try await verifyIdentities(items)
+        try checkedTopology(topology)
         try authorizeWrite()
         guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
@@ -720,7 +732,7 @@ final class FileArrangementExecutor {
         let response = try await FinderWorker.run(.write(request)) {
             try authorizeWrite()
             try self.checkedTopology(topology)
-            try self.verifyIdentities(items)
+            // The child revalidates every file identity after receiving the permit.
             try authorizeWrite()
             guard try self.access.runningPID() == finderPID,
                   FinderDesktopPreferenceEvidence.read() == .compatible,
