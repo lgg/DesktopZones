@@ -622,7 +622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func exportLayout() {
         defer { reconsiderAutomaticProfile() }
-        guard canStartManualCommand, let store else { return }
+        guard canStartManualCommand, let store, !store.isExporting else { return }
         cancelDeferredOrganization()
         overlayCoordinator?.cancelEditInteractions()
         let generation = dropGeneration
@@ -630,8 +630,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "DesktopZones-layout.json"
         guard panel.runModal() == .OK, manualConsentIsCurrent(generation), let url = panel.url else { return }
-        do { try store.exportLayout(to: url) }
-        catch { NSAlert(error: error).runModal() }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
+            do {
+                try await store.exportLayout(to: url) {
+                    guard self.manualConsentIsCurrent(generation) else { throw CancellationError() }
+                }
+            } catch { self.reportLayoutOperationFailure(error) }
+        }
     }
 
     @objc func importLayout() {
@@ -648,26 +655,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, manualConsentIsCurrent(generation), let url = panel.url else { return }
-        let input: Data
-        do { input = try store.readImportData(from: url) }
-        catch { NSAlert(error: error).runModal(); return }
+        guard !store.isReadingImport else { return }
         let layoutBaseline = store.zones
         let topology = DisplayIdentity.topology
-        let confirmation = NSAlert()
-        confirmation.messageText = L10n.text("Replace the current zone layout?")
-        confirmation.informativeText = L10n.text("A backup of the current layout is saved before importing. Files remain unchanged.")
-        confirmation.addButton(withTitle: L10n.text("Import"))
-        confirmation.addButton(withTitle: L10n.text("Cancel"))
-        guard confirmation.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
-              fileOrganizationController?.isBusy != true, fileOrganizationController?.hasPendingRecovery != true,
-              store.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
-        cancelDeferredOrganization()
-        overlayCoordinator?.cancelEditInteractions()
-        let token = dropGeneration
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
             do {
+                let input = try await store.readImportData(from: url)
+                guard self.manualConsentIsCurrent(generation), store.zones == layoutBaseline,
+                      DisplayIdentity.topology == topology else { return }
+                let confirmation = NSAlert()
+                confirmation.messageText = L10n.text("Replace the current zone layout?")
+                confirmation.informativeText = L10n.text("A backup of the current layout is saved before importing. Files remain unchanged.")
+                confirmation.addButton(withTitle: L10n.text("Import"))
+                confirmation.addButton(withTitle: L10n.text("Cancel"))
+                guard confirmation.runModal() == .alertFirstButtonReturn, self.manualConsentIsCurrent(generation),
+                      self.fileOrganizationController?.isBusy != true, self.fileOrganizationController?.hasPendingRecovery != true,
+                      store.zones == layoutBaseline, DisplayIdentity.topology == topology else { return }
+                self.cancelDeferredOrganization()
+                self.overlayCoordinator?.cancelEditInteractions()
+                let token = self.dropGeneration
                 try await store.importLayout(from: url, expected: input) {
                     guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true), DisplayIdentity.topology == topology,
                           self.fileOrganizationController?.isBusy != true,
@@ -1332,7 +1340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancelDeferredOrganization()
             return .terminateCancel
         }
-        if profiles.isWriting || store?.isReplacing == true {
+        if profiles.isWriting || store?.isReplacing == true || store?.isExporting == true {
             // A confirmed layout/profile write is still being prepared.
             // Do not exit until it reaches its publication or cancellation boundary.
             if NSApp.modalWindow == nil {

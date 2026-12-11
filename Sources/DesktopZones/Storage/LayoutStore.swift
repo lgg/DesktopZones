@@ -356,6 +356,8 @@ final class LayoutStore {
     private var saveGeneration: UInt64 = 0
     private var saveInFlight = false
     private(set) var isReplacing = false
+    private(set) var isExporting = false
+    private(set) var isReadingImport = false
     private var queuedSaveGeneration: UInt64?
     private nonisolated static let saveQueue = DispatchQueue(label: "com.steven.DesktopZones.layout-save", qos: .utility)
     private(set) var writesBlocked = false
@@ -506,51 +508,106 @@ final class LayoutStore {
     }
 
     /// The same portable document is used for named snapshots and import/export.
-    func exportLayout(to url: URL) throws {
-        guard url.isFileURL, !isManagedStateURL(url) else {
+    func exportLayout(to url: URL, validateContext: @MainActor () throws -> Void = {}) async throws {
+        guard url.isFileURL, !isExporting, !isReplacing, !isManagedStateURL(url) else {
             throw LayoutError.invalidDocument
         }
+        try Task.checkCancellation()
+        try validateContext()
         let destination = url.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent(url.lastPathComponent).standardizedFileURL
         guard !isManagedStateURL(destination) else { throw LayoutError.invalidDocument }
-        let expected = try ManagedStateFile.read(destination)
-        // Do not write through symlinks or overwrite an unverified destination.
-        let prepared = try ManagedStateFile.prepareExclusive(encodedLayout(zones), at: destination)
-        defer { ManagedStateFile.discardPrepared(prepared) }
-        guard !isManagedStateURL(url), !isManagedStateURL(destination),
+        let snapshot = zones
+        isExporting = true
+        defer { isExporting = false }
+        let result: ExportPreparation = try await withCheckedThrowingContinuation { continuation in
+            Self.saveQueue.async {
+                continuation.resume(with: Result {
+                    let expected = try ManagedStateFile.read(destination)
+                    let prepared = try ManagedStateFile.prepareExclusive(Self.encode(snapshot), at: destination)
+                    return ExportPreparation(prepared: prepared, expected: expected)
+                })
+            }
+        }
+        defer { ManagedStateFile.discardPrepared(result.prepared) }
+        try Task.checkCancellation()
+        try validateContext()
+        guard snapshot == zones, !isReplacing,
+              !isManagedStateURL(url), !isManagedStateURL(destination),
               url.deletingLastPathComponent().resolvingSymlinksInPath()
                 .appendingPathComponent(url.lastPathComponent).standardizedFileURL == destination else {
             throw LayoutError.invalidDocument
         }
-        try ManagedStateFile.publishReplacement(prepared, expected: expected)
-        try ManagedStateFile.verifyExclusive(prepared)
+        try ManagedStateFile.publishReplacement(result.prepared, expected: result.expected)
+        try ManagedStateFile.verifyExclusive(result.prepared)
     }
 
-    func readImportData(from url: URL) throws -> Data {
-        // Import is read-only at the source. The chosen file may be shared or a
-        // symlink, but resolve it before opening a bounded regular-file descriptor.
-        let source = url.resolvingSymlinksInPath().standardizedFileURL
-        guard !writesBlocked,
-              source.path.caseInsensitiveCompare(storageURL.resolvingSymlinksInPath().standardizedFileURL.path) != .orderedSame,
-              let bytes = try ManagedStateFile.read(source, requireOwner: false) else { throw LayoutError.invalidDocument }
-        let document = try JSONDecoder().decode(LayoutDocument.self, from: bytes)
-        guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else { throw LayoutError.invalidDocument }
-        return bytes
+    private struct ExportPreparation: Sendable {
+        let prepared: ManagedStateFile.PreparedExclusive
+        let expected: Data?
     }
 
-    func importLayout(from url: URL, expected: Data? = nil,
+    struct ImportSnapshot: Sendable {
+        fileprivate let source: URL
+        fileprivate let requested: URL
+        fileprivate let destination: URL
+        fileprivate let bytes: Data
+        fileprivate let document: LayoutDocument
+    }
+
+    func readImportData(from url: URL) async throws -> ImportSnapshot {
+        guard url.isFileURL, !writesBlocked, !isReplacing, !isReadingImport else {
+            throw LayoutError.invalidDocument
+        }
+        try Task.checkCancellation()
+        let destination = storageURL
+        isReadingImport = true
+        defer { isReadingImport = false }
+        let result: ImportSnapshot = try await withCheckedThrowingContinuation { continuation in
+            Self.saveQueue.async {
+                continuation.resume(with: Result {
+                    let source = url.resolvingSymlinksInPath().standardizedFileURL
+                    guard source.path.caseInsensitiveCompare(destination.resolvingSymlinksInPath().standardizedFileURL.path) != .orderedSame,
+                          let bytes = try ManagedStateFile.read(source, requireOwner: false) else {
+                        throw LayoutError.invalidDocument
+                    }
+                    let document = try JSONDecoder().decode(LayoutDocument.self, from: bytes)
+                    guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else {
+                        throw LayoutError.invalidDocument
+                    }
+                    return ImportSnapshot(source: source, requested: url.standardizedFileURL,
+                        destination: destination.standardizedFileURL, bytes: bytes, document: document)
+                })
+            }
+        }
+        try Task.checkCancellation()
+        guard !writesBlocked, !isReplacing else { throw LayoutError.invalidDocument }
+        return result
+    }
+
+    func importLayout(from url: URL, expected: ImportSnapshot? = nil,
                       validateContext: @MainActor () throws -> Void = {}) async throws {
         guard !writesBlocked, !isReplacing else { throw LayoutError.invalidDocument }
-        let bytes = try readImportData(from: url)
-        if let expected, bytes != expected { throw LayoutError.externalChange }
-        let document = try JSONDecoder().decode(LayoutDocument.self, from: bytes)
-        var imported = document.zones
+        try validateContext()
+        let original = zones
+        let originalPrimary = primaryDisplayID
+        let input: ImportSnapshot
+        if let expected { input = expected }
+        else { input = try await readImportData(from: url) }
+        guard !writesBlocked, !isReplacing, original == zones, originalPrimary == primaryDisplayID,
+              input.requested == url.standardizedFileURL,
+              input.destination == storageURL.standardizedFileURL else { throw CancellationError() }
+        var imported = input.document.zones
         for index in imported.indices where imported[index].displayID == nil {
             imported[index].displayID = primaryDisplayID
         }
         try await replaceLayout(imported, reason: "import", validateContext: {
             try validateContext()
-            guard try self.readImportData(from: url) == bytes else { throw LayoutError.externalChange }
+            guard url.resolvingSymlinksInPath().standardizedFileURL == input.source,
+                  input.source.path.caseInsensitiveCompare(self.storageURL.resolvingSymlinksInPath().standardizedFileURL.path) != .orderedSame,
+                  try ManagedStateFile.read(input.source, requireOwner: false) == input.bytes else {
+                throw LayoutError.externalChange
+            }
         })
     }
 

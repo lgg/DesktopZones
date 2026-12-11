@@ -347,7 +347,7 @@ enum DesktopZonesSelfTest {
             require(profileBackups.contains { $0.lastPathComponent.hasPrefix("layout-profiles.previous-") }, "profile replacement keeps backup")
             require(loaded.zones(on: "external").first?.id == added.id, "profile preserves disconnected zones")
             let snapshot = url.deletingLastPathComponent().appendingPathComponent("snapshot.json")
-            try loaded.exportLayout(to: snapshot)
+            try await loaded.exportLayout(to: snapshot)
             require(loaded.transfer(id: added.id, to: "main"), "transfer to connected display")
             require(loaded.zones(on: "external").isEmpty, "old display no longer owns transferred zone")
             require(!loaded.transfer(id: added.id, to: "unavailable"), "unknown display rejected")
@@ -1057,7 +1057,7 @@ enum DesktopZonesSelfTest {
         try testCorruptLayoutFallback()
         try await testFutureLayoutPreserved()
         try testReadOnlyLayout()
-        try testExternalLayoutChange()
+        try await testExternalLayoutChange()
         try await testLayoutBackupRestore()
         try testFinderDescriptorDecoding()
         try await testChangedRecoveryConfirmation()
@@ -1158,7 +1158,28 @@ enum DesktopZonesSelfTest {
             }
             try await store.importLayout(from: backup)
             require(store.zones == expected, "managed layout backup can be restored directly")
-            do { try store.exportLayout(to: backup); require(false, "backup cannot be overwritten by export") }
+            let selected = url.deletingLastPathComponent().appendingPathComponent("selected.json")
+            try await store.exportLayout(to: selected)
+            let input = try await store.readImportData(from: selected)
+            let original = store.zones
+            let originalBytes = try ManagedStateFile.read(url)
+            try Data("changed import".utf8).write(to: selected)
+            do { try await store.importLayout(from: selected, expected: input); require(false, "changed selected import must be refused") }
+            catch {}
+            let preserved = try ManagedStateFile.read(url)
+            require(store.zones == original && preserved == originalBytes, "stale import preserves layout")
+            var exportChecks = 0
+            let beforeExport = try ManagedStateFile.read(selected)
+            do {
+                try await store.exportLayout(to: selected) {
+                    exportChecks += 1
+                    if exportChecks == 2 { throw CancellationError() }
+                }
+                require(false, "late export cancellation must abort")
+            } catch is CancellationError {}
+            let afterExport = try ManagedStateFile.read(selected)
+            require(exportChecks == 2 && beforeExport == afterExport, "cancelled export preserves destination")
+            do { try await store.exportLayout(to: backup); require(false, "backup cannot be overwritten by export") }
             catch {}
             let sentinel = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             let bytes = Data("sentinel".utf8)
@@ -1166,7 +1187,7 @@ enum DesktopZonesSelfTest {
             defer { try? FileManager.default.removeItem(at: sentinel) }
             let managed = url.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
             try FileManager.default.createSymbolicLink(at: managed, withDestinationURL: sentinel)
-            do { try store.exportLayout(to: managed); require(false, "managed symlink cannot be replaced by export") }
+            do { try await store.exportLayout(to: managed); require(false, "managed symlink cannot be replaced by export") }
             catch {}
             let unchanged = try Data(contentsOf: sentinel)
             require(unchanged == bytes, "managed symlink destination unchanged")
@@ -1176,11 +1197,11 @@ enum DesktopZonesSelfTest {
             try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: url.deletingLastPathComponent())
             defer { try? FileManager.default.removeItem(at: alias) }
             let aliasedManaged = alias.appendingPathComponent("persistent-membership.json")
-            do { try store.exportLayout(to: aliasedManaged); require(false, "managed leaf under directory alias remains protected") }
+            do { try await store.exportLayout(to: aliasedManaged); require(false, "managed leaf under directory alias remains protected") }
             catch {}
             let exportLink = url.deletingLastPathComponent().appendingPathComponent("export-link.json")
             try FileManager.default.createSymbolicLink(at: exportLink, withDestinationURL: sentinel)
-            do { try store.exportLayout(to: exportLink); require(false, "export cannot write through an arbitrary leaf symlink") }
+            do { try await store.exportLayout(to: exportLink); require(false, "export cannot write through an arbitrary leaf symlink") }
             catch {}
             let stillUnchanged = try Data(contentsOf: sentinel)
             require(stillUnchanged == bytes, "export refusal preserves symlink target")
@@ -1673,8 +1694,8 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
-    private static func testExternalLayoutChange() throws {
-        try withTemporaryLayout { url in
+    private static func testExternalLayoutChange() async throws {
+        try await withTemporaryLayoutAsync { url in
             let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
             store.addZone()
             let external = Data("{\"version\":99,\"zones\":[]}".utf8)
@@ -1685,7 +1706,7 @@ enum DesktopZonesSelfTest {
             require(persisted == external, "external layout preserved byte-for-byte")
             let pending = url.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
             do {
-                try store.exportLayout(to: pending)
+                try await store.exportLayout(to: pending)
                 require(false, "managed state path cannot be exported over")
             } catch {}
         }
