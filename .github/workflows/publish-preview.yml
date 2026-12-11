@@ -1,0 +1,92 @@
+name: Publish verified macOS preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful macOS CI run ID containing both packages
+        required: true
+        type: string
+      source_sha:
+        description: Exact 40-character source commit SHA from that run
+        required: true
+        type: string
+      distribution_authorized:
+        description: Confirm owner approval and upstream distribution permission
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktopzones-preview-promotion
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      DISTRIBUTION_AUTHORIZED: ${{ inputs.distribution_authorized }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate release authorization and source run
+        run: |
+          set -euo pipefail
+          test "$DISTRIBUTION_AUTHORIZED" = true
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          work=$(mktemp -d)
+          echo "PROMOTION_DIR=$work" >> "$GITHUB_ENV"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/macos.yml" --jq .id > "$work/workflow-id"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$work/run.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" > "$work/jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" > "$work/artifacts.json"
+          gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE_SHA...$GITHUB_SHA" --jq .status > "$work/ancestry"
+          gh api "repos/$GITHUB_REPOSITORY/contents/Resources/Info.plist?ref=$SOURCE_SHA" --jq .content | base64 --decode > "$work/Info.plist"
+          python3 scripts/verify-promotion.py plan "$work" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
+      - name: Download exact immutable artifact IDs
+        run: |
+          set -euo pipefail
+          for arch in arm64 x86_64; do
+            id=$(cat "$PROMOTION_DIR/$arch.id")
+            [[ "$id" =~ ^[1-9][0-9]*$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$PROMOTION_DIR/$arch.zip"
+          done
+          # Refuse a changed run or artifact set between admission and download.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$PROMOTION_DIR/run-after.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" > "$PROMOTION_DIR/artifacts-after.json"
+          python3 scripts/verify-promotion.py packages "$PROMOTION_DIR" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
+      - name: Create immutable tag and verify draft assets before publication
+        run: |
+          set -euo pipefail
+          version=$(cat "$PROMOTION_DIR/version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          # Atomic ref creation refuses an existing tag; never move or reuse it.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" --silent
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "Desktop Zones $version (preview)" \
+            --notes "Promoted without rebuilding from successful macOS CI run $RUN_ID, commit $SOURCE_SHA. Ad-hoc signed, not notarized. Native Finder, Accessibility, Quick Hide and multi-display acceptance remains pending." \
+            "$PROMOTION_DIR"/dist/*
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$PROMOTION_DIR/draft.json"
+          python3 scripts/verify-promotion.py draft "$PROMOTION_DIR" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.draft == false and .prerelease == true' | grep -Fx true
+      - name: Clean promotion workspace
+        if: always()
+        run: |
+          if [[ -n "${PROMOTION_DIR:-}" ]]; then rm -rf -- "$PROMOTION_DIR"; fi
