@@ -104,7 +104,6 @@ enum WallpaperLayout {
 @MainActor
 final class WallpaperProvider {
     private nonisolated static let rasterQueue = DispatchQueue(label: "com.steven.DesktopZones.wallpaper", qos: .utility)
-    private nonisolated static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
     struct DecodedFrame: Sendable {
         let image: CGImage
@@ -198,16 +197,6 @@ final class WallpaperProvider {
         return DecodedFrame(image: image, staticImage: decoded.staticImage)
     }
 
-    func renderZones(
-        snapshot: WallpaperSnapshot,
-        zones: [Zone],
-        settings: AppearanceSettings,
-        pixelBudget: inout Int
-    ) -> [String: CGImage] {
-        Self.makeZoneImages(image: snapshot.image, viewportSize: snapshot.viewportSize,
-            zones: zones, settings: settings, pixelBudget: &pixelBudget)
-    }
-
     func renderZonesAsync(snapshot: WallpaperSnapshot, zones: [Zone],
                           settings: AppearanceSettings, pixelBudget: Int) async -> (images: [String: CGImage], remaining: Int) {
         let image = snapshot.image
@@ -250,6 +239,7 @@ final class WallpaperProvider {
             ])
             .cropped(to: baseImage.extent)
 
+        let context = CIContext(options: [.cacheIntermediates: false])
         var result: [String: CGImage] = [:]
         for zone in zones {
             let cropRect = CGRect(
@@ -260,7 +250,7 @@ final class WallpaperProvider {
             ).integral
             guard baseImage.extent.contains(cropRect),
                   let cost = QuickHidePolicy.rasterCost(width: Double(cropRect.width), height: Double(cropRect.height), budget: pixelBudget) else { continue }
-            if let image = Self.ciContext.createCGImage(
+            if let image = context.createCGImage(
                 styledImage,
                 from: cropRect,
                 format: .RGBA8,

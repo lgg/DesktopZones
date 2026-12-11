@@ -1,12 +1,6 @@
 import AppKit
 
 final class WallpaperGlassView: NSView {
-    private struct EdgeMaskKey: Equatable {
-        let pixelWidth: Int
-        let pixelHeight: Int
-        let radiusInPixels: Int
-    }
-
     private let contourLayer = CAShapeLayer()
     private let innerHighlightLayer = CAGradientLayer()
     private let innerHighlightMask = CALayer()
@@ -18,7 +12,7 @@ final class WallpaperGlassView: NSView {
     private var innerHighlightStartOpacity: CGFloat = 0
     private var innerHighlightMidOpacity: CGFloat = 0
     private var borderRadius: CGFloat = 0
-    private var edgeMaskKey: EdgeMaskKey?
+    private let highlightStrokes: [CAShapeLayer] = (0..<4).map { _ in CAShapeLayer() }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -29,6 +23,11 @@ final class WallpaperGlassView: NSView {
         innerHighlightLayer.endPoint = CGPoint(x: 1, y: 0)
         innerHighlightLayer.locations = [0, 0.55, 1]
         innerHighlightLayer.mask = innerHighlightMask
+        for (index, stroke) in highlightStrokes.enumerated() {
+            stroke.fillColor = nil
+            stroke.strokeColor = NSColor.white.withAlphaComponent([0.08, 0.12, 0.22, 0.55][index]).cgColor
+            innerHighlightMask.addSublayer(stroke)
+        }
         layer?.addSublayer(innerHighlightLayer)
 
         contourLayer.fillColor = NSColor.clear.cgColor
@@ -57,11 +56,13 @@ final class WallpaperGlassView: NSView {
             NSImage(cgImage: $0, size: NSSize(width: zone.width, height: zone.height))
         }
         if image == nil {
-            innerHighlightMask.contents = nil
-            edgeMaskKey = nil
+            contourLayer.isHidden = true
+            innerHighlightLayer.isHidden = true
             needsDisplay = true
             return
         }
+        contourLayer.isHidden = false
+        innerHighlightLayer.isHidden = false
         layer?.cornerRadius = zone.borderRadius
         layer?.cornerCurve = .continuous
         tintOpacity = parameters.tintOpacity
@@ -74,8 +75,6 @@ final class WallpaperGlassView: NSView {
         updateEdgeColors()
         needsDisplay = true
         needsLayout = true
-        layoutSubtreeIfNeeded()
-        displayIfNeeded()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -127,36 +126,14 @@ final class WallpaperGlassView: NSView {
         contourLayer.lineWidth = contourWidth
         contourLayer.path = roundedPath
 
-        // A bounded lower-resolution edge mask is sufficient for a subtle highlight.
-        let pixels = Double(bounds.width * bounds.height * backingScale * backingScale)
-        // The highlight mask never needs more pixels than the retained crop.
-        // This ties total mask memory to the coordinator's aggregate crop budget.
-        guard let wallpaperImage, let representation = wallpaperImage.representations.first,
-              let factor = QuickHidePolicy.snapshotScale(totalPixels: pixels,
-                budget: min(1_000_000, Double(representation.pixelsWide) * Double(representation.pixelsHigh))) else {
-            innerHighlightMask.contents = nil
-            edgeMaskKey = nil
-            return
-        }
-        let maskScale = backingScale * CGFloat(factor)
-        let pixelWidth = max(1, (bounds.width * maskScale).rounded(.down))
-        let pixelHeight = max(1, (bounds.height * maskScale).rounded(.down))
-        guard QuickHidePolicy.rasterCost(width: Double(pixelWidth), height: Double(pixelHeight), budget: 1_000_000) != nil else {
-            innerHighlightMask.contents = nil
-            edgeMaskKey = nil
-            return
-        }
-        let key = EdgeMaskKey(pixelWidth: Int(pixelWidth), pixelHeight: Int(pixelHeight),
-            radiusInPixels: max(0, Int((borderRadius * maskScale).rounded())))
-        if key != edgeMaskKey {
-            let mask = makeEdgeDistanceMask(
-                pixelWidth: key.pixelWidth,
-                pixelHeight: key.pixelHeight,
-                radiusInPixels: key.radiusInPixels,
-                backingScale: maskScale
-            )
-            innerHighlightMask.contents = mask
-            edgeMaskKey = mask == nil ? nil : key
+        let clipPath = CGPath(roundedRect: bounds,
+            cornerWidth: min(borderRadius, min(bounds.width, bounds.height) / 2),
+            cornerHeight: min(borderRadius, min(bounds.width, bounds.height) / 2), transform: nil)
+        for (index, stroke) in highlightStrokes.enumerated() {
+            stroke.frame = bounds
+            stroke.contentsScale = backingScale
+            stroke.path = clipPath
+            stroke.lineWidth = [12, 8, 5, 2][index] / backingScale
         }
     }
 
@@ -173,53 +150,4 @@ final class WallpaperGlassView: NSView {
         ]
     }
 
-    private func makeEdgeDistanceMask(
-        pixelWidth: Int,
-        pixelHeight: Int,
-        radiusInPixels: Int,
-        backingScale: CGFloat
-    ) -> CGImage? {
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-        guard let context = CGContext(
-            data: nil,
-            width: pixelWidth,
-            height: pixelHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: pixelWidth * 4,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
-            return nil
-        }
-
-        context.scaleBy(x: backingScale, y: backingScale)
-        let size = CGSize(
-            width: CGFloat(pixelWidth) / backingScale,
-            height: CGFloat(pixelHeight) / backingScale
-        )
-        let rect = CGRect(origin: .zero, size: size)
-        let radius = CGFloat(radiusInPixels) / backingScale
-        let path = CGPath(
-            roundedRect: rect,
-            cornerWidth: radius,
-            cornerHeight: radius,
-            transform: nil
-        )
-        context.addPath(path)
-        context.clip()
-
-        let strokes: [(physicalWidth: CGFloat, alpha: CGFloat)] = [
-            (12, 0.08),
-            (8, 0.12),
-            (5, 0.22),
-            (2, 0.55),
-        ]
-        for stroke in strokes {
-            context.addPath(path)
-            context.setLineWidth(stroke.physicalWidth / backingScale)
-            context.setStrokeColor(NSColor.white.withAlphaComponent(stroke.alpha).cgColor)
-            context.strokePath()
-        }
-        return context.makeImage()
-    }
 }

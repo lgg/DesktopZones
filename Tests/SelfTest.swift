@@ -2199,32 +2199,14 @@ enum DesktopZonesSelfTest {
             opacity: 0.16
         )
         let renderer = WallpaperProvider()
-        var clearBudget = 4096
-        var strongBudget = 4096
-        let clear = renderer.renderZones(
-            snapshot: snapshot,
-            zones: [zone],
-            settings: AppearanceSettings(
-                transparency: 1,
-                glassPresence: 0,
-                backgroundBlur: 0
-            ), pixelBudget: &clearBudget
-        )[zone.id]
-        let strong = renderer.renderZones(
-            snapshot: snapshot,
-            zones: [zone],
-            settings: AppearanceSettings(
-                transparency: 1,
-                glassPresence: 1,
-                backgroundBlur: 1
-            ), pixelBudget: &strongBudget
-        )[zone.id]
-        require(clear != nil && strong != nil, "wallpaper zone rendering")
-        require(clearBudget == 0 && strongBudget == 0, "wallpaper crops consume budget")
-        var insufficient = 4095
-        require(renderer.renderZones(snapshot: snapshot, zones: [zone], settings: .default, pixelBudget: &insufficient).isEmpty, "oversized crop falls back")
-        let clearData = clear?.dataProvider?.data as Data?
-        let strongData = strong?.dataProvider?.data as Data?
+        let clear = await renderer.renderZonesAsync(snapshot: snapshot, zones: [zone],
+            settings: AppearanceSettings(transparency: 1, glassPresence: 0, backgroundBlur: 0), pixelBudget: 4096)
+        let strong = await renderer.renderZonesAsync(snapshot: snapshot, zones: [zone],
+            settings: AppearanceSettings(transparency: 1, glassPresence: 1, backgroundBlur: 1), pixelBudget: 4096)
+        require(clear.images[zone.id] != nil && strong.images[zone.id] != nil, "wallpaper zone rendering")
+        require(clear.remaining == 0 && strong.remaining == 0, "wallpaper crops consume budget")
+        let clearData = clear.images[zone.id]?.dataProvider?.data as Data?
+        let strongData = strong.images[zone.id]?.dataProvider?.data as Data?
         require(clearData != strongData, "wallpaper blur changes pixels")
         let asyncCrop = await renderer.renderZonesAsync(snapshot: snapshot, zones: [zone],
             settings: AppearanceSettings(transparency: 1, glassPresence: 0, backgroundBlur: 0),
