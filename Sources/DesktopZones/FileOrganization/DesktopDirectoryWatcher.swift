@@ -166,7 +166,9 @@ final class DesktopDirectoryWatcher {
             // Final authorization must be synchronous, but must not enumerate
             // thousands of directory entries. A changed root version vetoes
             // the operation until a new full background observation completes.
-            let current = try DesktopDirectoryEntries.currentVersion(at: watchedURL)
+            let current = try StateIOObservation.measure("desktop root authorization") {
+                try DesktopDirectoryEntries.currentVersion(at: watchedURL)
+            }
             guard current.root == baseline.root else { invalidate(); return false }
             return current == baseline.version
         } catch { invalidate(); return false }

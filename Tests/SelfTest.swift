@@ -65,6 +65,16 @@ enum DesktopZonesSelfTest {
         require(!ManualCommandPolicy.consentStillCurrent(captured: 5, current: 6, allowed: true) &&
             !ManualCommandPolicy.consentStillCurrent(captured: 5, current: 5, allowed: false),
             "stale or conflicting consent cannot authorize an action")
+        for topologyChanged in [false, true] {
+            for generationChanged in [false, true] {
+                require(AutomaticProfilePolicy.shouldReconsiderAfterRead(
+                    topologyChanged: topologyChanged, generationChanged: generationChanged) ==
+                    (topologyChanged || generationChanged),
+                    "drained profile reader reconsiders changed generation even on the same display topology")
+            }
+        }
+        require(!AutomaticProfilePolicy.shouldReconsiderAfterRead(topologyChanged: false, generationChanged: false),
+            "unchanged cancellation cannot cause an automatic profile retry loop")
         let optionalFlags: [Bool?] = [nil, false, true]
         for busy in optionalFlags {
             for pending in optionalFlags {

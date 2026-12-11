@@ -647,9 +647,12 @@ final class PersistentMembershipStore {
         try await revalidate()
         try Task.checkCancellation()
         try validateContext()
-        try requireBaseline(baseline)
-        try ManagedStateFile.publishReplacement(prepared, expected: baseline)
-        try ManagedStateFile.verifyExclusive(prepared)
+        // publishReplacement performs the same exact baseline comparison.
+        // Do not read the entire file twice on the main actor before rename.
+        try StateIOObservation.measure("membership publication") {
+            try ManagedStateFile.publishReplacement(prepared, expected: baseline)
+            try ManagedStateFile.verifyExclusive(prepared)
+        }
     }
 
     static func mergeVisible(previous: PersistentZoneDocument, snapshot: FileMembershipSnapshot,

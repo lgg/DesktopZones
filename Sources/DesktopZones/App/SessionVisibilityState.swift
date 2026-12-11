@@ -44,6 +44,14 @@ enum ManualCommandPolicy {
 /// Automatic profile restore is independent of the optional Finder feature.
 /// Use one predicate both when scheduling and when actually restoring.
 enum AutomaticProfilePolicy {
+    // A conflicting command may finish before an old catalog reader drains.
+    // Retry only for new external context, never for a cancellation with the
+    // same generation and topology. The caller still checks pending topology
+    // and current admission, including precedence of explicit layout changes.
+    static func shouldReconsiderAfterRead(topologyChanged: Bool, generationChanged: Bool) -> Bool {
+        topologyChanged || generationChanged
+    }
+
     static func canRestore(manualAllowed: Bool, locked: Bool, sessionVisible: Bool,
                            finderBusy: Bool?, recoveryPending: Bool?,
                            quickHidden: Bool, dragTracking: Bool) -> Bool {

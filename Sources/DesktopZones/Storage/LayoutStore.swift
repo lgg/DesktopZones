@@ -5,6 +5,20 @@ import Dispatch
 
 /// App-owned state must be a regular file. Missing is distinct from an
 /// unreadable path or dangling symlink; neither may be silently overwritten.
+enum StateIOObservation {
+    // Emit only slow boundaries; no paths, contents, polling or new workers.
+    static func measure<T>(_ operation: String, _ body: () throws -> T) rethrows -> T {
+        let start = DispatchTime.now().uptimeNanoseconds
+        defer {
+            let elapsed = DispatchTime.now().uptimeNanoseconds - start
+            if elapsed >= 16_000_000 {
+                NSLog("Desktop Zones slow state boundary %@: %.2f ms", operation, Double(elapsed) / 1_000_000)
+            }
+        }
+        return try body()
+    }
+}
+
 enum ManagedStateFile {
     static func existsOrUncertain(_ url: URL) -> Bool {
         var info = stat()

@@ -595,7 +595,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defer {
                 self.automaticProfileReadActive = false
                 self.refreshMenuState()
-                if DisplayIdentity.topology != topology { self.reconsiderAutomaticProfile() }
+                if AutomaticProfilePolicy.shouldReconsiderAfterRead(
+                    topologyChanged: DisplayIdentity.topology != topology,
+                    generationChanged: self.dropGeneration != token) {
+                    self.reconsiderAutomaticProfile()
+                }
             }
             do {
                 let baseline = try await self.profiles.captureBaselineAsync()
