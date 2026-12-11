@@ -193,10 +193,15 @@ enum ManagedStateFile {
         guard !existsOrUncertain(url) else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    static func verifyExclusive(_ prepared: PreparedExclusive) throws {
+    @discardableResult
+    static func verifyExclusive(_ prepared: PreparedExclusive) throws -> OwnedFileVersion {
         let version = try ownedVersion(at: prepared.destination)
-        let actual = version.identity
-        let expected = prepared.identity
+        try requireMovedIdentity(prepared.identity, version.identity)
+        try requireOwnedVersion(version, at: prepared.destination, bytes: prepared.bytes)
+        return version
+    }
+
+    private static func requireMovedIdentity(_ expected: StagedIdentity, _ actual: StagedIdentity) throws {
         // Rename may change ctime, but not the staged inode or its data/mtime.
         guard actual.device == expected.device, actual.inode == expected.inode,
               actual.size == expected.size, actual.mode == expected.mode,
@@ -207,7 +212,38 @@ enum ManagedStateFile {
               actual.birthNanoseconds == expected.birthNanoseconds else {
             throw CocoaError(.fileWriteUnknown)
         }
-        try requireOwnedVersion(version, at: prepared.destination, bytes: prepared.bytes)
+    }
+
+    // Before sending an external mutation, flush the file and its directory.
+    // Unsupported filesystems fail closed; this is not a hardware guarantee.
+    static func synchronizeEndpoint(_ url: URL, expected: Data?) throws {
+        let directory = url.deletingLastPathComponent()
+        let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { Darwin.close(fd) }
+        guard try read(url) == expected else { throw CocoaError(.fileWriteUnknown) }
+        if let expected {
+            let version = try ownedVersion(at: url)
+            let file = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard file >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            defer { Darwin.close(file) }
+            var info = stat()
+            guard fstat(file, &info) == 0, StagedIdentity(info) == version.identity else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            guard fsync(file) == 0, fsync(fd) == 0, fcntl(file, F_FULLFSYNC) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            try requireOwnedVersion(version, at: url, bytes: expected)
+        } else {
+            guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard !existsOrUncertain(url) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        var opened = stat(), current = stat()
+        guard fstat(fd, &opened) == 0, lstat(directory.path, &current) == 0,
+              opened.st_dev == current.st_dev, opened.st_ino == current.st_ino else {
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     static func discardPrepared(_ prepared: PreparedExclusive) {
@@ -237,10 +273,13 @@ enum ManagedStateFile {
         guard url.isFileURL, destination.isFileURL,
               url.standardizedFileURL.deletingLastPathComponent() == destination.standardizedFileURL.deletingLastPathComponent(),
               url.standardizedFileURL != destination.standardizedFileURL,
-              !existsOrUncertain(destination), try read(url) == expected else {
+              !existsOrUncertain(destination) else {
             throw CocoaError(.fileWriteUnknown)
         }
+        let source = try ownedVersion(at: url)
+        try requireOwnedVersion(source, at: url, bytes: expected)
         try validateSource()
+        guard try ownedVersion(at: url) == source else { throw CocoaError(.fileWriteUnknown) }
         // The exclusive Darwin rename is atomic within this directory and
         // cannot overwrite a destination created after the preflight check.
         guard renamex_np(url.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
@@ -248,9 +287,10 @@ enum ManagedStateFile {
         }
         // Do not discard the archive if verification fails: it may contain
         // an independent edit and is needed for manual reconciliation.
-        guard try read(destination) == expected, !existsOrUncertain(url) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
+        let moved = try ownedVersion(at: destination)
+        try requireMovedIdentity(source.identity, moved.identity)
+        try requireOwnedVersion(moved, at: destination, bytes: expected)
+        guard !existsOrUncertain(url) else { throw CocoaError(.fileWriteUnknown) }
     }
 
     private static func stage(_ bytes: Data, beside url: URL) throws -> (URL, StagedIdentity) {
@@ -637,7 +677,36 @@ final class LayoutStore {
     }
 
     /// The same portable document is used for named snapshots and import/export.
-    func exportLayout(to url: URL, validateContext: @MainActor () throws -> Void = {}) async throws {
+    struct ExportBaseline: Sendable {
+        fileprivate let destination: URL
+        fileprivate let bytes: Data?
+        fileprivate let identity: ManagedStateFile.OwnedFileVersion?
+        var replacesExisting: Bool { identity != nil }
+    }
+
+    func captureExportBaseline(to url: URL) throws -> ExportBaseline {
+        guard url.isFileURL, !isManagedStateURL(url) else { throw LayoutError.invalidDocument }
+        let destination = url.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(url.lastPathComponent).standardizedFileURL
+        guard !isManagedStateURL(destination) else { throw LayoutError.invalidDocument }
+        let identity = ManagedStateFile.existsOrUncertain(destination) ? try ManagedStateFile.ownedVersion(at: destination) : nil
+        let bytes = try ManagedStateFile.read(destination)
+        let result = ExportBaseline(destination: destination, bytes: bytes, identity: identity)
+        try Self.requireExportBaseline(result)
+        return result
+    }
+
+    private nonisolated static func requireExportBaseline(_ baseline: ExportBaseline) throws {
+        if let identity = baseline.identity, let bytes = baseline.bytes {
+            try ManagedStateFile.requireOwnedVersion(identity, at: baseline.destination, bytes: bytes)
+        } else {
+            guard baseline.identity == nil, baseline.bytes == nil,
+                  !ManagedStateFile.existsOrUncertain(baseline.destination) else { throw LayoutError.externalChange }
+        }
+    }
+
+    func exportLayout(to url: URL, expected: ExportBaseline? = nil,
+                      validateContext: @MainActor () throws -> Void = {}) async throws {
         guard url.isFileURL, !isExporting, !isReplacing, !isManagedStateURL(url) else {
             throw LayoutError.invalidDocument
         }
@@ -646,15 +715,18 @@ final class LayoutStore {
         let destination = url.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent(url.lastPathComponent).standardizedFileURL
         guard !isManagedStateURL(destination) else { throw LayoutError.invalidDocument }
+        let baseline = try expected ?? captureExportBaseline(to: url)
+        guard baseline.destination == destination else { throw LayoutError.externalChange }
+        try Self.requireExportBaseline(baseline)
         let snapshot = zones
         isExporting = true
         defer { isExporting = false }
         let result: ExportPreparation = try await withCheckedThrowingContinuation { continuation in
             Self.saveQueue.async {
                 continuation.resume(with: Result {
-                    let expected = try ManagedStateFile.read(destination)
+                    try Self.requireExportBaseline(baseline)
                     let prepared = try ManagedStateFile.prepareExclusive(Self.encode(snapshot), at: destination)
-                    return ExportPreparation(prepared: prepared, expected: expected)
+                    return ExportPreparation(prepared: prepared, expected: baseline.bytes)
                 })
             }
         }
@@ -667,7 +739,9 @@ final class LayoutStore {
                 .appendingPathComponent(url.lastPathComponent).standardizedFileURL == destination else {
             throw LayoutError.invalidDocument
         }
-        try ManagedStateFile.publishReplacement(result.prepared, expected: result.expected)
+        try ManagedStateFile.publishReplacement(result.prepared, expected: result.expected) {
+            try Self.requireExportBaseline(baseline)
+        }
         try ManagedStateFile.verifyExclusive(result.prepared)
     }
 

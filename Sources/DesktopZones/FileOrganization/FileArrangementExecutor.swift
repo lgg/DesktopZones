@@ -177,7 +177,7 @@ final class FileArrangementExecutor {
             throw error
         }
         do {
-            try await Self.verifyStagedJournal(prepared)
+            try await Self.verifyStagedJournal(prepared, destination: destination)
             try Task.checkCancellation()
             try authorize()
             return prepared.bytes
@@ -197,12 +197,13 @@ final class FileArrangementExecutor {
         }
     }
 
-    private nonisolated static func verifyStagedJournal(_ prepared: ManagedStateFile.PreparedExclusive) async throws {
+    private nonisolated static func verifyStagedJournal(_ prepared: ManagedStateFile.PreparedExclusive, destination: URL) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             journalQueue.async {
                 let result = Result<Void, Error> {
                     defer { ManagedStateFile.discardPrepared(prepared) }
                     try ManagedStateFile.verifyExclusive(prepared)
+                    try ManagedStateFile.synchronizeEndpoint(destination, expected: prepared.bytes)
                 }
                 continuation.resume(with: result)
             }
@@ -224,6 +225,11 @@ final class FileArrangementExecutor {
         // Both archive implementations validate the exact source before moving
         // it and verify the resulting archive and source absence.
         if reason == "resolved" {
+            // Flush committed endpoints before retiring the recovery record.
+            try ManagedStateFile.synchronizeEndpoint(undoURL, expected: ManagedStateFile.read(undoURL))
+            let groups = undoURL.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
+            try ManagedStateFile.synchronizeEndpoint(groups, expected: ManagedStateFile.read(groups))
+            try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: expected)
             try RoutineBackupStore.archive(pendingURL, expected: expected,
                 prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
         } else {

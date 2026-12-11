@@ -155,14 +155,17 @@ final class LoginItemManager {
             format: .xml,
             options: 0
         )
-        try ManagedStateFile.createExclusive(data, at: launchAgentURL)
+        let prepared = try ManagedStateFile.prepareExclusive(data, at: launchAgentURL)
+        defer { ManagedStateFile.discardPrepared(prepared) }
+        try ManagedStateFile.publishExclusive(prepared)
+        let version = try ManagedStateFile.verifyExclusive(prepared)
         let domain = "gui/\(getuid())"
         // A failed bootstrap may have partially registered the job. Keep the
         // exact plist for diagnosis rather than deleting uncertain state.
-        guard try ManagedStateFile.read(launchAgentURL) == data else { throw LoginItemError.unavailable }
+        try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: data)
         let exitCode = try await Self.runLaunchctl(["bootstrap", domain, launchAgentURL.path])
         guard exitCode == 0 else { throw LoginItemError.launchctlFailed(exitCode) }
-        guard try ManagedStateFile.read(launchAgentURL) == data else { throw LoginItemError.unavailable }
+        try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: data)
     }
 
     private func removeLegacyLaunchAgent() async throws {

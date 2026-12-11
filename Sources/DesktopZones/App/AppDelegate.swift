@@ -660,7 +660,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
             do {
-                try await store.exportLayout(to: url) {
+                let baseline = try store.captureExportBaseline(to: url)
+                if baseline.replacesExisting {
+                    let confirmation = NSAlert()
+                    confirmation.messageText = L10n.text("Replace the selected export file?")
+                    confirmation.informativeText = url.lastPathComponent
+                    confirmation.addButton(withTitle: L10n.text("Save"))
+                    confirmation.addButton(withTitle: L10n.text("Cancel"))
+                    guard confirmation.runModal() == .alertFirstButtonReturn,
+                          self.manualConsentIsCurrent(generation) else { return }
+                }
+                try await store.exportLayout(to: url, expected: baseline) {
                     guard self.manualConsentIsCurrent(generation) else { throw CancellationError() }
                 }
             } catch { self.reportLayoutOperationFailure(error) }
