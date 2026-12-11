@@ -56,6 +56,12 @@ enum FinderDesktopHit {
         guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
         let system = AXUIElementCreateSystemWide()
         guard configureTimeout(system, deadline: deadline) else { return nil }
+        // The system-wide AX object changes the process default. Restore it
+        // on every exit while still owning the serial accessibility queue.
+        defer {
+            let reset = AXUIElementSetMessagingTimeout(system, 0)
+            if reset != .success { NSLog("Desktop Zones could not reset the AX default timeout: %d", reset.rawValue) }
+        }
         var hit: AXUIElement?
         guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
               let hit else { return nil }

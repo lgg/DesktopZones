@@ -13,7 +13,7 @@ struct FinderWriteRequest: Codable, Sendable {
     let journalDigest: Data
 
     @MainActor
-    func validate() throws {
+    func validate(checkLive: Bool = true) throws {
         guard ["ARRANGE", "UNDO", "RECOVER"].contains(action),
               (1...4096).contains(items.count), metrics.supportsCoordinateWrites,
               topology.isValid, finderPID > 0, journalDigest.count == 32,
@@ -44,6 +44,7 @@ struct FinderWriteRequest: Codable, Sendable {
                 throw FileOrganizationError.invalidUndoSnapshot
             }
         }
+        guard checkLive else { return }
         guard DisplayIdentity.topology == topology, try FinderMembershipService.runningFinderPID() == finderPID,
               FinderDesktopPreferenceEvidence.read() == .compatible else {
             throw PersistentMembershipError.conflict(["Finder display or view configuration changed."])
@@ -338,7 +339,7 @@ enum FinderWorker {
             guard getppid() == parent else { return 2 }
             let script: NSAppleScript?
             if case let .write(write) = request.operation {
-                try write.validate()
+                try write.validate(checkLive: false)
                 var errorInfo: NSDictionary?
                 guard let compiled = NSAppleScript(source: FileArrangementExecutor.appleScript(items: write.items,
                     expectedURLs: write.expectedURLs, metrics: write.metrics)),

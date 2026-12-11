@@ -30,6 +30,7 @@ final class ZoneView: NSView {
     private let resizeHandle = ResizeHandleView()
     private var zone: Zone
     private var editing = false
+    private var hoverAdmission = DropHoverAdmission()
     private var dragStartPoint: NSPoint?
     private var dragStartZone: Zone?
     private var resizeStartPoint: NSPoint?
@@ -60,6 +61,7 @@ final class ZoneView: NSView {
         wallpaperImage: CGImage?
     ) {
         if !editing || self.zone.displayID != zone.displayID || self.zone.id != zone.id { cancelInteraction() }
+        if self.zone != zone || self.editing != editing { hoverAdmission.reset() }
         self.zone = zone
         self.editing = editing
         let glassStyle = GlassStyle.current(settings: appearance)
@@ -241,17 +243,28 @@ final class ZoneView: NSView {
             .compactMap { ($0 as? NSURL).map { $0 as URL } } ?? []
     }
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    private func hover(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard editing, onDropFiles != nil, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
+        let key = DropHoverAdmission.Key(sequence: sender.draggingSequenceNumber,
+            pasteboardChange: sender.draggingPasteboard.changeCount)
+        if let cached = hoverAdmission.value(for: key) { return cached ? .copy : [] }
         let urls = draggedURLs(sender)
-        return !urls.isEmpty && canAcceptDrop?(zone.id, urls) == true ? .copy : []
+        let allowed = !urls.isEmpty && canAcceptDrop?(zone.id, urls) == true
+        hoverAdmission.store(allowed, for: key)
+        return allowed ? .copy : []
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        draggingEntered(sender)
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hoverAdmission.reset()
+        return hover(sender)
     }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { hover(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) { hoverAdmission.reset() }
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) { hoverAdmission.reset() }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        defer { hoverAdmission.reset() }
         guard editing, sender.draggingSourceOperationMask.contains(.copy) else { return false }
         let urls = draggedURLs(sender)
         guard !urls.isEmpty, canAcceptDrop?(zone.id, urls) == true else { return false }

@@ -1,9 +1,30 @@
 import AppKit
 
+struct DropHoverAdmission {
+    struct Key: Equatable {
+        let sequence: Int
+        let pasteboardChange: Int
+    }
+
+    private var cached: (key: Key, allowed: Bool)?
+
+    func value(for key: Key) -> Bool? {
+        guard let cached, cached.key == key else { return nil }
+        return cached.allowed
+    }
+
+    mutating func store(_ allowed: Bool, for key: Key) {
+        cached = (key, allowed)
+    }
+
+    mutating func reset() { cached = nil }
+}
+
 /// An explicit, small drop target. The zone body remains click-through.
 /// Advertising copy never requests Finder to move or delete the original.
 final class LockedZoneDropView: NSView {
     private let title: NSTextField
+    private var hoverAdmission = DropHoverAdmission()
     var onDrop: (([URL]) -> Bool)?
     var canAccept: (([URL]) -> Bool)?
 
@@ -33,8 +54,12 @@ final class LockedZoneDropView: NSView {
     func update(name: String, geometryChanged: Bool) {
         if title.stringValue != name {
             title.stringValue = name
+            hoverAdmission.reset()
             updateHighlight(false)
-        } else if geometryChanged { updateHighlight(false) }
+        } else if geometryChanged {
+            hoverAdmission.reset()
+            updateHighlight(false)
+        }
     }
 
     private func urls(_ sender: NSDraggingInfo) -> [URL] {
@@ -48,17 +73,39 @@ final class LockedZoneDropView: NSView {
             NSColor.windowBackgroundColor.withAlphaComponent(0.90)).cgColor
     }
 
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let allowed = sender.draggingSourceOperationMask.contains(.copy) && canAccept?(urls(sender)) == true
+    private func hover(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingSourceOperationMask.contains(.copy) else {
+            updateHighlight(false)
+            return []
+        }
+        let key = DropHoverAdmission.Key(sequence: sender.draggingSequenceNumber,
+            pasteboardChange: sender.draggingPasteboard.changeCount)
+        let allowed: Bool
+        if let cached = hoverAdmission.value(for: key) { allowed = cached }
+        else {
+            allowed = canAccept?(urls(sender)) == true
+            hoverAdmission.store(allowed, for: key)
+        }
         updateHighlight(allowed)
         return allowed ? .copy : []
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { draggingEntered(sender) }
-    override func draggingExited(_ sender: NSDraggingInfo?) { updateHighlight(false) }
-    override func concludeDragOperation(_ sender: NSDraggingInfo?) { updateHighlight(false) }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hoverAdmission.reset()
+        return hover(sender)
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { hover(sender) }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        hoverAdmission.reset()
+        updateHighlight(false)
+    }
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        hoverAdmission.reset()
+        updateHighlight(false)
+    }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        defer { updateHighlight(false) }
+        // Hover state is only a cursor hint; authorization is always fresh.
+        defer { hoverAdmission.reset(); updateHighlight(false) }
         let items = urls(sender)
         guard sender.draggingSourceOperationMask.contains(.copy), canAccept?(items) == true else { return false }
         return onDrop?(items) == true

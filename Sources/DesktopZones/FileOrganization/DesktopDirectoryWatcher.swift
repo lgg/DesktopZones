@@ -188,7 +188,7 @@ final class DesktopDirectoryWatcher {
     private struct PreparedWatch: Sendable {
         let resolved: URL
         let fd: Int32
-        let entries: DesktopDirectoryEntries
+        let root: DesktopDirectoryEntries.Entry
     }
 
     private nonisolated static func prepare(_ url: URL) async -> PreparedWatch? {
@@ -199,8 +199,7 @@ final class DesktopDirectoryWatcher {
                 guard fd >= 0 else { continuation.resume(returning: nil); return }
                 do {
                     let root = try DesktopDirectoryEntries.directoryIdentity(fd)
-                    let entries = try Self.readCurrent(requestedURL: url, watchedURL: resolved, root: root)
-                    continuation.resume(returning: PreparedWatch(resolved: resolved, fd: fd, entries: entries))
+                    continuation.resume(returning: PreparedWatch(resolved: resolved, fd: fd, root: root))
                 } catch {
                     _ = close(fd)
                     continuation.resume(returning: nil)
@@ -252,16 +251,16 @@ final class DesktopDirectoryWatcher {
         source = watch
         requestedURL = requested
         watchedURL = prepared.resolved
-        baseline = prepared.entries
+        baseline = nil
         entryRevision &+= 1
         watch.resume()
-        // Close the registration gap with a second full observation.
+        // Register before the first enumeration. The descriptor's root identity
+        // and the original requested path are checked during the full read.
         let result = await Self.readAsync(requestedURL: requested, watchedURL: prepared.resolved,
-            root: prepared.entries.root)
+            root: prepared.root)
         guard generation == token else { return false }
         guard debounceGeneration == authorization, !Task.isCancelled,
-              case let .success(current) = result, current == prepared.entries,
-              current.version == prepared.entries.version else {
+              case let .success(current) = result else {
             stop()
             return false
         }

@@ -386,11 +386,16 @@ final class PersistentMembershipStore {
     /// Prepare a journalable, identity-scoped update before any coordinate
     /// writes. The executor owns applying it, Undo and interrupted recovery.
     func prepareExplicit(_ identities: [String: DesktopFileIdentity], targetID: String,
-                         expectedBaseline: Data?) throws -> PersistentGroupTransition? {
+                         expectedBaseline: Data?) async throws -> PersistentGroupTransition? {
         guard try stateBytes() == expectedBaseline else {
             throw PersistentMembershipError.conflict(["Saved groups changed after drop confirmation."])
         }
-        try Self.verify(identities, identify: identity(for:))
+        let verified = try await Self.readIdentities(names: Array(identities.keys),
+            desktop: desktop, manager: fileManager, strict: true)
+        guard verified == identities else {
+            throw PersistentMembershipError.conflict(["Desktop identity changed after drop confirmation."])
+        }
+        try requireBaseline(expectedBaseline)
         let previous = try expectedBaseline.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
         let document = try Self.mergeExplicit(previous: previous, identities: Array(identities.values), targetID: targetID)
         guard Set(document.members) != Set(previous.members) else { return nil }

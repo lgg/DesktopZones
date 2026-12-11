@@ -413,7 +413,8 @@ final class FileOrganizationController {
             guard Set(selected.map(\.name)) == names, selected.allSatisfy({
                 $0.targetPosition.count == 2 && rect.contains(CGPoint(x: $0.targetPosition[0], y: $0.targetPosition[1]))
             }) else { throw PersistentMembershipError.invalidDocument }
-            let groupChange = try persistentGroups.prepareExplicit(identities, targetID: targetID, expectedBaseline: groupBaseline)
+            let groupChange = try await persistentGroups.prepareExplicit(identities, targetID: targetID, expectedBaseline: groupBaseline)
+            try ensureCurrent(zones)
             _ = try await executor.apply(refreshed, expectedIdentities: expected, groupChange: groupChange) {
                 try self.ensureCurrent(zones)
                 try self.persistentGroups.requireBaseline(groupBaseline)
