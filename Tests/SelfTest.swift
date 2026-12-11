@@ -2849,7 +2849,11 @@ enum DesktopZonesSelfTest {
     @MainActor
     private static func testFinderWorkerTransport() async throws {
         var authorized = false
-        let response = try await FinderWorker.run(.probe) { authorized = true }
+        require(FinderWorker.isDrained, "no helper active before probe")
+        let response = try await FinderWorker.run(.probe) {
+            require(!FinderWorker.isDrained, "active helper lease excludes recovery")
+            authorized = true
+        }
         if case .probe = response { require(authorized, "worker waits for authorization") }
         else { require(false, "worker probe response") }
         do {
@@ -2858,6 +2862,7 @@ enum DesktopZonesSelfTest {
         } catch is CancellationError {}
         let subsequent = try await FinderWorker.run(.probe) {}
         if case .probe = subsequent {} else { require(false, "worker slot reusable after cancellation") }
+        require(FinderWorker.isDrained, "helper lease released only after process exit")
     }
 
     private static func testRoutineBackupRotation() throws {

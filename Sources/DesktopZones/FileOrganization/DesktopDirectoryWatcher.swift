@@ -119,7 +119,7 @@ final class DesktopDirectoryWatcher {
     }
 
     var stamp: Stamp? {
-        guard running, !isStarting, !needsRebaseline, baseline != nil else { return nil }
+        guard running, !isStarting, !needsRebaseline, !observationRequested, baseline != nil else { return nil }
         return Stamp(generation: generation, revision: entryRevision,
             authorizationGeneration: debounceGeneration)
     }
@@ -210,7 +210,7 @@ final class DesktopDirectoryWatcher {
     }
 
     @discardableResult
-    func start(url: URL) async -> Bool {
+    func start(url: URL, onStarting: @MainActor () -> Void = {}) async -> Bool {
         guard url.isFileURL, !isStarting, !preparationRunning else { return false }
         preparationRunning = true
         defer { preparationRunning = false }
@@ -228,6 +228,7 @@ final class DesktopDirectoryWatcher {
         let token = generation
         let authorization = debounceGeneration
         isStarting = true
+        onStarting()
         defer { if generation == token { isStarting = false } }
         guard let prepared = await Self.prepare(requested) else { return false }
         guard generation == token, debounceGeneration == authorization, !Task.isCancelled else {
@@ -342,7 +343,7 @@ final class DesktopDirectoryWatcher {
     }
 
     func cancelPending() {
-        let hadWork = observationRunning || observationRequested || pending != nil || deliveryGeneration != nil
+        let hadWork = needsRebaseline || observationRunning || observationRequested || pending != nil || deliveryGeneration != nil
         deliveryGeneration = nil
         debounceGeneration += 1
         pending?.cancel()

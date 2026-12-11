@@ -84,6 +84,8 @@ enum FinderWorker {
     private static var running = false
     private static var activeWrites = false
     private static var cancelled = false
+    private static var permitGranted = false
+    private static let leaseIdentifier = "com.steven.DesktopZones.finder-worker"
     private static var active: Session?
     private static var undrained: Session?
 
@@ -103,10 +105,18 @@ enum FinderWorker {
     private enum WaitOutcome: Sendable { case exited, timedOut, undrained }
     private enum ReadyOutcome: Sendable, Equatable { case ready, ended, timedOut }
 
+    static var isDrained: Bool {
+        guard !running, undrained?.process.isRunning != true,
+              let lease = SingleInstanceGuard.acquire(identifier: leaseIdentifier) else { return false }
+        return withExtendedLifetime(lease) { true }
+    }
+
     static func cancelActiveWrite() {
-        guard activeWrites else { return }
+        guard activeWrites, !cancelled else { return }
         cancelled = true
-        if let active, active.process.isRunning { active.process.terminate() }
+        // Before dispatch, let the worker prove denial by observing EOF.
+        // After dispatch, termination may stop subsequent events, not recall an event already sent.
+        if permitGranted, let active, active.process.isRunning { active.process.terminate() }
     }
 
     static func run(_ operation: FinderWorkerOperation,
@@ -125,7 +135,8 @@ enum FinderWorker {
         running = true
         activeWrites = operation.writes
         cancelled = false
-        defer { running = false; activeWrites = false; cancelled = false; active = nil }
+        permitGranted = false
+        defer { running = false; activeWrites = false; cancelled = false; permitGranted = false; active = nil }
 
         let session = try await launch(Request(parent: getpid(), operation: operation))
         active = session
@@ -147,14 +158,13 @@ enum FinderWorker {
                 // The worker must exit without publishing any result.
                 try session.permit.close()
                 let ended = await awaitExit(session, timeout: 2)
-                guard case .exited = ended,
-                      session.process.terminationReason == .exit, session.process.terminationStatus == 2,
-                      !ManagedStateFile.existsOrUncertain(session.directory.appendingPathComponent("result.json")) else {
+                guard case .exited = ended, await deniedWithoutResult(session) else {
                     throw FileOrganizationError.finder(message: "Denied Finder worker did not prove a clean pre-dispatch exit.", number: nil)
                 }
                 throw denial
             }
             do {
+                permitGranted = true
                 try session.permit.write(contentsOf: permitByte)
                 try session.permit.close()
             } catch {
@@ -186,6 +196,16 @@ enum FinderWorker {
 
     private nonisolated static func scheduleCleanup(_ directory: URL) {
         queue.async { cleanup(directory) }
+    }
+
+    private nonisolated static func deniedWithoutResult(_ session: Session) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: session.process.terminationReason == .exit &&
+                    session.process.terminationStatus == 2 &&
+                    !ManagedStateFile.existsOrUncertain(session.directory.appendingPathComponent("result.json")))
+            }
+        }
     }
 
     private nonisolated static func readResponse(_ session: Session) async throws -> FinderWorkerResponse {
@@ -252,7 +272,20 @@ enum FinderWorker {
             queue.async {
                 var descriptor = pollfd(fd: session.readiness.fileDescriptor,
                     events: Int16(POLLIN | POLLHUP), revents: 0)
-                let result = poll(&descriptor, 1, 10_000)
+                let deadline = DispatchTime.now().uptimeNanoseconds + 10_000_000_000
+                var result: Int32 = -1
+                while true {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    guard now < deadline else {
+                        continuation.resume(returning: .timedOut)
+                        return
+                    }
+                    descriptor.revents = 0
+                    let milliseconds = Int32((deadline - now + 999_999) / 1_000_000)
+                    result = poll(&descriptor, 1, milliseconds)
+                    if result < 0 && errno == EINTR { continue }
+                    break
+                }
                 guard result > 0 else {
                     continuation.resume(returning: .timedOut)
                     return
@@ -285,6 +318,10 @@ enum FinderWorker {
         let arguments = CommandLine.arguments
         guard arguments.dropFirst().first == argument else { return nil }
         guard arguments.count == 3, let directory = validatedDirectory(arguments[2]) else { return 2 }
+        // A surviving helper from a crashed parent must drain before any new
+        // instance can inspect or retire the pending transaction.
+        guard let lease = SingleInstanceGuard.acquire(identifier: leaseIdentifier) else { return 2 }
+        defer { withExtendedLifetime(lease) {} }
         let response: FinderWorkerResponse
         do {
             guard let bytes = try ManagedStateFile.read(directory.appendingPathComponent("request.json")) else {

@@ -88,8 +88,8 @@ final class FileArrangementExecutor {
 
     private func reserveTransaction() throws {
         try Task.checkCancellation()
-        guard !Self.transactionActive else {
-            throw PersistentMembershipError.conflict(["Another Finder transaction is still active."])
+        guard !Self.transactionActive, FinderWorker.isDrained else {
+            throw PersistentMembershipError.conflict(["Another Finder transaction or helper is still active."])
         }
         Self.transactionActive = true
     }
@@ -415,6 +415,9 @@ final class FileArrangementExecutor {
             }
         }
         try await verifyIdentities(document.items)
+        try validateContext()
+        try checkedTopology(baseline)
+        guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         guard access.allowsCoordinateWrites || document.items.allSatisfy({ $0.originalPosition == $0.targetPosition }) else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
@@ -447,11 +450,12 @@ final class FileArrangementExecutor {
         try checkedTopology(baseline)
         guard try undoBaseline() == baselineBytes else { throw FileOrganizationError.invalidUndoSnapshot }
         guard issues.isEmpty else {
-            let archive = try? quarantineUndoSnapshot(expected: baselineBytes)
-            throw FileOrganizationError.staleUndoSnapshot(
-                issues: issues,
-                archivedPath: archive?.path
-            )
+            let archive: URL
+            do { archive = try quarantineUndoSnapshot(expected: baselineBytes) }
+            catch {
+                throw PersistentMembershipError.conflict(issues + ["Could not safely archive the stale Undo: \(error.localizedDescription)"])
+            }
+            throw FileOrganizationError.staleUndoSnapshot(issues: issues, archivedPath: archive.path)
         }
         if let change = document.groupChange { try groupStore.requireTransitionSource(change.reversed) }
         let reversed = document.items.map {

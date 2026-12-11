@@ -53,6 +53,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         singleInstanceGuard = instanceGuard
+        guard FinderWorker.isDrained else {
+            if Self.acceptanceCommand(arguments: ProcessInfo.processInfo.arguments) != nil {
+                FileHandle.standardError.write(Data("BLOCKED: previous Finder helper is still active\n".utf8))
+            } else {
+                let alert = NSAlert()
+                alert.messageText = L10n.text("A previous Finder operation is still finishing.")
+                alert.informativeText = L10n.text("Desktop Zones did not open or modify recovery data. Reopen after the previous operation exits.")
+                alert.runModal()
+            }
+            Darwin.exit(2)
+        }
         NSApp.setActivationPolicy(.accessory)
 
         let viewport = DisplayIdentity.primary?.frame.size ?? CGSize(width: 1440, height: 900)
@@ -857,7 +868,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dragObserver.cancelPending()
         if invalidateOperation {
             autoOrganizationStartGeneration &+= 1
-            FinderWorker.cancelActiveWrite()
+            if desktopWatcher.isStarting { desktopWatcher.stop() }
+            if fileOrganizationController == nil { FinderWorker.cancelActiveWrite() }
             dropGeneration &+= 1
             dropQueued = false
             deferredDrop = nil
@@ -969,7 +981,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self] in
             guard let self, self.autoOrganizationStartGeneration == startGeneration,
                   self.manualConsentIsCurrent(generation) else { return }
-            let started = await self.desktopWatcher.start(url: directory)
+            let started = await self.desktopWatcher.start(url: directory) {
+                self.refreshMenuState()
+            }
             guard self.autoOrganizationStartGeneration == startGeneration else {
                 self.refreshMenuState()
                 return
@@ -1358,7 +1372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             enabled: recoveryAvailable, operationActive: fileOrganizationController?.isPerformingOperation == true)
         menuBarManager?.update(nativeDragTracking: dragObserver.enabled, available: canTrackNativeDrag)
         menuBarManager?.update(multiDisplayFinder: multiDisplayFinderEnabled)
-        menuBarManager?.update(autoOrganization: desktopWatcher.running,
+        menuBarManager?.update(autoOrganization: desktopWatcher.running || desktopWatcher.isStarting,
             available: fileOrganizationController?.isEnabled == true && fileOrganizationController?.isBusy == false &&
                 fileOrganizationController?.hasPendingRecovery == false && NSScreen.screens.count == 1 && currentOrganizationZones() != nil,
             error: autoSortError)

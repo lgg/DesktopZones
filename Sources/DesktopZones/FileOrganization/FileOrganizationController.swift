@@ -706,7 +706,8 @@ final class FileOrganizationController {
                 try checkOperationContext()
                 try await operation()
             } catch is CancellationError {
-                // A stale read is discarded. No coordinate operation starts.
+                // A stale read is discarded. A post-dispatch failure is surfaced
+                // by the executor as a recovery-required error, not cancellation.
             } catch {
                 // A cancelled read can leave a published journal, especially
                 // during postflight. Surface that fact when the session is
