@@ -292,7 +292,9 @@ private final class QuickHideCoverView: NSImageView {
     override func mouseDown(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         gesture.down(count: event.clickCount, point: event.locationInWindow,
-            eligible: NSEvent.pressedMouseButtons == 1 &&
+            eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: event.buttonNumber,
+                liveButtons: NSEvent.pressedMouseButtons, modified: !event.modifierFlags.intersection(modifiers).isEmpty) &&
+                bounds.contains(convert(event.locationInWindow, from: nil)) &&
                 QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) &&
                 event.modifierFlags.intersection(modifiers).isEmpty,
             timestamp: event.timestamp, maximumInterval: NSEvent.doubleClickInterval)
@@ -312,7 +314,8 @@ private final class QuickHideCoverView: NSImageView {
     override func mouseUp(with event: NSEvent) {
         let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         if gesture.up(count: event.clickCount, point: event.locationInWindow,
-            eligible: NSEvent.pressedMouseButtons == 0 &&
+            eligible: QuickHidePolicy.acceptsCoverRelease(count: event.clickCount, buttonNumber: event.buttonNumber,
+                liveButtons: NSEvent.pressedMouseButtons, modified: !event.modifierFlags.intersection(modifiers).isEmpty) &&
                 QuickHidePolicy.eventIsFresh(timestamp: event.timestamp, now: ProcessInfo.processInfo.systemUptime) &&
                 bounds.contains(convert(event.locationInWindow, from: nil)) &&
                 event.modifierFlags.intersection(modifiers).isEmpty, timestamp: event.timestamp) {

@@ -111,6 +111,19 @@ enum DesktopZonesSelfTest {
             require(!QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: mask, modified: false),
                 "other held buttons refuse global gesture")
         }
+        for count in [0, 1, 2, 3] {
+            for mask in 0...7 {
+                for modified in [false, true] {
+                    for button in [0, 1] {
+                        let expected = button == 0 && !modified &&
+                            ((count == 1 && mask <= 1) || (count == 2 && mask == 0))
+                        require(QuickHidePolicy.acceptsCoverRelease(count: count, buttonNumber: button,
+                            liveButtons: mask, modified: modified) == expected,
+                            "cover release handles queued first click without relaxing final restore")
+                    }
+                }
+            }
+        }
         var queuedClick = DesktopDoubleClickState()
         let queuedPoint = CGPoint(x: 10, y: 10)
         queuedClick.down(count: 1, point: queuedPoint,

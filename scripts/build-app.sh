@@ -9,6 +9,7 @@ app_dir="$output_dir/Desktop Zones.app"
 
 cd "$project_dir"
 swift build -c release
+bin_dir=$(swift build -c release --show-bin-path)
 "$script_dir/build-icon.sh" >/dev/null
 
 # Sign and verify a clean staged bundle before replacing the output.
@@ -34,7 +35,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources"
-cp "$project_dir/.build/release/DesktopZones" "$staged_app/Contents/MacOS/DesktopZones"
+cp "$bin_dir/DesktopZones" "$staged_app/Contents/MacOS/DesktopZones"
 cp "$project_dir/Resources/Info.plist" "$staged_app/Contents/Info.plist"
 cp "$output_dir/AppIcon.icns" "$staged_app/Contents/Resources/AppIcon.icns"
 codesign --force --deep --sign - "$staged_app"
