@@ -751,7 +751,7 @@ enum DesktopZonesSelfTest {
             let idempotent = try await groups.prepareTransition(groupChange.reversed, allowAlreadyApplied: true)
             defer { idempotent.discard() }
             try groups.commitTransition(idempotent)
-            let beforeChanged = try groups.prepareTransition(groupChange.reversed, allowAlreadyApplied: true)
+            let beforeChanged = try await groups.prepareTransition(groupChange.reversed, allowAlreadyApplied: true)
             defer { beforeChanged.discard() }
             try explicitBytes.write(to: url)
             do { try groups.requirePreparedSource(beforeChanged); require(false, "recovery must reject changed prepared group endpoint") }
@@ -818,7 +818,7 @@ enum DesktopZonesSelfTest {
             throw PersistentMembershipError.invalidDocument
         }
         require(skippedVirtual == saved, "concealed virtual items do not erase or block saved groups")
-        try withTemporaryLayout { url in
+        try await withTemporaryLayoutAsync { url in
             let groups = PersistentMembershipStore(url: url, desktop: nil)
             let baseline = try groups.captureBaseline()
             require(baseline == nil, "missing group state baseline")

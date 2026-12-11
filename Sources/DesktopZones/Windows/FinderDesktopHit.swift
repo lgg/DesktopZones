@@ -177,7 +177,7 @@ enum FinderDesktopHit {
             subrole = nil
         } else { return nil }
         let parent: AXUIElement?
-        if CFGetTypeID(values[2]) == AXUIElementGetTypeID() { parent = values[2] as! AXUIElement }
+        if CFGetTypeID(values[2]) == AXUIElementGetTypeID() { parent = (values[2] as! AXUIElement) }
         else { parent = nil }
         return AncestryAttributes(role: role, subrole: subrole, parent: parent)
     }
