@@ -853,6 +853,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         desktopWatcher.cancelPending()
         dragObserver.cancelPending()
         if invalidateOperation {
+            FinderWorker.cancelActiveWrite()
             dropGeneration &+= 1
             dropQueued = false
             deferredDrop = nil

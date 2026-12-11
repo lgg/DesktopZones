@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import Dispatch
 import CoreFoundation
 
-struct FileZoneGeometry: Equatable, Sendable {
+struct FileZoneGeometry: Codable, Equatable, Sendable {
     let id: String
     let rect: CGRect
     let isCollapsed: Bool
@@ -16,7 +16,7 @@ struct FileZoneGeometry: Equatable, Sendable {
     }
 }
 
-struct FinderDesktopEntry: Equatable, Sendable {
+struct FinderDesktopEntry: Codable, Equatable, Sendable {
     let name: String
     let position: [Int]
     let nameExtension: String
@@ -79,7 +79,7 @@ enum FileTypeGrouping {
     }
 }
 
-struct ZoneFileMembership: Equatable, Sendable {
+struct ZoneFileMembership: Codable, Equatable, Sendable {
     let zone: FileZoneGeometry
     let items: [FinderDesktopEntry]
 }
@@ -139,7 +139,7 @@ struct FinderIconMetrics: Codable, Equatable, Sendable {
     }
 }
 
-struct FileMembershipSnapshot: Equatable, Sendable {
+struct FileMembershipSnapshot: Codable, Equatable, Sendable {
     let finderItemCount: Int
     let memberships: [ZoneFileMembership]
     let outsideItems: [FinderDesktopEntry]
@@ -387,9 +387,6 @@ struct FinderReadGate {
 
 @MainActor
 final class FinderMembershipService {
-    // All background AppleScript work is serialized. Never pass an Apple
-    // event descriptor or NSAppleScript instance across isolation boundaries.
-    private nonisolated static let readQueue = DispatchQueue(label: "com.steven.DesktopZones.finder-read", qos: .userInitiated)
     private static var readGate = FinderReadGate()
 
     nonisolated static let scanScript = """
@@ -546,47 +543,32 @@ final class FinderMembershipService {
         return finder.processIdentifier
     }
 
-    func scan(zones: [Zone], includeSelection: Bool = false) throws -> FileMembershipSnapshot {
-        guard Self.readGate.acquire() else {
-            throw FileOrganizationError.finder(message: "Another Finder read is still in progress.", number: nil)
-        }
-        defer { Self.readGate.release() }
-        let finderPID = try Self.runningFinderPID()
-        let snapshot = try Self.readSnapshot(zones: zones, includeSelection: includeSelection)
-        guard try Self.runningFinderPID() == finderPID else {
-            throw FileOrganizationError.finder(message: "Finder restarted during the scan.", number: nil)
-        }
-        return snapshot
-    }
-
-    /// Keep the gate until the worker actually finishes, even if the caller
-    /// invalidates its result. Cancellation cannot stop a live AppleEvent.
     func scanAsync(zones: [Zone], includeSelection: Bool = false,
-                   nativeDragCompletion: Bool = false) async throws -> FileMembershipSnapshot {
+                    nativeDragCompletion: Bool = false) async throws -> FileMembershipSnapshot {
         try Task.checkCancellation()
         guard Self.readGate.acquire() else {
             throw FileOrganizationError.finder(message: "Another Finder read is still in progress.", number: nil)
         }
         defer { Self.readGate.release() }
         let finderPID = try Self.runningFinderPID()
-        let snapshot: FileMembershipSnapshot = try await withCheckedThrowingContinuation { continuation in
-            Self.readQueue.async {
-                let result = autoreleasepool {
-                    Result { try Self.readSnapshot(zones: zones, includeSelection: includeSelection,
-                        nativeDragCompletion: nativeDragCompletion) }
-                }
-                continuation.resume(with: result)
+        let response = try await FinderWorker.run(.scan(zones: zones, includeSelection: includeSelection,
+            nativeDragCompletion: nativeDragCompletion, finderPID: finderPID)) {
+            try Task.checkCancellation()
+            guard try Self.runningFinderPID() == finderPID else {
+                throw FileOrganizationError.finder(message: "Finder restarted before the scan.", number: nil)
             }
         }
         try Task.checkCancellation()
         guard try Self.runningFinderPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted during the scan.", number: nil)
         }
+        guard case let .snapshot(snapshot) = response else { throw FileOrganizationError.malformedFinderResult }
         return snapshot
     }
 
-    private nonisolated static func readSnapshot(zones: [Zone], includeSelection: Bool,
+    static func readSnapshotInWorker(zones: [Zone], includeSelection: Bool,
                                                  nativeDragCompletion: Bool = false) throws -> FileMembershipSnapshot {
+        guard Thread.isMainThread else { throw FileOrganizationError.malformedFinderResult }
         let preferenceBefore = FinderDesktopPreferenceEvidence.read()
         let source = includeSelection ? Self.scanScriptWithSelection :
             (nativeDragCompletion ? Self.scanScriptForDragCompletion : Self.scanScript)

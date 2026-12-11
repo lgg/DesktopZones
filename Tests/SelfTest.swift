@@ -8,6 +8,8 @@ import ImageIO
 enum DesktopZonesSelfTest {
     @MainActor
     static func main() async throws {
+        if let code = FinderWorker.runIfRequested() { exit(code) }
+        try await testFinderWorkerTransport()
         testFinderScriptCompilation()
         try await testBoundedLoginProcess()
         testAXTimeBudget()
@@ -2849,6 +2851,20 @@ enum DesktopZonesSelfTest {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try body(directory.appendingPathComponent("layout.json"))
+    }
+
+    @MainActor
+    private static func testFinderWorkerTransport() async throws {
+        var authorized = false
+        let response = try await FinderWorker.run(.probe) { authorized = true }
+        if case .probe = response { require(authorized, "worker waits for authorization") }
+        else { require(false, "worker probe response") }
+        do {
+            _ = try await FinderWorker.run(.probe) { throw CancellationError() }
+            require(false, "denied worker authorization cannot succeed")
+        } catch is CancellationError {}
+        let subsequent = try await FinderWorker.run(.probe) {}
+        if case .probe = subsequent {} else { require(false, "worker slot reusable after cancellation") }
     }
 
     private static func testAXTimeBudget() {

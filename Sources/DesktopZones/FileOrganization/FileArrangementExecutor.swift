@@ -667,10 +667,8 @@ final class FileArrangementExecutor {
         guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
         }
-        // Compile/execute in one synchronous authorization boundary. The
-        // background reader is idle; no other script or descriptor crosses it.
-        let observed = try executeAuthorizedScript(items: items, before: before, topology: topology,
-            finderPID: finderPID, authorizeWrite: authorizeWrite)
+        let observed = try await executeAuthorizedScript(items: items, before: before, topology: topology,
+            finderPID: finderPID, action: action, authorizeWrite: authorizeWrite)
         guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted during coordinate writes.", number: nil)
         }
@@ -699,20 +697,9 @@ final class FileArrangementExecutor {
 
     /// Detect collateral changes without silently moving unrelated icons back.
     private func executeAuthorizedScript(items: [FileArrangementUndoItem], before: VerifiedPreflight,
-                                         topology: LayoutTopology?, finderPID: pid_t,
-                                         authorizeWrite: @MainActor () throws -> Void) throws -> [FinderDesktopEntry] {
-        // Never automatically roll back by name inside AppleScript: a file may
-        // have been replaced mid-operation. The journal allows verified recovery.
+                                         topology: LayoutTopology?, finderPID: pid_t, action: String,
+                                         authorizeWrite: @MainActor () throws -> Void) async throws -> [FinderDesktopEntry] {
         let changesCoordinates = items.contains { $0.originalPosition != $0.targetPosition }
-        var script: NSAppleScript?
-        var errorInfo: NSDictionary?
-        if changesCoordinates {
-            guard access.allowsCoordinateWrites else { throw FileOrganizationError.invalidUndoSnapshot }
-            script = NSAppleScript(source: Self.appleScript(items: items, expectedURLs: before.urls, metrics: before.metrics))
-            guard let script, script.compileAndReturnError(&errorInfo) else {
-                throw FileOrganizationError.finder(message: errorInfo?[NSAppleScript.errorMessage] as? String ?? "Could not compile Finder operation.", number: errorInfo?[NSAppleScript.errorNumber] as? Int)
-            }
-        }
         try authorizeWrite()
         try checkedTopology(topology)
         try verifyIdentities(items)
@@ -720,27 +707,29 @@ final class FileArrangementExecutor {
         guard try access.runningPID() == finderPID else {
             throw FileOrganizationError.finder(message: "Finder restarted before coordinate writes.", number: nil)
         }
-        // Group-only transactions do not need a Finder write or sorting check.
-        let observed: [FinderDesktopEntry]
         if !changesCoordinates {
-            observed = before.entries.filter { before.urls[$0.name] != nil }
-        } else {
-            // Recheck the independent evidence after compilation and all
-            // authorization callbacks, immediately before running the script.
-            guard FinderDesktopPreferenceEvidence.read() == .compatible else {
-                throw PersistentMembershipError.conflict(["Finder desktop sort/Stacks preferences are conflicting or unavailable. Confirm Sort By None and Stacks off."])
-            }
-            // The SDK imports the return as nonoptional even though AppleScript
-            // reports execution failures through its error dictionary.
-            errorInfo = nil
-            guard let descriptor = script?.executeAndReturnError(&errorInfo), errorInfo == nil else {
-                let message = errorInfo?[NSAppleScript.errorMessage] as? String ?? "Unknown AppleScript error"
-                let number = errorInfo?[NSAppleScript.errorNumber] as? Int
-                throw FileOrganizationError.finder(message: message, number: number)
-            }
-            observed = try Self.decode(descriptor)
+            return before.entries.filter { before.urls[$0.name] != nil }
         }
-        return observed
+        guard access.allowsCoordinateWrites, let topology else { throw FileOrganizationError.invalidUndoSnapshot }
+        let request = FinderWriteRequest(action: action, items: items, expectedURLs: before.urls,
+            metrics: before.metrics, topology: topology, finderPID: finderPID,
+            journalDigest: PendingFinderTransaction.digest(try pendingBaseline()))
+        // The helper compiles before requesting one-time authorization. The
+        // same journal, layout, identities and Finder state are checked at
+        // dispatch and again inside the helper before its first AppleEvent.
+        let response = try await FinderWorker.run(.write(request)) {
+            try authorizeWrite()
+            try self.checkedTopology(topology)
+            try self.verifyIdentities(items)
+            try authorizeWrite()
+            guard try self.access.runningPID() == finderPID,
+                  FinderDesktopPreferenceEvidence.read() == .compatible,
+                  PendingFinderTransaction.digest(try self.pendingBaseline()) == request.journalDigest else {
+                throw PersistentMembershipError.conflict(["Finder or recovery context changed before worker authorization."])
+            }
+        }
+        guard case let .positions(positions) = response else { throw FileOrganizationError.malformedFinderResult }
+        return positions
     }
 
     /// The caller retains the journal if the environment changes mid-operation.

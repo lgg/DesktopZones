@@ -1,9 +1,11 @@
 import AppKit
+import Darwin
 
 @main
 enum DesktopZonesMain {
     @MainActor
     static func main() {
+        if let code = FinderWorker.runIfRequested() { exit(code) }
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate

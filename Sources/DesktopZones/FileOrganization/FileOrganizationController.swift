@@ -41,7 +41,10 @@ final class FileOrganizationController {
     private var contextGeneration: UInt64 = 0
     private var operationGeneration: UInt64?
 
-    func invalidateOperationContext() { contextGeneration &+= 1 }
+    func invalidateOperationContext() {
+        contextGeneration &+= 1
+        FinderWorker.cancelActiveWrite()
+    }
 
     func cancelAutomaticOrganization() {
         guard performingAutomaticOrganization else { return }

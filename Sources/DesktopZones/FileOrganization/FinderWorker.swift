@@ -1,0 +1,325 @@
+import AppKit
+import Darwin
+import Dispatch
+import Foundation
+
+struct FinderWriteRequest: Codable, Sendable {
+    let action: String
+    let items: [FileArrangementUndoItem]
+    let expectedURLs: [String: String]
+    let metrics: FinderIconMetrics
+    let topology: LayoutTopology
+    let finderPID: pid_t
+    let journalDigest: Data
+
+    @MainActor
+    func validate() throws {
+        guard ["ARRANGE", "UNDO", "RECOVER"].contains(action),
+              (1...4096).contains(items.count), metrics.supportsCoordinateWrites,
+              topology.isValid, finderPID > 0, journalDigest.count == 32,
+              FileMembershipSnapshot.unambiguousNames(items.map(\.name)),
+              Set(expectedURLs.keys) == Set(items.map(\.name)) else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+        let pendingURL = FileArrangementExecutor.defaultUndoURL.deletingLastPathComponent()
+            .appendingPathComponent("file-organization-pending.json")
+        guard let bytes = try ManagedStateFile.read(pendingURL),
+              PendingFinderTransaction.digest(bytes) == journalDigest else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+        let journal = try JSONDecoder().decode(PendingFinderTransaction.self, from: bytes)
+        guard journal.isValid, journal.document.topology == topology,
+              journal.document.iconMetrics == nil || journal.document.iconMetrics == metrics else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+        if action == "RECOVER" {
+            let recorded = Dictionary(uniqueKeysWithValues: journal.document.items.map { ($0.name, $0) })
+            guard Set(recorded.keys) == Set(items.map(\.name)), items.allSatisfy({ item in
+                guard let original = recorded[item.name] else { return false }
+                return item.identity == original.identity && item.targetPosition == original.originalPosition &&
+                    (item.originalPosition == original.originalPosition || item.originalPosition == original.targetPosition)
+            }) else { throw FileOrganizationError.invalidUndoSnapshot }
+        } else {
+            guard journal.action == action, journal.document.items == items else {
+                throw FileOrganizationError.invalidUndoSnapshot
+            }
+        }
+        guard DisplayIdentity.topology == topology, try FinderMembershipService.runningFinderPID() == finderPID,
+              FinderDesktopPreferenceEvidence.read() == .compatible else {
+            throw PersistentMembershipError.conflict(["Finder display or view configuration changed."])
+        }
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        let store = PersistentMembershipStore()
+        for item in items {
+            guard let identity = item.identity, try store.identity(for: item.name) == identity,
+                  let raw = expectedURLs[item.name],
+                  FinderMembershipService.directDesktopURL(raw, name: item.name, desktop: desktop) else {
+                throw PersistentMembershipError.conflict(["Finder item identity or URL changed."])
+            }
+        }
+    }
+}
+
+enum FinderWorkerOperation: Codable, Sendable {
+    case probe
+    case scan(zones: [Zone], includeSelection: Bool, nativeDragCompletion: Bool, finderPID: pid_t)
+    case write(FinderWriteRequest)
+
+    var writes: Bool { if case .write = self { return true }; return false }
+}
+
+enum FinderWorkerResponse: Codable, Sendable {
+    case probe
+    case snapshot(FileMembershipSnapshot)
+    case positions([FinderDesktopEntry])
+    case failed(message: String, number: Int?)
+}
+
+@MainActor
+enum FinderWorker {
+    private static let argument = "--desktopzones-finder-worker"
+    private static let readyByte = Data([0x52])
+    private static let permitByte = Data([0xA5])
+    private nonisolated static let queue = DispatchQueue(label: "com.steven.DesktopZones.finder-worker", qos: .userInitiated)
+    private static var running = false
+    private static var activeWrites = false
+    private static var cancelled = false
+    private static var active: Session?
+    private static var undrained: Session?
+
+    private struct Request: Codable, Sendable {
+        let parent: pid_t
+        let operation: FinderWorkerOperation
+    }
+
+    private struct Session: Sendable {
+        let directory: URL
+        let process: Process
+        let permit: FileHandle
+        let readiness: FileHandle
+        let terminated: DispatchSemaphore
+    }
+
+    private enum WaitOutcome: Sendable { case exited, timedOut, undrained }
+
+    static func cancelActiveWrite() {
+        guard activeWrites else { return }
+        cancelled = true
+        if let active, active.process.isRunning { active.process.terminate() }
+    }
+
+    static func run(_ operation: FinderWorkerOperation,
+                    authorize: @MainActor () throws -> Void) async throws -> FinderWorkerResponse {
+        if let undrained {
+            guard !undrained.process.isRunning else {
+                throw FileOrganizationError.finder(message: "The previous Finder worker has not exited.", number: nil)
+            }
+            cleanup(undrained.directory)
+            self.undrained = nil
+        }
+        guard !running else {
+            throw FileOrganizationError.finder(message: "Another Finder worker is active.", number: nil)
+        }
+        try Task.checkCancellation()
+        running = true
+        activeWrites = operation.writes
+        cancelled = false
+        defer { running = false; activeWrites = false; cancelled = false; active = nil }
+
+        let session = try await launch(Request(parent: getpid(), operation: operation))
+        active = session
+        defer {
+            if session.process.isRunning { undrained = session }
+            else { cleanup(session.directory) }
+        }
+        let ready = await awaitReady(session)
+        if ready {
+            do {
+                try Task.checkCancellation()
+                guard !cancelled else { throw CancellationError() }
+                try authorize()
+                guard !cancelled, session.process.isRunning else { throw CancellationError() }
+                try session.permit.write(contentsOf: permitByte)
+                try session.permit.close()
+            } catch {
+                if session.process.isRunning { session.process.terminate() }
+                _ = await awaitExit(session, timeout: 1)
+                throw error
+            }
+        } else {
+            // No authorization is sent if compilation, worker startup or the
+            // readiness handshake fails. An error response may already exist.
+            try? session.permit.close()
+            if session.process.isRunning { session.process.terminate() }
+        }
+        let outcome = await awaitExit(session, timeout: ready ? 25 : 1)
+        guard case .exited = outcome else {
+            throw FileOrganizationError.finder(message: "Finder worker exceeded its deadline; operation outcome must be verified.", number: -1712)
+        }
+        try Task.checkCancellation()
+        guard !cancelled else { throw CancellationError() }
+        guard let data = try ManagedStateFile.read(session.directory.appendingPathComponent("result.json")),
+              session.process.terminationReason == .exit, session.process.terminationStatus == 0 else {
+            throw FileOrganizationError.finder(message: "Finder worker exited without a valid result.", number: nil)
+        }
+        let response = try JSONDecoder().decode(FinderWorkerResponse.self, from: data)
+        if case let .failed(message, number) = response {
+            throw FileOrganizationError.finder(message: message, number: number)
+        }
+        guard ready else { throw FileOrganizationError.malformedFinderResult }
+        return response
+    }
+
+    private nonisolated static func cleanup(_ directory: URL) {
+        do { try FileManager.default.removeItem(at: directory) }
+        catch { NSLog("Desktop Zones could not clean up a private Finder worker directory: %@", error.localizedDescription) }
+    }
+
+    private nonisolated static func launch(_ request: Request) async throws -> Session {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                let result = Result<Session, Error> {
+                    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+                    let directory = root.appendingPathComponent("DesktopZones-FinderWorker-\(UUID().uuidString)", isDirectory: true)
+                    guard mkdir(directory.path, mode_t(S_IRWXU)) == 0 else {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    do {
+                        try ManagedStateFile.createExclusive(JSONEncoder().encode(request),
+                            at: directory.appendingPathComponent("request.json"))
+                        let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
+                        let process = Process()
+                        let input = Pipe()
+                        let output = Pipe()
+                        let permit = input.fileHandleForWriting
+                        guard fcntl(permit.fileDescriptor, F_SETNOSIGPIPE, 1) != -1 else {
+                            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                        }
+                        let terminated = DispatchSemaphore(value: 0)
+                        process.executableURL = executable
+                        process.arguments = ["--desktopzones-finder-worker", directory.path]
+                        process.standardInput = input
+                        process.standardOutput = output
+                        process.standardError = FileHandle.nullDevice
+                        process.terminationHandler = { _ in terminated.signal() }
+                        try process.run()
+                        return Session(directory: directory, process: process, permit: permit,
+                            readiness: output.fileHandleForReading, terminated: terminated)
+                    } catch {
+                        cleanup(directory)
+                        throw error
+                    }
+                }
+                continuation.resume(with: result)
+            }
+        }
+    }
+
+    private nonisolated static func awaitReady(_ session: Session) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                var descriptor = pollfd(fd: session.readiness.fileDescriptor,
+                    events: Int16(POLLIN | POLLHUP), revents: 0)
+                let result = poll(&descriptor, 1, 10_000)
+                guard result > 0, descriptor.revents & Int16(POLLIN) != 0 else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                let byte = try? session.readiness.read(upToCount: 1)
+                continuation.resume(returning: byte == Data([0x52]))
+            }
+        }
+    }
+
+    private nonisolated static func awaitExit(_ session: Session, timeout: TimeInterval) async -> WaitOutcome {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                if session.terminated.wait(timeout: .now() + timeout) == .success {
+                    continuation.resume(returning: .exited)
+                    return
+                }
+                if session.process.isRunning { session.process.terminate() }
+                let ended = session.terminated.wait(timeout: .now() + 1) == .success
+                continuation.resume(returning: ended ? .timedOut : .undrained)
+            }
+        }
+    }
+
+    static func runIfRequested() -> Int32? {
+        let arguments = CommandLine.arguments
+        guard arguments.dropFirst().first == argument else { return nil }
+        guard arguments.count == 3, let directory = validatedDirectory(arguments[2]) else { return 2 }
+        let response: FinderWorkerResponse
+        do {
+            guard let bytes = try ManagedStateFile.read(directory.appendingPathComponent("request.json")) else {
+                return 2
+            }
+            let request = try JSONDecoder().decode(Request.self, from: bytes)
+            guard request.parent > 1, request.parent == getppid(), Thread.isMainThread else { return 2 }
+            let script: NSAppleScript?
+            if case let .write(write) = request.operation {
+                try write.validate()
+                var errorInfo: NSDictionary?
+                guard let compiled = NSAppleScript(source: FileArrangementExecutor.appleScript(items: write.items,
+                    expectedURLs: write.expectedURLs, metrics: write.metrics)),
+                    compiled.compileAndReturnError(&errorInfo) else {
+                    throw scriptError(errorInfo, fallback: "Could not compile Finder operation.")
+                }
+                script = compiled
+            } else { script = nil }
+            try FileHandle.standardOutput.write(contentsOf: readyByte)
+            guard try FileHandle.standardInput.read(upToCount: 1) == permitByte,
+                  request.parent == getppid() else { return 2 }
+            switch request.operation {
+            case .probe:
+                response = .probe
+            case let .scan(zones, includeSelection, nativeDragCompletion, finderPID):
+                guard LayoutValidation.valid(zones), try FinderMembershipService.runningFinderPID() == finderPID else {
+                    throw FileOrganizationError.malformedFinderResult
+                }
+                let snapshot = try FinderMembershipService.readSnapshotInWorker(zones: zones,
+                    includeSelection: includeSelection, nativeDragCompletion: nativeDragCompletion)
+                guard try FinderMembershipService.runningFinderPID() == finderPID else {
+                    throw FileOrganizationError.finder(message: "Finder restarted during scan.", number: nil)
+                }
+                response = .snapshot(snapshot)
+            case let .write(write):
+                try write.validate()
+                var errorInfo: NSDictionary?
+                guard let descriptor = script?.executeAndReturnError(&errorInfo), errorInfo == nil else {
+                    throw scriptError(errorInfo, fallback: "Finder coordinate write failed.")
+                }
+                try write.validate()
+                response = .positions(try FileArrangementExecutor.decode(descriptor))
+            }
+        } catch let FileOrganizationError.finder(message, number) {
+            response = .failed(message: message, number: number)
+        } catch {
+            response = .failed(message: error.localizedDescription, number: nil)
+        }
+        do {
+            try ManagedStateFile.createExclusive(JSONEncoder().encode(response),
+                at: directory.appendingPathComponent("result.json"))
+            return 0
+        } catch { return 2 }
+    }
+
+    private static func scriptError(_ info: NSDictionary?, fallback: String) -> FileOrganizationError {
+        .finder(message: info?[NSAppleScript.errorMessage] as? String ?? fallback,
+            number: info?[NSAppleScript.errorNumber] as? Int)
+    }
+
+    private static func validatedDirectory(_ path: String) -> URL? {
+        let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let prefix = "DesktopZones-FinderWorker-"
+        guard url.deletingLastPathComponent().path == root.path,
+              url.lastPathComponent.hasPrefix(prefix),
+              UUID(uuidString: String(url.lastPathComponent.dropFirst(prefix.count))) != nil,
+              url.resolvingSymlinksInPath().path == url.path else { return nil }
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              info.st_uid == geteuid(), info.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0 else { return nil }
+        return url
+    }
+}
