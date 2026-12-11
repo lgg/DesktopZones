@@ -2,10 +2,10 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
-## 0.7.3 (build 22) — verification candidate
+## 0.7.3 (build 23) — verification candidate
 
 - Consolidates the nine source reliability correction passes: bounded Finder worker and authorization, journal and state staging, wallpaper/AX work, profile lifecycle and safe worker-directory cleanup.
-- First hosted verification (build 21) failed during Swift 6.1 compilation on Intel; ARM64 was canceled. Build 22 fixes non-Sendable FileManager captures in journal and membership staging and the incorrect Undo error enum. Both architecture checks must run on the corrected revision.
+- First hosted verification (build 21) failed during Swift 6.1 compilation on Intel; ARM64 was canceled. Build 22 fixed journal and membership staging isolation and the incorrect Undo error enum, but compilation revealed additional membership identity-reader isolation, throwing-call and callback conversion errors. Build 23 fixes those without weakening strict concurrency or tests. Both architecture checks must run on the corrected revision.
 - No native Finder/Accessibility, mixed-display or latency acceptance claimed. Packages are ad-hoc signed, not notarized. Preview publication is separate from the verification build.
 - The previously published preview is 0.7.1. See [reliability audit](docs/reliability-audit-0.7.2.md) for the correction history.
 

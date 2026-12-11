@@ -1,6 +1,6 @@
 # Current fork status — development preview
 
-> **Current gate (2026-12-11):** 0.7.3 (build 22), final hosted CI and packaging explicitly authorized after nine correction passes. Build 21 failed Swift compilation on Intel and ARM64 was canceled; build 22 corrects the observed compiler errors and a matching membership staging capture. Corrected ARM64 and Intel results pending; native acceptance and publication remain separate. Earlier freeze statements are historical.
+> **Current gate (2026-12-11):** 0.7.3 (build 23), final hosted CI and packaging explicitly authorized after nine correction passes. Build 21 failed Swift compilation on Intel and ARM64 was canceled; build 22 corrected journal and membership staging errors but failed on identity-reader isolation, a missing try and callback conversion. Build 23 addresses those compiler diagnostics. Corrected ARM64 and Intel results pending; native acceptance and publication remain separate. Earlier freeze statements are historical.
 
 ## 2026-12-11 hosted CI follow-up
 

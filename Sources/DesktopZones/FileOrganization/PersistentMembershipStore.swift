@@ -270,22 +270,22 @@ final class PersistentMembershipStore {
     }
 
     nonisolated static func readLiveIdentities(names: [String], strict: Bool = true) async throws -> [String: DesktopFileIdentity] {
-        let manager = FileManager.default
         return try await readIdentities(names: names,
-            desktop: manager.urls(for: .desktopDirectory, in: .userDomainMask).first,
-            manager: manager, strict: strict)
+            desktop: FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first,
+            strict: strict)
     }
 
     private nonisolated static func readIdentities(names: [String], desktop: URL?,
-        manager: FileManager, strict: Bool) async throws -> [String: DesktopFileIdentity] {
+        strict: Bool) async throws -> [String: DesktopFileIdentity] {
         guard names.count <= 4096, FileMembershipSnapshot.unambiguousNames(names),
               !strict || names.allSatisfy(Self.isSafeName) else { throw PersistentMembershipError.invalidDocument }
         try Task.checkCancellation()
         let identities: [String: DesktopFileIdentity] = try await withCheckedThrowingContinuation { continuation in
             identityQueue.async {
                 continuation.resume(with: Result {
+                    let manager = FileManager()
                     if strict {
-                        return Self.identities(names: names) {
+                        return try Self.identities(names: names) {
                             try Self.readIdentity(for: $0, desktop: desktop, fileManager: manager)
                         }
                     }
@@ -374,7 +374,7 @@ final class PersistentMembershipStore {
         let required = Set(snapshot.memberships.filter { !$0.zone.isCollapsed }.flatMap(\.items).map(\.name))
         let identities = try await Self.readIdentities(
             names: snapshot.allItems.filter(\.isDirectDesktopItem).map(\.name),
-            desktop: desktop, manager: fileManager, strict: false)
+            desktop: desktop, strict: false)
         guard required.isSubset(of: Set(identities.keys)) else {
             throw PersistentMembershipError.conflict(["An expanded group contains an unidentifiable Desktop item."])
         }
@@ -396,9 +396,8 @@ final class PersistentMembershipStore {
             guard let identity = captured[name] else { throw PersistentMembershipError.unavailable(name) }
             return identity
         }
-        @MainActor
-        func revalidate() async throws {
-            guard try await captureIdentities(snapshot) == captured else {
+        let revalidate: @MainActor () async throws -> Void = {
+            guard try await self.captureIdentities(snapshot) == captured else {
                 throw PersistentMembershipError.conflict(["Desktop identities changed during group capture."])
             }
         }
@@ -421,7 +420,7 @@ final class PersistentMembershipStore {
             throw PersistentMembershipError.conflict(["Saved groups changed after drop confirmation."])
         }
         let verified = try await Self.readIdentities(names: Array(identities.keys),
-            desktop: desktop, manager: fileManager, strict: true)
+            desktop: desktop, strict: true)
         guard verified == identities else {
             throw PersistentMembershipError.conflict(["Desktop identity changed after drop confirmation."])
         }
@@ -526,7 +525,7 @@ final class PersistentMembershipStore {
         }
         let previous = try baseline.state.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
         let names = after.allItems.filter(\.isDirectDesktopItem).map(\.name)
-        let actual = try await Self.readIdentities(names: names, desktop: desktop, manager: fileManager, strict: false)
+        let actual = try await Self.readIdentities(names: names, desktop: desktop, strict: false)
         let document = try Self.mergeDragged(previous: previous, before: baseline.snapshot, after: after,
             zones: baseline.zones, identities: baseline.identities,
             selectedNames: baseline.selectedNames) { name in
@@ -535,8 +534,7 @@ final class PersistentMembershipStore {
             }
         guard Set(document.members) != Set(previous.members) else { return }
         try await write(document, replacing: baseline.state, backup: false, revalidate: {
-            let verified = try await Self.readIdentities(names: names, desktop: self.desktop,
-                manager: self.fileManager, strict: false)
+            let verified = try await Self.readIdentities(names: names, desktop: self.desktop, strict: false)
             guard verified == baseline.identities else {
                 throw PersistentMembershipError.conflict(["Desktop identity changed before group publication."])
             }

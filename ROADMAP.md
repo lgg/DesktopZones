@@ -4,7 +4,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Execution policy
 - On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
-- On 2026-12-11 the owner authorized standard GitHub-hosted macOS runners and, after the ninth source correction pass, explicitly lifted the CI/build freeze. Final verification targets 0.7.3 (build 22). Keep hosted verification, native acceptance and preview publication separate.
+- On 2026-12-11 the owner authorized standard GitHub-hosted macOS runners and, after the ninth source correction pass, explicitly lifted the CI/build freeze. Final verification targets 0.7.3 (build 23). Keep hosted verification, native acceptance and preview publication separate.
 - Hosted CI compiles and runs self-tests and verifies packaged bundles; real Finder/AX behavior still requires separate native acceptance.
 - Preserve upstream attribution.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
