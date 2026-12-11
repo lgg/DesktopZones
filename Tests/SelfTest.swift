@@ -1130,6 +1130,22 @@ enum DesktopZonesSelfTest {
                 "cancelled reset preserves both prior edits and disk baseline")
             await store.savePendingInBackground()
             require(!store.hasUnsavedChanges, "previous edits remain savable after cancellation")
+            let stableZones = store.zones
+            let concurrent = Data("{\"version\":99,\"zones\":[]}".utf8)
+            var resetChecks = 0
+            do {
+                try await store.reset {
+                    resetChecks += 1
+                    if resetChecks == 2 { try concurrent.write(to: url) }
+                }
+                require(false, "independent edit after reset staging must abort")
+            } catch {}
+            let preservedConcurrent = try ManagedStateFile.read(url)
+            require(resetChecks == 2 && store.writesBlocked && store.zones == stableZones &&
+                preservedConcurrent == concurrent, "late external edit preserved during reset")
+        }
+        try await withTemporaryLayoutAsync { url in
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
             store.addZone()
             let external = Data("{\"version\":99,\"zones\":[]}".utf8)
             try external.write(to: url)
@@ -1179,6 +1195,18 @@ enum DesktopZonesSelfTest {
             } catch is CancellationError {}
             let afterExport = try ManagedStateFile.read(selected)
             require(exportChecks == 2 && beforeExport == afterExport, "cancelled export preserves destination")
+            let competingExport = Data("independent export update".utf8)
+            var competingChecks = 0
+            do {
+                try await store.exportLayout(to: selected) {
+                    competingChecks += 1
+                    if competingChecks == 2 { try competingExport.write(to: selected) }
+                }
+                require(false, "external change after export staging must abort")
+            } catch {}
+            let competingBytes = try ManagedStateFile.read(selected)
+            require(competingChecks == 2 && competingBytes == competingExport,
+                "late external export update remains intact")
             do { try await store.exportLayout(to: backup); require(false, "backup cannot be overwritten by export") }
             catch {}
             let sentinel = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

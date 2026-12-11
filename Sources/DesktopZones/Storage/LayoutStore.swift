@@ -444,7 +444,10 @@ final class LayoutStore {
         viewport = size
         var changed = false
         if !writesBlocked, zones.contains(where: { $0.displayID == nil }), lastSavedData != nil {
-            do { try backupCurrent(reason: "display-migration") }
+            do {
+                try verifyDiskBaseline()
+                try backupCurrent(reason: "display-migration")
+            }
             catch { writesBlocked = true; lastPersistenceError = error.localizedDescription }
         }
         for index in zones.indices where zones[index].displayID == nil {
@@ -663,6 +666,9 @@ final class LayoutStore {
                   displayViewports == previousDisplays, primaryDisplayID == previousPrimary,
                   lastSavedData == expected, !writesBlocked else { throw CancellationError() }
             try validateContext()
+            guard saveGeneration == generation, zones == previous, viewport == previousViewport,
+                  displayViewports == previousDisplays, primaryDisplayID == previousPrimary,
+                  lastSavedData == expected, !writesBlocked else { throw CancellationError() }
             try verifyDiskBaseline()
             try ManagedStateFile.publishReplacement(prepared, expected: expected)
             try ManagedStateFile.verifyExclusive(prepared)
