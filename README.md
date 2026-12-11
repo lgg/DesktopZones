@@ -55,17 +55,19 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** The 0.7.3 candidate (build 24) is undergoing final hosted verification on `main`; native acceptance is still pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 25 includes follow-up reliability changes and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
 ### Hosted CI
 
-Pull requests to `main` run the full self-test and archive verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. No native Finder interaction is claimed from CI. To publish a preview, dispatch the macOS workflow on `main` with `publish` enabled, or push a version/workflow update to `main` with `[release]` in the commit message. Final verification on `main` also uploads architecture-specific ZIP and DMG packages with SHA-256 checksums as workflow artifacts without publishing a release. Both architecture builds must pass before any preview publication. Builds are ad-hoc signed, not notarized.
+The **macOS CI and packages** workflow runs the full self-test and package verification on standard GitHub-hosted macOS 15 Apple Silicon and Intel runners. Dispatch it on `main` for final verification; the resulting architecture-specific ZIP, DMG and SHA-256 files remain available as artifacts for seven days. No native Finder interaction is claimed from CI.
+
+To distribute a verified preview, use the separate [Publish verified macOS preview workflow](https://github.com/lgg/DesktopZones/actions/workflows/publish-preview.yml) with the successful run ID, its exact source SHA and confirmed owner/upstream distribution authorization. It promotes existing artifacts without rebuilding. The published tag identifies the verified source, not a newer untested commit. See [promotion instructions](docs/hosted-ci-audit.md#preview-promotion). Builds are ad-hoc signed, not notarized.
 
 ### Requirements
 
 - macOS 13 or later (declared deployment target; not a verified compatibility matrix).
 - Swift 6.1 or later and Apple Command Line Tools or Xcode for a local build.
-- The previously successful local build was on Apple Silicon (arm64); Intel and other macOS versions are not yet validated.
+- Hosted builds passed on macOS 15 for both architectures at build 24. Physical-Mac acceptance and compatibility across other macOS versions remain incomplete.
 
 ### Build from source
 

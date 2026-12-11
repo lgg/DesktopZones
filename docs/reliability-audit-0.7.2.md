@@ -76,3 +76,10 @@ Remaining acceptance: Swift 6.1 macOS compilation and full hosted tests, Finder/
 
 - Inspect high-risk Finder, Quick Hide, storage and overlay source paths for unsafe cleanup and swallowed errors. Replace recursive worker-directory deletion with identity-bound, descriptor-relative removal of only known protocol files. Refuse replaced directories and retain unexpected contents. Recheck the directory identity before permit dispatch and before/after result reads; denial also requires the original directory. This is not a filesystem CAS against unrelated processes.
 - Add regression source for replaced directories, unknown contents and ordinary empty-directory cleanup. No tests or builds executed. Native Finder/AX behavior, final synchronous safety checks and resource measurements remain acceptance blockers; issue #3 stays open. This pass is a risk-oriented source review, not exhaustive verification of every line.
+
+## Post-CI focused correction (0.7.3 build 25)
+
+- Build 24 passed both architecture checks at `15ef84e51b5428b5606e423198f56ebf6069ad83`, run 48856306867 attempt 7. Build 25 does not inherit that result.
+- Retry a drained automatic profile reader only when its topology or authorization generation changed; retain current admission and explicit-layout precedence. Add decision regression cases.
+- Capture initial group baselines off-main in six controller paths and recheck operation consent after suspension. Remove a duplicate synchronous full baseline read at membership publication, retain exact pre/post bytes and authorization. Log slow root, membership and profile state boundaries (>=16 ms). Add 4,096-entry and overflow regression sources. Native latency measurements, including slow storage, remain necessary; do not relax atomic publication guards.
+- Separate artifact promotion from build CI; validate source/run/job/artifact/version/hash provenance and explicit distribution authorization, create a new tag and verify a draft before publishing. Five local Python tests passed against exact repository blobs. New Swift regression sources remain unexecuted; no remote CI or release in this pass.

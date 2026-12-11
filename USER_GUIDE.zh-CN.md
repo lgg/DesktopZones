@@ -1,6 +1,6 @@
 # Desktop Zones 用户手册
 
-> 本文主要记录上游 0.7.0 的历史用法，不代表当前 main 分支已发布或通过验证。此前的提交 12595a8 已通过本地构建和自测，后续修改仍待重新验证；CI 和发布仍需所有者批准。当前状态见 [开发状态](docs/current-status.md)、[俄语分支指南](USER_GUIDE.ru.md) 和 [验证清单](docs/native-validation.md)。
+> 本文主要记录上游 0.7.0 的历史用法。分支 0.7.3 build 24 已通过 [ARM64 和 Intel 托管 CI](https://github.com/lgg/DesktopZones/actions/runs/48856306867)；build 25 的后续修改尚待验证。真实 macOS 环境的验收和发布授权仍未完成。当前状态见 [开发状态](docs/current-status.md)、[俄语分支指南](USER_GUIDE.ru.md) 和 [验证清单](docs/native-validation.md)。分支下载见 [fork releases](https://github.com/lgg/DesktopZones/releases)。
 
 ## 1. 下载、安装与首次运行
 

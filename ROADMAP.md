@@ -4,7 +4,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Execution policy
 - On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
-- On 2026-12-11 the owner authorized standard GitHub-hosted macOS runners and, after the ninth source correction pass, explicitly lifted the CI/build freeze. Final verification targets 0.7.3 (build 24). Keep hosted verification, native acceptance and preview publication separate.
+- Build 24 passed both hosted architectures in [run 48856306867](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 25 follows the post-CI audit; the owner requested code-only consolidation without intermediate CI. Final hosted verification of build 25 requires a separate explicit dispatch. Keep native acceptance and preview promotion separate.
 - Hosted CI compiles and runs self-tests and verifies packaged bundles; real Finder/AX behavior still requires separate native acceptance.
 - Preserve upstream attribution.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
@@ -30,7 +30,11 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
 - [ ] Static audit of every changed path, migration, error handling, memory/lifecycle and race conditions.
 
-## Final gate (CI authorized; native acceptance pending)
+## Final gate (build 25 CI deferred; native acceptance pending)
+- [x] Build 24: successful hosted CI, both architectures, ZIP/DMG artifacts and checksums; historical verified revision only.
+- [x] Implement separate promotion workflow and offline regression fixtures (five local Python tests passed).
+- [ ] Verify build 25 on both hosted architectures and run its new Swift regressions.
+- [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.
 - [ ] Package ad-hoc-signed preview DMG and ZIP after both hosted builds pass; notarize if credentials become available.

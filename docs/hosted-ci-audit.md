@@ -7,9 +7,22 @@ Scope: source inventory and targeted review of Quick Hide gesture admission, des
 - The visible desktop gesture already accounts for queued mouse events, but the cover's first down/up used the current left-button mask as though it described the delivered event. Reuse queued-event admission; the first release may precede the next delivered click, while the final restore still requires all buttons released. Check click location and retain the sequence and freshness guards. Add a regression matrix for release admission.
 - Bundle creation now uses SwiftPM's reported release executable location rather than assuming a specific build-directory layout.
 - Archive verification now extracts the actual ZIP, verifies its code signature and checks the executable, Info.plist and icon against the input bundle. A valid ZIP CRC alone does not establish an installable signed bundle.
-- Add standard hosted macOS CI for arm64 and x86_64 with full self-tests and package verification, no tolerated failure or disabled test. Package publication is a separate manual gate; release artifacts expire after one day.
+- Add standard hosted macOS CI for arm64 and x86_64 with full self-tests and package verification, no tolerated failure or disabled test. Package publication is a separate manual gate; release artifacts originally expired after one day (historical; current retention is seven days).
 - Unavailable NSCoder initializers in programmatically constructed views, explicit conservative Finder/AX fallback and fixture cleanup are not by themselves evidence of disabled tests. Review behavior, not comment keywords. Unresolved native Finder icon hiding is documented rather than treated as implemented.
 
 ## Remaining verification
 
 Both hosted builds and self-tests passed on attempt 5 of run 48789927124; PR #2 was merged. Real macOS desktop interaction, Accessibility/Automation permission transitions, dynamic wallpaper and mixed monitors require native checks; a hosted runner cannot establish this acceptance. Do not mark the roadmap accepted on the basis of this targeted review.
+
+## Build 24 hosted result and build 25 follow-up
+
+Build 24 passed both architectures at `15ef84e51b5428b5606e423198f56ebf6069ad83`, [run 48856306867 attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867). Both logs reported 43.67% line, 50.26% function, 43.88% region coverage; branch coverage unavailable. Build 25 adds a separate promotion workflow, five offline Python regression tests (all passed locally), profile-drain and directory-size Swift regression sources. No new remote CI or publication was run.
+
+## Preview promotion
+
+1. Run **macOS CI and packages** once on the intended `main` revision after explicit authorization. Require successful ARM64 and Intel jobs and unexpired artifacts (seven-day retention).
+2. Record the successful run ID and full source SHA. Do not select an untested newer revision. A different build of the same version cannot overwrite an existing release tag.
+3. After confirming upstream distribution permission and owner approval, manually dispatch **Publish verified macOS preview** on main with `run_id`, `source_sha`, and `distribution_authorized=true`. No macOS build or self-test is dispatched by promotion.
+4. Promotion checks source workflow, repository, branch, successful architecture jobs/steps, source ancestry, artifact IDs, digests and SHA-256 manifests, source version and expected package names. It creates a new immutable tag at the source SHA, uploads a draft, verifies assets, then publishes. A failed operation may retain a tag/draft for manual reconciliation; never move an existing tag or overwrite a published asset. If artifacts expire, the exact source requires fresh authorized verification before it can be promoted.
+
+Actual promotion has not been dispatched. Native acceptance is separate from hosted verification and promotion.
