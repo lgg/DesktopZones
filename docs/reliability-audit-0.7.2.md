@@ -69,6 +69,5 @@ Remaining acceptance: Swift 6.1 macOS compilation and full hosted tests, Finder/
 ## Eighth source correction pass (profile persistence) — CI remains paused
 
 - Reuse the captured catalog in save and removal; the staging worker checks the exact baseline before preparing a write. When no baseline was supplied, read and decode it on the background queue. No-op save/removal also revalidate exact live bytes and cancellation rather than falsely reporting success on stale consent. Add regression sources for both stale no-op paths.
-- Manual selection reads, final synchronous byte comparisons and native verification remain open. No tests or builds executed. This is a focused source pass, not a clean whole-repository audit.
-
 - Explicit profile commands now capture catalogs off-main and own their admission through confirmation and publication. Prevent overlapping profile selection and automatic restore; revalidate consent after suspension, disable conflicting menu entries, and keep normal termination blocked until the command finishes. Final synchronous comparisons remain necessary safety boundaries pending measurement.
+- Native verification remains open. No tests or builds executed. This is a focused source pass, not a clean whole-repository audit.

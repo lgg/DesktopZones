@@ -517,16 +517,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             overlayCoordinator?.cancelEditInteractions()
             let token = dropGeneration
             do {
-                    try await store.restoreProfile(profile, topology: topology) {
-                        guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true), DisplayIdentity.topology == topology,
-                              self.fileOrganizationController?.isBusy != true,
-                              self.fileOrganizationController?.hasPendingRecovery != true,
-                              store.zones == layoutBaseline else { throw CancellationError() }
-                        try self.profiles.requireBaseline(profileBaseline)
-                    }
-                    self.overlayCoordinator?.refreshScreen()
-                    self.markExplicitLayoutChange(for: topology)
-                } catch { self.reportLayoutOperationFailure(error) }
+                try await store.restoreProfile(profile, topology: topology) {
+                    guard self.manualConsentIsCurrent(token, duringLayoutReplacement: true), DisplayIdentity.topology == topology,
+                          self.fileOrganizationController?.isBusy != true,
+                          self.fileOrganizationController?.hasPendingRecovery != true,
+                          store.zones == layoutBaseline else { throw CancellationError() }
+                    try self.profiles.requireBaseline(profileBaseline)
+                }
+                self.overlayCoordinator?.refreshScreen()
+                self.markExplicitLayoutChange(for: topology)
+            } catch { self.reportLayoutOperationFailure(error) }
         } else if choice == .alertThirdButtonReturn {
             let confirm = NSAlert()
             confirm.messageText = L10n.text("Remove saved profile?")
@@ -535,16 +535,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if confirm.runModal() == .alertFirstButtonReturn, manualConsentIsCurrent(generation),
                DisplayIdentity.topology == topology {
                 do {
-                        try await self.profiles.remove(id: profile.id, expected: profile, expectedCatalog: profileBaseline) {
-                            guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
-                                  self.fileOrganizationController?.isBusy != true else { throw CancellationError() }
-                        }
-                    } catch is CancellationError {
-                        NSLog("Desktop Zones canceled profile removal because the confirmed context changed.")
-                    } catch {
-                        if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
-                        else { NSLog("Desktop Zones profile removal failed: %@", error.localizedDescription) }
+                    try await self.profiles.remove(id: profile.id, expected: profile, expectedCatalog: profileBaseline) {
+                        guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
+                              self.fileOrganizationController?.isBusy != true else { throw CancellationError() }
                     }
+                } catch is CancellationError {
+                    NSLog("Desktop Zones canceled profile removal because the confirmed context changed.")
+                } catch {
+                    if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
+                    else { NSLog("Desktop Zones profile removal failed: %@", error.localizedDescription) }
+                }
             }
         }
     }
