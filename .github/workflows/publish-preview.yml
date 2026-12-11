@@ -89,6 +89,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F draft=false --silent
           gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.draft == false and .prerelease == true' | grep -Fx true
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
       - name: Clean promotion workspace
         if: always()
         run: |

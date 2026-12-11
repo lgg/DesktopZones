@@ -52,7 +52,8 @@ def validate_run(run, repo, run_id, sha, workflow_id):
 
 def validate_jobs(pages, sha, attempt):
     jobs = [job for page in pages for job in page["jobs"]]
-    require(bool(pages) and len(jobs) == pages[0]["total_count"], "Incomplete job listing")
+    require(bool(pages) and all(page["total_count"] == len(jobs) for page in pages) and
+            len({job["id"] for job in jobs}) == len(jobs), "Incomplete or duplicate job listing")
     for arch in ARCHES:
         candidates = [job for job in jobs if job["name"] == f"macOS {arch}"]
         require(bool(candidates), f"Missing {arch} job")
@@ -78,12 +79,12 @@ def artifacts_by_arch(payload, run_id, sha):
                 f"{arch} artifact unavailable")
         require(0 < item["size_in_bytes"] <= MAX_BYTES, "Invalid artifact size")
         origin = item.get("workflow_run")
-        if origin is not None:
-            require(origin["id"] == run_id and origin["head_sha"] == sha,
-                    "Artifact origin differs")
+        require(isinstance(origin, dict) and origin.get("id") == run_id and
+                origin.get("head_sha") == sha and origin.get("head_branch") == "main",
+                "Artifact origin missing or differs")
         checksum = item.get("digest")
-        if checksum is not None:
-            require(re.fullmatch(r"sha256:[0-9a-f]{64}", checksum), "Invalid artifact digest")
+        require(isinstance(checksum, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", checksum),
+                "Artifact digest missing or invalid")
         result[arch] = (item["id"], item["size_in_bytes"], checksum)
     require(result["arm64"][0] != result["x86_64"][0], "Duplicate artifact ID")
     return result
@@ -98,9 +99,8 @@ def extract_verified(archive, target, version, arch, metadata):
     expected = package_names(version, arch)
     _, size, checksum = metadata
     require(archive.stat().st_size == size and 0 < size <= MAX_BYTES, "Artifact size mismatch")
-    # GitHub's artifact digest, when present, authenticates the downloaded ZIP.
-    if checksum is not None:
-        require(digest(archive) == checksum.removeprefix("sha256:"), "Artifact digest mismatch")
+    require(isinstance(checksum, str) and checksum == "sha256:" + digest(archive),
+            "Artifact digest missing or mismatch")
     with zipfile.ZipFile(archive) as source:
         entries = source.infolist()
         require(len(entries) == len(expected) and {e.filename for e in entries} == expected,
@@ -137,8 +137,8 @@ def validate_draft(payload, target, version):
         path = expected[asset["name"]]
         require(asset["state"] == "uploaded" and asset["size"] == path.stat().st_size,
                 "Draft asset upload incomplete")
-        if asset.get("digest") is not None:
-            require(asset["digest"] == "sha256:" + digest(path), "Draft asset digest mismatch")
+        require(asset.get("digest") == "sha256:" + digest(path),
+                "Draft asset digest missing or mismatch")
 
 
 def main(action, root, repo, run_id, sha):

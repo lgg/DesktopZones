@@ -33,18 +33,24 @@ class PromotionTests(unittest.TestCase):
                 for i, (arch, attempt) in enumerate((("arm64", 2), ("x86_64", 1)), 1)]
         pages = [dict(total_count=2, jobs=jobs)]
         promotion.validate_jobs(pages, self.sha, 2)
+        with self.assertRaises(ValueError):
+            promotion.validate_jobs([dict(total_count=2, jobs=[jobs[0], jobs[0]])], self.sha, 2)
         jobs.append({**jobs[0], "id": 3, "run_attempt": 3, "conclusion": "cancelled"})
         with self.assertRaises(ValueError):
             promotion.validate_jobs([dict(total_count=3, jobs=jobs)], self.sha, 3)
 
     def test_artifact_origin(self):
         artifacts = [dict(id=i, name=f"desktop-zones-{arch}", expired=False, size_in_bytes=10,
-                          workflow_run={"id": 10, "head_sha": self.sha})
+                          digest="sha256:" + "1" * 64,
+                          workflow_run={"id": 10, "head_sha": self.sha, "head_branch": "main"})
                      for i, arch in enumerate(promotion.ARCHES, 1)]
         promotion.artifacts_by_arch(dict(total_count=2, artifacts=artifacts), 10, self.sha)
-        artifacts[0]["workflow_run"]["head_sha"] = "b" * 40
-        with self.assertRaises(ValueError):
-            promotion.artifacts_by_arch(dict(total_count=2, artifacts=artifacts), 10, self.sha)
+        for change in ({"workflow_run": None}, {"digest": None}, {"expired": True},
+                       {"workflow_run": {"id": 10, "head_sha": "b" * 40, "head_branch": "main"}},
+                       {"workflow_run": {"id": 10, "head_sha": self.sha, "head_branch": "feature"}}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                promotion.artifacts_by_arch(dict(total_count=2, artifacts=[{**artifacts[0], **change}, artifacts[1]]),
+                                            10, self.sha)
 
     def test_packages_and_tampering(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -73,7 +79,8 @@ class PromotionTests(unittest.TestCase):
                 target = root / f"bad-{tampered}"
                 target.mkdir()
                 with self.assertRaises(ValueError):
-                    promotion.extract_verified(archive, target, "0.7.3", "arm64", (1, archive.stat().st_size, None))
+                    promotion.extract_verified(archive, target, "0.7.3", "arm64",
+                        (1, archive.stat().st_size, "sha256:" + promotion.digest(archive)))
             self.assertFalse((root / "unexpected").exists())
 
     def test_draft_asset_mismatch(self):
@@ -85,9 +92,24 @@ class PromotionTests(unittest.TestCase):
                          digest="sha256:" + promotion.digest(path))
             draft = dict(draft=True, prerelease=True, tag_name="v0.7.3", assets=[asset])
             promotion.validate_draft(draft, root, "0.7.3")
-            asset["digest"] = "sha256:" + "0" * 64
-            with self.assertRaises(ValueError):
-                promotion.validate_draft(draft, root, "0.7.3")
+            for checksum in (None, "sha256:" + "0" * 64):
+                asset["digest"] = checksum
+                with self.subTest(checksum=checksum), self.assertRaises(ValueError):
+                    promotion.validate_draft(draft, root, "0.7.3")
+
+    def test_outer_digest_required(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "artifact.zip"
+            with zipfile.ZipFile(archive, "w") as out:
+                out.writestr("invalid", b"bytes")
+            target = root / "dist"
+            target.mkdir()
+            for checksum in (None, "sha256:" + "0" * 64):
+                with self.subTest(checksum=checksum), self.assertRaisesRegex(ValueError, "Artifact digest"):
+                    promotion.extract_verified(archive, target, "0.7.3", "arm64",
+                        (1, archive.stat().st_size, checksum))
+            self.assertEqual(list(target.iterdir()), [])
 
 
 if __name__ == "__main__":
