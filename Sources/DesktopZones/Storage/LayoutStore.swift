@@ -88,6 +88,8 @@ enum ManagedStateFile {
         let modifiedNanoseconds: Int64
         let changedSeconds: Int64
         let changedNanoseconds: Int64
+        let birthSeconds: Int64
+        let birthNanoseconds: Int64
 
         init(_ info: stat) {
             device = Int64(info.st_dev)
@@ -100,6 +102,8 @@ enum ManagedStateFile {
             modifiedNanoseconds = Int64(info.st_mtimespec.tv_nsec)
             changedSeconds = Int64(info.st_ctimespec.tv_sec)
             changedNanoseconds = Int64(info.st_ctimespec.tv_nsec)
+            birthSeconds = Int64(info.st_birthtimespec.tv_sec)
+            birthNanoseconds = Int64(info.st_birthtimespec.tv_nsec)
         }
     }
 
@@ -198,7 +202,9 @@ enum ManagedStateFile {
               actual.size == expected.size, actual.mode == expected.mode,
               actual.owner == expected.owner, actual.links == expected.links,
               actual.modifiedSeconds == expected.modifiedSeconds,
-              actual.modifiedNanoseconds == expected.modifiedNanoseconds else {
+              actual.modifiedNanoseconds == expected.modifiedNanoseconds,
+              actual.birthSeconds == expected.birthSeconds,
+              actual.birthNanoseconds == expected.birthNanoseconds else {
             throw CocoaError(.fileWriteUnknown)
         }
         try requireOwnedVersion(version, at: prepared.destination, bytes: prepared.bytes)
@@ -322,7 +328,9 @@ enum RoutineBackupStore {
               original.size == moved.size, original.mode == moved.mode,
               original.owner == moved.owner, original.links == moved.links,
               original.modifiedSeconds == moved.modifiedSeconds,
-              original.modifiedNanoseconds == moved.modifiedNanoseconds else {
+              original.modifiedNanoseconds == moved.modifiedNanoseconds,
+              original.birthSeconds == moved.birthSeconds,
+              original.birthNanoseconds == moved.birthNanoseconds else {
             throw CocoaError(.fileWriteUnknown)
         }
         let result = Slot(url: destination, expected: slot.expected, identity: moved)

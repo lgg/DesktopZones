@@ -250,14 +250,20 @@ enum FinderWorker {
         return response
     }
 
-    private static func reapAfterExit(_ session: Session) {
+    static func observeExit(_ process: Process, onExit: @escaping @MainActor () -> Void) {
         Task { @MainActor in
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DispatchQueue.global(qos: .utility).async {
-                    session.process.waitUntilExit()
+                    process.waitUntilExit()
                     continuation.resume()
                 }
             }
+            onExit()
+        }
+    }
+
+    private static func reapAfterExit(_ session: Session) {
+        observeExit(session.process) {
             // A subsequent run may already have retired this exact session.
             guard let current = undrained, current.process === session.process,
                   !current.process.isRunning else { return }

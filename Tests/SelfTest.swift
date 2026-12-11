@@ -12,6 +12,7 @@ enum DesktopZonesSelfTest {
         if let code = FinderWorker.runIfRequested() { exit(code) }
         try testFinderWorkerDirectoryCleanup()
         try await testFinderWorkerTransport()
+        try await testLateProcessExitObservation()
         testFinderScriptCompilation()
         try await testBoundedLoginProcess()
         require(LoginItemManager.legacyState(for: .enabled) == .enabled, "registered legacy login item is enabled")
@@ -42,6 +43,7 @@ enum DesktopZonesSelfTest {
         try await testDirectoryEntryBudget()
         try await testDropOriginVerification()
         try await testCancelledWatcherDoesNotReplay()
+        try await testRevokedRestartFailure()
         try testRoutineBackupRotation()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
@@ -171,6 +173,20 @@ enum DesktopZonesSelfTest {
         require(queuedClick.up(count: 2, point: queuedPoint,
             eligible: QuickHidePolicy.acceptsGlobalLeftEvent(buttonNumber: 0, liveButtons: 0, modified: false),
             timestamp: 1.25), "queued double-click sequence accepted despite live left-bit mismatch")
+        var windowBudget = OverlayWindowBudget()
+        require(windowBudget.reserve(size: CGSize(width: 1920, height: 1080), scale: 2), "Retina editor surface fits")
+        require(windowBudget.remainingPixels == 128_000_000 - 3840 * 2160, "window budget accounts for scale")
+        var acceptedWindows = 0
+        for _ in 0..<512 {
+            if windowBudget.reserve(size: CGSize(width: 2024, height: 1184), scale: 2) { acceptedWindows += 1 }
+        }
+        require(acceptedWindows < 512 && windowBudget.remainingPixels >= 0, "aggregate overlapping surfaces limited")
+        var countBudget = OverlayWindowBudget()
+        for _ in 0..<256 {
+            require(countBudget.reserve(size: CGSize(width: 1, height: 1), scale: 1), "small window within count budget")
+        }
+        require(!countBudget.reserve(size: CGSize(width: 1, height: 1), scale: 1), "window count bounded")
+        require(!countBudget.reserve(size: CGSize(width: 10, height: 10), scale: .nan), "nonfinite window scale rejected")
         require(QuickHidePolicy.snapshotScale(totalPixels: 128_000_000) == 0.5, "multi-display cover downsampling")
         require(QuickHidePolicy.snapshotScale(totalPixels: 0) == nil, "invalid pixel budget input")
         let mixedRasters = [CGSize(width: 7680, height: 4320), CGSize(width: 5120, height: 2880)]
@@ -417,6 +433,35 @@ enum DesktopZonesSelfTest {
         var staleRuleZone = ruleZone
         staleRuleZone.x += 1
         require(!OrganizationRules.snapshotMatchesZones(rulesSnapshot, zones: [staleRuleZone]), "stale rule geometry rejected")
+        var laterRule = ruleZone
+        laterRule.id = "later-rule"
+        require(OrganizationRules.firstTargets(zones: [ruleZone, laterRule])["pdf"] == ruleZone.id,
+            "compiled rules retain first matching zone")
+        var closedRule = ruleZone
+        closedRule.collapsed = true
+        require(OrganizationRules.firstTargets(zones: [closedRule, laterRule])["pdf"] == laterRule.id,
+            "compiled rules skip collapsed first target")
+        var largeRules: [Zone] = []
+        for index in 0..<512 {
+            var zone = ruleZone
+            zone.id = "rule-\(index)"
+            zone.extensionRules = (0..<256).map { " ext-\(index)-\($0) " }
+            largeRules.append(zone)
+        }
+        let compiled = OrganizationRules.firstTargets(zones: largeRules)
+        require(compiled.count == 512 * 256 && compiled["ext-511-255"] == "rule-511",
+            "maximum rule matrix compiled once without loss")
+        var conflicts = OrganizationRules.Conflicts()
+        for index in 0..<4096 { conflicts.add("Conflict \(index)") }
+        require(conflicts.count == 4096 && conflicts.messages.count == 65 &&
+            conflicts.messages.last == "Additional conflicts: 4032", "conflict report bounded without dropping count")
+        for count in [0, 1, 2, 5, 4096] {
+            let key = "Arrange %ld Finder icons in Zones?"
+            require(L10n.count(key, count, language: .english) == "Arrange \(count) Finder icons in Zones?",
+                "English count formatting")
+            require(L10n.count(key, count, language: .russian) == "Разместить значки Finder в зонах (количество: \(count))?",
+                "Russian count formatting")
+        }
         let rulesPreview = try OrganizationRules.preview(snapshot: rulesSnapshot, zones: [ruleZone],
             eligible: { _ in true }, groupByType: false)
         require(rulesPreview.moves.map(\.name) == ["report.pdf"], "extension rule and exclusion")
@@ -1742,6 +1787,26 @@ enum DesktopZonesSelfTest {
             let preservedArchive = try ManagedStateFile.read(archive)
             let preservedSource = try ManagedStateFile.read(url)
             require(preservedArchive == first && preservedSource == second, "archive collision preserves both files")
+            let sameByteURL = folder.appendingPathComponent("same-byte.json")
+            let sameByteStage = try ManagedStateFile.prepareExclusive(first, at: sameByteURL)
+            defer { ManagedStateFile.discardPrepared(sameByteStage) }
+            try ManagedStateFile.publishExclusive(sameByteStage)
+            try ManagedStateFile.verifyExclusive(sameByteStage)
+            let owned = try ManagedStateFile.ownedVersion(at: sameByteURL)
+            let independentURL = folder.appendingPathComponent("same-byte-independent.json")
+            try ManagedStateFile.createExclusive(first, at: independentURL)
+            try FileManager.default.removeItem(at: sameByteURL)
+            try FileManager.default.moveItem(at: independentURL, to: sameByteURL)
+            do { try ManagedStateFile.verifyExclusive(sameByteStage); require(false, "same-byte independent publication rejected") }
+            catch {}
+            do { try ManagedStateFile.unlinkOwned(owned, at: sameByteURL, bytes: first); require(false, "same-byte independent login file not removed") }
+            catch {}
+            let preservedIndependent = try ManagedStateFile.read(sameByteURL)
+            require(preservedIndependent == first, "replacement preserved after verification and unlink refusal")
+            let linked = folder.appendingPathComponent("same-byte-link.json")
+            try FileManager.default.linkItem(at: sameByteURL, to: linked)
+            do { _ = try ManagedStateFile.ownedVersion(at: sameByteURL); require(false, "hard-linked file cannot authorize removal") }
+            catch {}
             let freshArchive = url.deletingLastPathComponent().appendingPathComponent("fresh-archive.json")
             try ManagedStateFile.archive(url, to: freshArchive, expected: second)
             let archived = try ManagedStateFile.read(freshArchive)
@@ -2025,6 +2090,39 @@ enum DesktopZonesSelfTest {
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
             do { try linked.verify(); require(false, "retargeted Desktop alias must be refused") }
             catch {}
+        }
+    }
+
+    @MainActor
+    private static func testRevokedRestartFailure() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let watcher = DesktopDirectoryWatcher()
+            let root = url.deletingLastPathComponent()
+            let started = await watcher.start(url: root)
+            require(started, "watcher starts for injected restart fault")
+            defer { watcher.stop() }
+            let stamp = watcher.stamp
+            let task = Task { @MainActor in
+                await watcher.start(url: root, onRestartRead: {
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw CocoaError(.fileReadUnknown)
+                })
+            }
+            let cancelled = await task.value
+            require(!cancelled && watcher.running && watcher.stamp == stamp,
+                "cancelled restart failure cannot stop valid watcher")
+            let revoked = await watcher.start(url: root, onRestartRead: {
+                watcher.cancelPending()
+                throw CocoaError(.fileReadUnknown)
+            })
+            require(!revoked && watcher.running, "revoked restart failure cannot invalidate watcher")
+            let deadline = ProcessInfo.processInfo.systemUptime + 3
+            while watcher.stamp == nil && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            require(watcher.stamp != nil, "valid watch rebaselines")
+            let failed = await watcher.start(url: root, onRestartRead: { throw CocoaError(.fileReadUnknown) })
+            require(!failed && !watcher.running, "current restart failure still invalidates watcher")
         }
     }
 
@@ -3265,6 +3363,36 @@ enum DesktopZonesSelfTest {
         let subsequent = try await FinderWorker.run(.probe) {}
         if case .probe = subsequent {} else { require(false, "worker slot reusable after cancellation") }
         require(FinderWorker.isDrained, "helper lease released only after process exit")
+    }
+
+    @MainActor
+    private static func testLateProcessExitObservation() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let directory = url.deletingLastPathComponent()
+            let worker = directory.appendingPathComponent("worker", isDirectory: true)
+            try FileManager.default.createDirectory(at: worker, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
+            guard let owned = FinderWorkerDirectory(worker) else {
+                require(false, "owned late worker directory"); return
+            }
+            try ManagedStateFile.createExclusive(Data([1]), at: worker.appendingPathComponent("request.json"))
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            process.arguments = ["0.2"]
+            try process.run()
+            var callbacks = 0
+            FinderWorker.observeExit(process) {
+                require(!process.isRunning, "exit observer only after child exit")
+                callbacks += 1
+                require(owned.cleanup(), "late worker identity cleanup without next run")
+            }
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while callbacks == 0 && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            require(callbacks == 1 && !ManagedStateFile.existsOrUncertain(worker),
+                "late worker resources released exactly once")
+        }
     }
 
     private static func testRoutineBackupRotation() throws {

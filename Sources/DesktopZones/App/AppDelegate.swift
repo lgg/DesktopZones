@@ -1113,9 +1113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self] in
             guard let self, self.autoOrganizationStartGeneration == startGeneration,
                   self.manualConsentIsCurrent(generation) else { return }
-            let started = await self.desktopWatcher.start(url: directory) {
+            let started = await self.desktopWatcher.start(url: directory, onStarting: {
                 self.refreshMenuState()
-            }
+            })
             guard self.autoOrganizationStartGeneration == startGeneration else {
                 self.refreshMenuState()
                 return

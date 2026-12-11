@@ -521,6 +521,9 @@ final class PersistentMembershipStore {
             try RoutineBackupStore.archive(url, expected: current, prefix: "persistent-membership.restored-absence-") {
                 _ = try Self.decodeDocument($0)
             }
+            guard !ManagedStateFile.existsOrUncertain(url) else {
+                throw PersistentMembershipError.conflict(["Saved group absence could not be verified."])
+            }
         }
     }
 
