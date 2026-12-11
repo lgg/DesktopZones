@@ -25,6 +25,7 @@ enum L10n {
     }
 
     private static let translations: [String: String] = [
+        "Replace the selected export file?": "Перезаписать выбранный файл экспорта?",
         "Arrange %ld Finder icons in Zones?": "Разместить значки Finder в зонах (количество: %ld)?",
         "Save %ld current group memberships?": "Сохранить текущий состав групп (количество: %ld)?",
         "Restore %ld saved group members?": "Восстановить сохранённые группы (объектов: %ld)?",

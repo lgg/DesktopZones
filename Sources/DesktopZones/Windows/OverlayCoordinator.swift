@@ -19,6 +19,7 @@ final class OverlayCoordinator {
     }
     private var displays: [String: DisplayState] = [:]
     private var renderedTopology: LayoutTopology?
+    private var lockedGeometry: [Zone] = []
     private var wallpaperRevision: UInt64 = 0
     private var wallpaperLoading = false
     private struct CropKey: Equatable {
@@ -179,9 +180,16 @@ final class OverlayCoordinator {
             return
         }
         let topology = snapshot.topology
+        var editorBudget = OverlayWindowBudget()
+        guard snapshot.screens.allSatisfy({ editorBudget.reserve(size: $0.frame.size, scale: $0.backingScaleFactor) }) else {
+            discardDisplayPresentation()
+            presentationBudgetExceeded = true
+            return
+        }
         if topology != renderedTopology {
-            cancelEditInteractions()
-            discardLockedPresentation()
+            // Release old editor and locked windows before allocating new
+            // surfaces; no old/new topology overlap in the owned window set.
+            discardDisplayPresentation()
         }
         var connected: Set<String> = []
         let screens = snapshot.screens
@@ -510,13 +518,18 @@ final class OverlayCoordinator {
     private func render() {
         let renderer = GlassRenderer.resolved(saved: appearance.renderer)
         let wantsLocked = mode == .locked && sessionVisible && !panelsHidden && !desktopCovered
-        let exceeded = !fitsLockedPresentationBudget()
+        let exceeded = renderedTopology == nil || !fitsLockedPresentationBudget()
         if exceeded && !presentationBudgetExceeded {
             NSLog("Desktop Zones locked presentation exceeds the window budget; layout retained for editing.")
         }
         presentationBudgetExceeded = exceeded
         let renderLocked = wantsLocked && !exceeded
-        if !renderLocked { discardLockedPresentation() }
+        let geometry = displays.keys.sorted().flatMap { store.zones(on: $0) }
+        if !renderLocked || geometry != lockedGeometry {
+            // Retire stale surfaces before creating or resizing replacements.
+            discardLockedPresentation()
+        }
+        if renderLocked { lockedGeometry = geometry }
         var editAppearance = appearance
         if renderer == .wallpaperGlass { editAppearance.renderer = .nativeMaterial }
         var currentIDs: Set<String> = []
@@ -557,9 +570,13 @@ final class OverlayCoordinator {
                        let cost = QuickHidePolicy.rasterCost(width: Double(crop.width), height: Double(crop.height), budget: collapseBudget) {
                         collapseBudget -= cost
                         collapsedIDs.insert(zone.id)
-                        renderCollapsed(zone: zone, frame: state.frame, image: crop)
+                        dropWindows.removeValue(forKey: zone.id)?.orderOut(nil)
                         lockedWindows.removeValue(forKey: zone.id)?.0.orderOut(nil)
-                    } else { expanded.append(zone) }
+                        renderCollapsed(zone: zone, frame: state.frame, image: crop)
+                    } else {
+                        collapsedWindows.removeValue(forKey: zone.id)?.orderOut(nil)
+                        expanded.append(zone)
+                    }
                 }
                 renderLockedWindows(zones: expanded, frame: state.frame, wallpaperImages: images)
                 if lockedDropTargets {
@@ -698,6 +715,7 @@ final class OverlayCoordinator {
     }
 
     private func discardLockedPresentation() {
+        lockedGeometry = []
         if !desiredCropKey.isEmpty || cropKey != nil {
             cropGeneration &+= 1
             desiredCropKey = []

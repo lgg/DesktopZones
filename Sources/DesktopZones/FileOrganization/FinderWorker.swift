@@ -13,6 +13,24 @@ struct FinderWriteRequest: Codable, Sendable {
     let journalDigest: Data
 
     @MainActor
+    func validateItem(_ item: FileArrangementUndoItem) throws {
+        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+        guard DisplayIdentity.topology == topology, try FinderMembershipService.runningFinderPID() == finderPID,
+              FinderDesktopPreferenceEvidence.read() == .compatible,
+              let identity = item.identity, try PersistentMembershipStore().identity(for: item.name) == identity,
+              let raw = expectedURLs[item.name],
+              FinderMembershipService.directDesktopURL(raw, name: item.name, desktop: desktop) else {
+            throw PersistentMembershipError.conflict(["Finder item identity or context changed."])
+        }
+        let pendingURL = FileArrangementExecutor.defaultUndoURL.deletingLastPathComponent()
+            .appendingPathComponent("file-organization-pending.json")
+        guard let bytes = try ManagedStateFile.read(pendingURL),
+              PendingFinderTransaction.digest(bytes) == journalDigest else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+    }
+
+    @MainActor
     func validate(checkLive: Bool = true) throws {
         guard ["ARRANGE", "UNDO", "RECOVER"].contains(action),
               (1...4096).contains(items.count), metrics.supportsCoordinateWrites,
@@ -427,7 +445,7 @@ enum FinderWorker {
                 try write.validate(checkLive: false)
                 var errorInfo: NSDictionary?
                 guard let compiled = NSAppleScript(source: FileArrangementExecutor.appleScript(items: write.items,
-                    expectedURLs: write.expectedURLs, metrics: write.metrics)),
+                    expectedURLs: write.expectedURLs, metrics: write.metrics, writeCoordinates: false)),
                     compiled.compileAndReturnError(&errorInfo) else {
                     throw scriptError(errorInfo, fallback: "Could not compile Finder operation.")
                 }
@@ -457,8 +475,36 @@ enum FinderWorker {
                     throw scriptError(errorInfo, fallback: "Finder coordinate write failed.")
                 }
                 guard getppid() == parent else { return 2 }
+                // The first script verifies every source without writing.
+                _ = try FileArrangementExecutor.decode(descriptor)
+                let deadline = ProcessInfo.processInfo.systemUptime + 15
+                var positions: [FinderDesktopEntry] = []
+                for item in write.items {
+                    guard getppid() == parent, ProcessInfo.processInfo.systemUptime < deadline else {
+                        throw FileOrganizationError.invalidUndoSnapshot
+                    }
+                    guard let url = write.expectedURLs[item.name],
+                          let single = NSAppleScript(source: FileArrangementExecutor.appleScript(items: [item],
+                              expectedURLs: [item.name: url], metrics: write.metrics, settle: false)) else {
+                        throw FileOrganizationError.invalidUndoSnapshot
+                    }
+                    var singleError: NSDictionary?
+                    guard single.compileAndReturnError(&singleError) else {
+                        throw scriptError(singleError, fallback: "Could not compile Finder item operation.")
+                    }
+                    // Bind the actual object immediately before dispatch, not
+                    // just before the entire multi-item script.
+                    try write.validateItem(item)
+                    guard getppid() == parent, ProcessInfo.processInfo.systemUptime < deadline,
+                          let result = single.executeAndReturnError(&singleError), singleError == nil else {
+                        throw scriptError(singleError, fallback: "Finder item operation failed.")
+                    }
+                    try write.validateItem(item)
+                    positions.append(contentsOf: try FileArrangementExecutor.decode(result))
+                }
+                Thread.sleep(forTimeInterval: 0.8)
                 try write.validate()
-                response = .positions(try FileArrangementExecutor.decode(descriptor))
+                response = .positions(positions)
             }
         } catch let FileOrganizationError.finder(message, number) {
             response = .failed(message: message, number: number)

@@ -61,21 +61,25 @@ struct FinderTransactionAccess {
     let read: @MainActor () async throws -> FileMembershipSnapshot
     let identify: @MainActor (String) throws -> DesktopFileIdentity
     let runningPID: @MainActor () throws -> pid_t
-    private(set) var allowsCoordinateWrites = false
+    private(set) var usesLiveWriter = false
+    let simulatedWrite: (@MainActor (FileArrangementUndoItem) throws -> FinderDesktopEntry)?
+    var allowsCoordinateWrites: Bool { usesLiveWriter || simulatedWrite != nil }
 
     init(read: @escaping @MainActor () async throws -> FileMembershipSnapshot,
          identify: @escaping @MainActor (String) throws -> DesktopFileIdentity,
-         runningPID: @escaping @MainActor () throws -> pid_t) {
+         runningPID: @escaping @MainActor () throws -> pid_t,
+         simulatedWrite: (@MainActor (FileArrangementUndoItem) throws -> FinderDesktopEntry)? = nil) {
         self.read = read
         self.identify = identify
         self.runningPID = runningPID
+        self.simulatedWrite = simulatedWrite
     }
 
     static var live: Self {
         var access = Self(read: { try await FinderMembershipService().scanAsync(zones: []) },
              identify: { try PersistentMembershipStore().identity(for: $0) },
              runningPID: { try FinderMembershipService.runningFinderPID() })
-        access.allowsCoordinateWrites = true
+        access.usesLiveWriter = true
         return access
     }
 }
@@ -678,7 +682,7 @@ final class FileArrangementExecutor {
     }
 
     private func verifyExpectedIdentities(_ expected: [String: DesktopFileIdentity]) async throws {
-        if access.allowsCoordinateWrites {
+        if access.usesLiveWriter {
             let actual = try await PersistentMembershipStore.readLiveIdentities(names: Array(expected.keys))
             guard actual == expected else {
                 throw PersistentMembershipError.conflict(["File identity changed or was not recorded."])
@@ -848,7 +852,28 @@ final class FileArrangementExecutor {
         if !changesCoordinates {
             return before.entries.filter { before.urls[$0.name] != nil }
         }
-        guard access.allowsCoordinateWrites, let topology else { throw FileOrganizationError.invalidUndoSnapshot }
+        if let simulate = access.simulatedWrite {
+            var rows: [FinderDesktopEntry] = []
+            for item in items {
+                try Task.checkCancellation()
+                try authorizeWrite()
+                try checkFinder(finderPID)
+                try checkedTopology(topology)
+                guard let identity = item.identity, try access.identify(item.name) == identity else {
+                    throw FileOrganizationError.invalidUndoSnapshot
+                }
+                if item.originalPosition != item.targetPosition {
+                    rows.append(try simulate(item))
+                } else {
+                    guard let entry = before.entries.first(where: { $0.name == item.name }) else {
+                        throw FileOrganizationError.invalidUndoSnapshot
+                    }
+                    rows.append(entry)
+                }
+            }
+            return rows
+        }
+        guard access.usesLiveWriter, let topology else { throw FileOrganizationError.invalidUndoSnapshot }
         let request = FinderWriteRequest(action: action, items: items, expectedURLs: before.urls,
             metrics: before.metrics, topology: topology, finderPID: finderPID,
             journalDigest: PendingFinderTransaction.digest(try pendingBaseline()))
@@ -906,7 +931,7 @@ final class FileArrangementExecutor {
     }
 
     static func appleScript(items: [FileArrangementUndoItem], expectedURLs: [String: String] = [:],
-                            metrics: FinderIconMetrics? = nil) -> String {
+                            metrics: FinderIconMetrics? = nil, writeCoordinates: Bool = true, settle: Bool = true) -> String {
         let viewCheck: String
         if let metrics {
             viewCheck = """
@@ -938,7 +963,7 @@ final class FileArrangementExecutor {
                 if observedOriginalPosition is not equal to {\($0.originalPosition[0]), \($0.originalPosition[1])} then error "Finder positions changed after the preview. No positions were changed." number 7202
             """
         }.joined(separator: "\n        ")
-        let writes = items.filter { $0.originalPosition != $0.targetPosition }.map {
+        let writes = items.filter { writeCoordinates && $0.originalPosition != $0.targetPosition }.map {
             """
             if ((current date) - operationStarted) > 15 then error "Finder write time budget exceeded." number 7210
             \(viewCheck)
@@ -952,7 +977,7 @@ final class FileArrangementExecutor {
             if ((current date) - operationStarted) > 15 then error "Finder verification time budget exceeded." number 7210
             \(checkURL($0))
             set observedPosition to desktop position of item \(quote($0.name)) of desktop
-                    if observedPosition is not equal to {\($0.targetPosition[0]), \($0.targetPosition[1])} then error "Finder did not keep a planned desktop position." number 7201
+                    if observedPosition is not equal to {\(writeCoordinates ? $0.targetPosition[0] : $0.originalPosition[0]), \(writeCoordinates ? $0.targetPosition[1] : $0.originalPosition[1])} then error "Finder did not keep a planned desktop position." number 7201
                     set end of observedRows to {\(quote($0.name)), observedPosition}
             """
         }.joined(separator: "\n        ")
@@ -967,7 +992,7 @@ final class FileArrangementExecutor {
             \(viewCheck)
             \(writes)
             if ((current date) - operationStarted) > 15 then error "Finder write time budget exceeded." number 7210
-            delay 0.8
+            \(settle ? "delay 0.8" : "")
             \(viewCheck)
             set observedRows to {}
             \(checks)
