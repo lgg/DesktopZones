@@ -10,6 +10,7 @@ enum DesktopZonesSelfTest {
     @MainActor
     static func main() async throws {
         if let code = FinderWorker.runIfRequested() { exit(code) }
+        try testFinderWorkerDirectoryCleanup()
         try await testFinderWorkerTransport()
         testFinderScriptCompilation()
         try await testBoundedLoginProcess()
@@ -3163,6 +3164,39 @@ enum DesktopZonesSelfTest {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try body(directory.appendingPathComponent("layout.json"))
+    }
+
+    @MainActor
+    private static func testFinderWorkerDirectoryCleanup() throws {
+        try withTemporaryLayout { url in
+            let root = url.deletingLastPathComponent()
+            let folder = root.appendingPathComponent("worker", isDirectory: true)
+            let moved = root.appendingPathComponent("original", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
+            guard let owned = FinderWorkerDirectory(folder) else {
+                require(false, "capture private worker directory")
+                return
+            }
+            try Data("request".utf8).write(to: folder.appendingPathComponent("request.json"))
+            try FileManager.default.moveItem(at: folder, to: moved)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700])
+            let sentinel = folder.appendingPathComponent("request.json")
+            try Data("replacement".utf8).write(to: sentinel)
+            require(!owned.isCurrent() && !owned.cleanup(), "replaced worker directory must not be cleaned")
+            require(FileManager.default.fileExists(atPath: sentinel.path), "replacement contents survive cleanup")
+            guard let replacement = FinderWorkerDirectory(folder) else {
+                require(false, "capture replacement directory")
+                return
+            }
+            let extra = folder.appendingPathComponent("unrelated")
+            try Data("keep".utf8).write(to: extra)
+            require(!replacement.cleanup(), "unknown contents block recursive cleanup")
+            require(FileManager.default.fileExists(atPath: extra.path), "unexpected worker contents survive")
+            try FileManager.default.removeItem(at: extra)
+            require(replacement.cleanup(), "empty owned worker directory can be removed")
+        }
     }
 
     @MainActor

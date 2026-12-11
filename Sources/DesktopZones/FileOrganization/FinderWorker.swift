@@ -76,6 +76,59 @@ enum FinderWorkerResponse: Codable, Sendable {
     case failed(message: String, number: Int?)
 }
 
+/// Bind cleanup and result admission to the private directory originally created
+/// by the parent. Never recursively remove a path that may have been replaced.
+struct FinderWorkerDirectory: Sendable {
+    let url: URL
+    private let device: Int64
+    private let inode: UInt64
+
+    init?(_ url: URL) {
+        var info = stat()
+        guard lstat(url.path, &info) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              info.st_uid == geteuid(), info.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0 else { return nil }
+        self.url = url
+        device = Int64(info.st_dev)
+        inode = UInt64(info.st_ino)
+    }
+
+    private func matches(_ info: stat) -> Bool {
+        Int64(info.st_dev) == device && UInt64(info.st_ino) == inode &&
+            (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) &&
+            info.st_uid == geteuid() && info.st_mode & mode_t(S_IRWXG | S_IRWXO) == 0
+    }
+
+    func isCurrent() -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && matches(info)
+    }
+
+    @discardableResult
+    func cleanup() -> Bool {
+        let fd = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, matches(info), isCurrent() else { return false }
+        // Only the two protocol files may be removed, using the opened
+        // directory rather than a path that could have changed.
+        for name in ["request.json", "result.json"] {
+            var entry = stat()
+            if fstatat(fd, name, &entry, AT_SYMLINK_NOFOLLOW) != 0 {
+                guard errno == ENOENT else { return false }
+                continue
+            }
+            guard (entry.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  entry.st_uid == geteuid(), entry.st_nlink == 1 else { return false }
+            guard unlinkat(fd, name, 0) == 0 else { return false }
+        }
+        // rmdir refuses nonempty directories, preserving unexpected contents.
+        guard isCurrent() else { return false }
+        return Darwin.rmdir(url.path) == 0
+    }
+}
+
 @MainActor
 enum FinderWorker {
     private static let argument = "--desktopzones-finder-worker"
@@ -96,7 +149,7 @@ enum FinderWorker {
     }
 
     private struct Session: Sendable {
-        let directory: URL
+        let directory: FinderWorkerDirectory
         let process: Process
         let permit: FileHandle
         let readiness: FileHandle
@@ -152,7 +205,7 @@ enum FinderWorker {
                 try Task.checkCancellation()
                 guard !cancelled else { throw CancellationError() }
                 try authorize()
-                guard !cancelled, session.process.isRunning else { throw CancellationError() }
+                guard !cancelled, session.process.isRunning, session.directory.isCurrent() else { throw CancellationError() }
             } catch {
                 let denial = error
                 // Close the authorization channel without sending a permit.
@@ -195,7 +248,7 @@ enum FinderWorker {
         return response
     }
 
-    private nonisolated static func scheduleCleanup(_ directory: URL) {
+    private nonisolated static func scheduleCleanup(_ directory: FinderWorkerDirectory) {
         queue.async { cleanup(directory) }
     }
 
@@ -204,7 +257,8 @@ enum FinderWorker {
             queue.async {
                 continuation.resume(returning: session.process.terminationReason == .exit &&
                     session.process.terminationStatus == 2 &&
-                    !ManagedStateFile.existsOrUncertain(session.directory.appendingPathComponent("result.json")))
+                    session.directory.isCurrent() &&
+                    !ManagedStateFile.existsOrUncertain(session.directory.url.appendingPathComponent("result.json")))
             }
         }
     }
@@ -214,7 +268,9 @@ enum FinderWorker {
             queue.async {
                 continuation.resume(with: Result {
                     guard session.process.terminationReason == .exit, session.process.terminationStatus == 0,
-                          let data = try ManagedStateFile.read(session.directory.appendingPathComponent("result.json")) else {
+                          session.directory.isCurrent(),
+                          let data = try ManagedStateFile.read(session.directory.url.appendingPathComponent("result.json")),
+                          session.directory.isCurrent() else {
                         throw FileOrganizationError.finder(message: "Finder worker exited without a valid result.", number: nil)
                     }
                     return try JSONDecoder().decode(FinderWorkerResponse.self, from: data)
@@ -223,9 +279,10 @@ enum FinderWorker {
         }
     }
 
-    private nonisolated static func cleanup(_ directory: URL) {
-        do { try FileManager.default.removeItem(at: directory) }
-        catch { NSLog("Desktop Zones could not clean up a private Finder worker directory: %@", error.localizedDescription) }
+    private nonisolated static func cleanup(_ directory: FinderWorkerDirectory) {
+        if !directory.cleanup() {
+            NSLog("Desktop Zones retained an unexpected or changed Finder worker directory.")
+        }
     }
 
     private nonisolated static func launch(_ request: Request) async throws -> Session {
@@ -236,6 +293,9 @@ enum FinderWorker {
                     let directory = root.appendingPathComponent("DesktopZones-FinderWorker-\(UUID().uuidString)", isDirectory: true)
                     guard mkdir(directory.path, mode_t(S_IRWXU)) == 0 else {
                         throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                    guard let ownedDirectory = FinderWorkerDirectory(directory) else {
+                        throw CocoaError(.fileWriteUnknown)
                     }
                     do {
                         try ManagedStateFile.createExclusive(JSONEncoder().encode(request),
@@ -255,11 +315,12 @@ enum FinderWorker {
                         process.standardOutput = output
                         process.standardError = FileHandle.nullDevice
                         process.terminationHandler = { _ in terminated.signal() }
+                        guard ownedDirectory.isCurrent() else { throw CocoaError(.fileWriteUnknown) }
                         try process.run()
-                        return Session(directory: directory, process: process, permit: permit,
+                        return Session(directory: ownedDirectory, process: process, permit: permit,
                             readiness: output.fileHandleForReading, terminated: terminated)
                     } catch {
-                        cleanup(directory)
+                        cleanup(ownedDirectory)
                         throw error
                     }
                 }
