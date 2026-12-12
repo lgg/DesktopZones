@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let instanceGuard = SingleInstanceGuard.acquire(
-            identifier: "com.steven.DesktopZones"
+            identifier: SingleInstanceGuard.applicationIdentifier
         ) else {
             if Self.acceptanceCommand(arguments: ProcessInfo.processInfo.arguments) != nil {
                 FileHandle.standardError.write(Data("BLOCKED: another Desktop Zones instance is running\n".utf8))

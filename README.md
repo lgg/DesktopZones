@@ -55,7 +55,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 Build 37 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48917735493). Current Build 39 includes the Build 38 journal/test-fixture corrections and binds bundle validation to the admitted directory identity; separately authorized verification is pending. Native acceptance and distribution authorization remain pending. See [current status](docs/current-status.md), [release notes](RELEASE_NOTES.md) and [available fork releases](https://github.com/lgg/DesktopZones/releases). The upstream 0.7.0 release is not a build of this fork.
+> **Development preview:** 0.7.3 Build 37 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48917735493). Current Build 40 retains previous corrections and protects external state endpoints during export and late directory observations; separately authorized verification is pending. Native acceptance and distribution authorization remain pending. See [current status](docs/current-status.md), [release notes](RELEASE_NOTES.md) and [available fork releases](https://github.com/lgg/DesktopZones/releases). The upstream 0.7.0 release is not a build of this fork.
 
 ### Hosted CI
 
@@ -67,7 +67,7 @@ To distribute a verified preview, use the separate [Publish verified macOS previ
 
 - macOS 13 or later (declared deployment target; not a verified compatibility matrix).
 - Swift 6.1 or later and Apple Command Line Tools or Xcode for a local build.
-- Hosted builds passed on macOS 15 for both architectures at Build 37 (current Build 39 is not yet verified). Physical-Mac acceptance and compatibility across other macOS versions remain incomplete.
+- Hosted builds passed on macOS 15 for both architectures at Build 37 (current Build 40 is not yet verified). Physical-Mac acceptance and compatibility across other macOS versions remain incomplete.
 
 ### Build from source
 

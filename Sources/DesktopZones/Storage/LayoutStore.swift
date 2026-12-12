@@ -1186,6 +1186,18 @@ final class LayoutStore {
         }
         let targets = aliases(url)
         let livePaths = aliases(storageURL)
+        // A layout export must not replace the inode carrying either flock,
+        // or the app's legacy login registration, even through a parent alias.
+        let protectedEndpoints = [
+            SingleInstanceGuard.lockURL(identifier: SingleInstanceGuard.applicationIdentifier),
+            SingleInstanceGuard.lockURL(identifier: SingleInstanceGuard.finderWorkerIdentifier),
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+                .appendingPathComponent("\(LoginItemManager.legacyLabel).plist")
+        ].flatMap(aliases)
+        if targets.contains(where: { target in
+            protectedEndpoints.contains { target.path.caseInsensitiveCompare($0.path) == .orderedSame }
+        }) { return true }
         // Check the lexical path as well as symlink destinations. A managed
         // filename must remain protected even if it is itself a symlink.
         for target in targets {

@@ -161,7 +161,7 @@ enum FinderWorker {
     private static var activeWrites = false
     private static var cancelled = false
     private static var permitGranted = false
-    static let leaseIdentifier = "com.steven.DesktopZones.finder-worker"
+    static let leaseIdentifier = SingleInstanceGuard.finderWorkerIdentifier
     private static var active: Session?
     private static var undrained: Session?
 

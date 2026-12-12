@@ -43,6 +43,7 @@ enum DesktopZonesSelfTest {
         try await testDirectoryEntryBudget()
         try await testDropOriginVerification()
         try await testCancelledWatcherDoesNotReplay()
+        try await testObservationEndpointChanges()
         try await testRevokedRestartFailure()
         try await testRestartReadEndpointChanges()
         try await testInitialReadEndpointChanges()
@@ -1281,6 +1282,7 @@ enum DesktopZonesSelfTest {
         try await testPartialCoordinateFailure()
         try await testLegacyRemovalUncertainty()
         try await testExportConsentBaseline()
+        try await testProtectedExportEndpoints()
         try await testLegacyUndoMetricChange()
         try testManagedStateSafety()
         testAppearancePersistence()
@@ -2219,6 +2221,43 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
+    private static func testProtectedExportEndpoints() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
+            let endpoints = [
+                SingleInstanceGuard.lockURL(identifier: SingleInstanceGuard.applicationIdentifier),
+                SingleInstanceGuard.lockURL(identifier: SingleInstanceGuard.finderWorkerIdentifier),
+                FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+                    .appendingPathComponent("\(LoginItemManager.legacyLabel).plist")
+            ]
+            // Admission only: never attempt to overwrite a real lock or
+            // login registration even if the regression returns.
+            for endpoint in endpoints {
+                do {
+                    _ = try store.captureExportBaseline(to: endpoint)
+                    require(false, "managed external endpoint cannot be selected for export")
+                } catch {}
+            }
+            let alias = url.deletingLastPathComponent().appendingPathComponent("temp-alias")
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: FileManager.default.temporaryDirectory)
+            for endpoint in endpoints.prefix(2) {
+                let aliased = alias.appendingPathComponent(endpoint.lastPathComponent)
+                do {
+                    _ = try store.captureExportBaseline(to: aliased)
+                    require(false, "parent alias cannot bypass lock export protection")
+                } catch {}
+            }
+            let ordinary = url.deletingLastPathComponent().appendingPathComponent(endpoints[0].lastPathComponent)
+            let baseline = try store.captureExportBaseline(to: ordinary)
+            require(!baseline.replacesExisting, "unrelated same-name file is not a protected endpoint")
+            try await store.exportLayout(to: ordinary, expected: baseline)
+            let exported = try ManagedStateFile.read(ordinary)
+            require(exported != nil, "ordinary same-name export succeeds")
+        }
+    }
+
+    @MainActor
     private static func testFinderDescriptorDecoding() throws {
         func list(_ descriptors: [NSAppleEventDescriptor]) -> NSAppleEventDescriptor {
             let result = NSAppleEventDescriptor.list()
@@ -2990,6 +3029,66 @@ enum DesktopZonesSelfTest {
                 try await Task.sleep(nanoseconds: 20_000_000)
             }
             require(deliveries == 1, "independent post-cancellation event is still delivered")
+        }
+    }
+
+    @MainActor
+    private static func testObservationEndpointChanges() async throws {
+        for retarget in [false, true] {
+            try await withTemporaryLayoutAsync { url in
+                let root = url.deletingLastPathComponent()
+                let first = root.appendingPathComponent("first", isDirectory: true)
+                let second = root.appendingPathComponent("second", isDirectory: true)
+                try FileManager.default.createDirectory(at: first, withIntermediateDirectories: false)
+                try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
+                let alias = root.appendingPathComponent("DesktopLink")
+                try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: first)
+                let watcher = DesktopDirectoryWatcher()
+                defer { watcher.stop() }
+                var deliveries = 0
+                var invalidations = 0
+                watcher.onChange = { deliveries += 1 }
+                watcher.onInvalidated = { invalidations += 1 }
+                watcher.canSchedule = { true }
+                let started = await watcher.start(url: alias)
+                require(started, "watcher starts for late observation regression")
+                var injected = false
+                watcher.onObservationRead = {
+                    watcher.onObservationRead = nil
+                    do {
+                        if retarget {
+                            try FileManager.default.removeItem(at: alias)
+                            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: second)
+                        } else {
+                            try Data([1]).write(to: first.appendingPathComponent("late.txt"))
+                        }
+                        injected = true
+                    } catch { require(false, "late observation fixture mutation succeeds") }
+                }
+                watcher.cancelPending()
+                let deadline = ProcessInfo.processInfo.systemUptime + 5
+                while ProcessInfo.processInfo.systemUptime < deadline &&
+                    (!injected || (retarget ? watcher.running : watcher.stamp == nil)) {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
+                require(injected, "late observation fault was actually injected")
+                if retarget {
+                    require(!watcher.running && watcher.stamp == nil && invalidations == 1,
+                        "late alias retarget invalidates watch without authorizing obsolete root")
+                } else {
+                    guard let renewed = watcher.stamp else {
+                        require(false, "same-root revision rebaselined after late observation")
+                        return
+                    }
+                    require(watcher.matches(renewed), "late revision baseline is current")
+                    let full = await watcher.matchesFull(renewed)
+                    require(full, "late revision baseline matches complete live observation")
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                    require(watcher.running && invalidations == 0,
+                        "same-root revision does not invalidate watcher")
+                }
+                require(deliveries == 0, "canceled observation cannot replay late directory change")
+            }
         }
     }
 

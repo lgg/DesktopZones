@@ -2,6 +2,12 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 40) — Export and directory observation safety
+
+- Refuse layout export to the app/worker lock files or legacy login-agent endpoint, including directory aliases.
+- Revalidate normal watcher observations before adopting their baseline; reobserve a newer revision or invalidate a changed root. Preserve cancellation and pending delivery semantics.
+- Add regression sources for both findings. Hosted/native verification remains pending; no release.
+
 ## 0.7.3 (build 39) — Bundle validation identity
 
 - Bind bundle identifier/signature verification to the same directory identity throughout build and installation; refuse a substituted bundle rather than adopting it.

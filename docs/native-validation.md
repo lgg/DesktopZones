@@ -265,4 +265,4 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 - Run layout import same-byte source substitution before/after staging and verify fresh confirmation of a hard-linked readable source succeeds; destination must remain unchanged on refusal.
 
-- Build 37 hosted verification passed on both architectures (run 48917735493). Build 38 adds late same-byte journal substitution regressions; Build 39 additionally binds bundle validation identity; verify both architectures when authorized and exercise manual archive/recovery and installation on a real Mac separately.
+- Build 37 hosted verification passed on both architectures (run 48917735493). Build 38 adds late same-byte journal substitution regressions; Build 39 additionally binds bundle validation identity; Build 40 adds protected export destinations and late watcher observation regressions; verify both architectures when authorized and exercise manual archive/recovery, directory watching and installation on a real Mac separately.

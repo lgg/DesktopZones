@@ -201,6 +201,8 @@ final class DesktopDirectoryWatcher {
     private var generation = 0
     private var debounceGeneration = 0
     var onChange: (() -> Void)?
+    // Deterministic observation/publication boundary for regression tests.
+    var onObservationRead: (() -> Void)?
     var onInvalidated: (() -> Void)?
     var canSchedule: (() -> Bool)?
     var running: Bool { source != nil }
@@ -355,9 +357,14 @@ final class DesktopDirectoryWatcher {
         Task { @MainActor [weak self] in
             let result = await Self.readAsync(requestedURL: requestedURL, watchedURL: watchedURL, root: root)
             guard let self else { return }
+            if self.generation == token, self.running,
+               authorization == self.debounceGeneration, !self.observationRequested {
+                self.onObservationRead?()
+            }
             self.observationRunning = false
             defer { self.scheduleObservation() }
-            guard self.generation == token, self.running else { return }
+            guard self.generation == token, self.running,
+                  authorization == self.debounceGeneration else { return }
             // An event delivered during the read requires a fresh observation;
             // only one worker is active and only the latest request is retained.
             guard !self.observationRequested else { return }
@@ -365,6 +372,17 @@ final class DesktopDirectoryWatcher {
             case .failure:
                 self.invalidate()
             case let .success(current):
+                do {
+                    guard try Self.readEndpointIsCurrent(current, requested: requestedURL, watched: watchedURL) else {
+                        // Same root, newer revision: retain the pending
+                        // rebaseline/delivery intent and read again.
+                        self.observationRequested = true
+                        return
+                    }
+                } catch {
+                    self.invalidate()
+                    return
+                }
                 let changed = current != self.baseline
                 self.baseline = current
                 if changed { self.entryRevision &+= 1 }

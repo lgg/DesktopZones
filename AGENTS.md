@@ -53,3 +53,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 37 passed both macOS 15 architectures in [CI 48917735493](https://github.com/lgg/DesktopZones/actions/runs/48917735493) at `77bf1be001741145b87e60922725d06c0ce04a01`: 16 Python tests on ARM64, Swift self-tests on both, line/function/region coverage 45.68% / 51.53% / 46.26%, ZIP/DMG/signature validation and two unexpired artifact sets at verification. Build 38 corrects Q15–Q17; new exact-SHA hosted verification and native acceptance remain pending. No CI or publication requested in this change. Preserve original Build 37 artifacts as historical evidence; never label them Build 38.
 
 - Build 39 supersedes Build 38 for exact-SHA verification; bind bundle identifier/signature verification to the admitted directory identity before publication. No CI or publication requested.
+
+- Build 40 supersedes Build 39 for exact-SHA verification. Protect application/worker lease files and legacy login registration from layout export; revalidate asynchronous watcher observations before adoption. No intermediate CI or release.
