@@ -13,11 +13,12 @@ struct FinderWriteRequest: Codable, Sendable {
     let journalDigest: Data
 
     @MainActor
-    func validateItem(_ item: FileArrangementUndoItem) throws {
+    func validateItem(_ item: FileArrangementUndoItem, journalVersion: ManagedStateFile.OwnedFileVersion) throws {
         let pendingURL = FileArrangementExecutor.defaultUndoURL.deletingLastPathComponent()
             .appendingPathComponent("file-organization-pending.json")
-        guard let bytes = try ManagedStateFile.read(pendingURL),
-              PendingFinderTransaction.digest(bytes) == journalDigest else {
+        // The entire digest is checked before and after the batch. The exact
+        // inode/version captured around the initial digest is checked per item.
+        guard try ManagedStateFile.ownedVersion(at: pendingURL) == journalVersion else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
         let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
@@ -441,16 +442,28 @@ enum FinderWorker {
             defer { parentMonitor.cancel() }
             guard getppid() == parent else { return 2 }
             let script: NSAppleScript?
+            let finalScript: NSAppleScript?
             if case let .write(write) = request.operation {
                 try write.validate(checkLive: false)
                 var errorInfo: NSDictionary?
                 guard let compiled = NSAppleScript(source: FileArrangementExecutor.appleScript(items: write.items,
-                    expectedURLs: write.expectedURLs, metrics: write.metrics, writeCoordinates: false)),
+                    expectedURLs: write.expectedURLs, metrics: write.metrics, writeCoordinates: false, settle: false)),
                     compiled.compileAndReturnError(&errorInfo) else {
                     throw scriptError(errorInfo, fallback: "Could not compile Finder operation.")
                 }
                 script = compiled
-            } else { script = nil }
+                let targets = write.items.map {
+                    FileArrangementUndoItem(name: $0.name, originalPosition: $0.targetPosition,
+                        targetPosition: $0.targetPosition, identity: $0.identity)
+                }
+                var finalError: NSDictionary?
+                guard let final = NSAppleScript(source: FileArrangementExecutor.appleScript(items: targets,
+                    expectedURLs: write.expectedURLs, metrics: write.metrics, writeCoordinates: false, settle: false)),
+                    final.compileAndReturnError(&finalError) else {
+                    throw scriptError(finalError, fallback: "Could not compile Finder endpoint verification.")
+                }
+                finalScript = final
+            } else { script = nil; finalScript = nil }
             try FileHandle.standardOutput.write(contentsOf: readyByte)
             guard try FileHandle.standardInput.read(upToCount: 1) == permitByte,
                   request.parent == getppid() else { return 2 }
@@ -468,8 +481,13 @@ enum FinderWorker {
                 }
                 response = .snapshot(snapshot)
             case let .write(write):
+                let deadline = ProcessInfo.processInfo.systemUptime + 15
+                let pendingURL = FileArrangementExecutor.defaultUndoURL.deletingLastPathComponent()
+                    .appendingPathComponent("file-organization-pending.json")
+                let journalVersion = try ManagedStateFile.ownedVersion(at: pendingURL)
                 try write.validate()
-                guard getppid() == parent else { return 2 }
+                guard try ManagedStateFile.ownedVersion(at: pendingURL) == journalVersion,
+                      getppid() == parent else { return 2 }
                 var errorInfo: NSDictionary?
                 guard let descriptor = script?.executeAndReturnError(&errorInfo), errorInfo == nil else {
                     throw scriptError(errorInfo, fallback: "Finder coordinate write failed.")
@@ -477,15 +495,13 @@ enum FinderWorker {
                 guard getppid() == parent else { return 2 }
                 // The first script verifies every source without writing.
                 _ = try FileArrangementExecutor.decode(descriptor)
-                let deadline = ProcessInfo.processInfo.systemUptime + 15
-                var positions: [FinderDesktopEntry] = []
-                for item in write.items {
+                for item in write.items where item.originalPosition != item.targetPosition {
                     guard getppid() == parent, ProcessInfo.processInfo.systemUptime < deadline else {
                         throw FileOrganizationError.invalidUndoSnapshot
                     }
                     guard let url = write.expectedURLs[item.name],
                           let single = NSAppleScript(source: FileArrangementExecutor.appleScript(items: [item],
-                              expectedURLs: [item.name: url], metrics: write.metrics, settle: false)) else {
+                              expectedURLs: [item.name: url], metrics: write.metrics, settle: false, verifyCoordinates: false)) else {
                         throw FileOrganizationError.invalidUndoSnapshot
                     }
                     var singleError: NSDictionary?
@@ -494,17 +510,29 @@ enum FinderWorker {
                     }
                     // Bind the actual object immediately before dispatch, not
                     // just before the entire multi-item script.
-                    try write.validateItem(item)
+                    try write.validateItem(item, journalVersion: journalVersion)
                     guard getppid() == parent, ProcessInfo.processInfo.systemUptime < deadline,
                           let result = single.executeAndReturnError(&singleError), singleError == nil else {
                         throw scriptError(singleError, fallback: "Finder item operation failed.")
                     }
-                    try write.validateItem(item)
-                    positions.append(contentsOf: try FileArrangementExecutor.decode(result))
+                    try write.validateItem(item, journalVersion: journalVersion)
+                    guard try FileArrangementExecutor.decode(result).isEmpty else {
+                        throw FileOrganizationError.malformedFinderResult
+                    }
                 }
                 Thread.sleep(forTimeInterval: 0.8)
+                var finalError: NSDictionary?
+                guard getppid() == parent, ProcessInfo.processInfo.systemUptime < deadline,
+                      try ManagedStateFile.ownedVersion(at: pendingURL) == journalVersion,
+                      let final = finalScript?.executeAndReturnError(&finalError), finalError == nil else {
+                    throw scriptError(finalError, fallback: "Finder endpoint verification failed.")
+                }
                 try write.validate()
-                response = .positions(positions)
+                guard try ManagedStateFile.ownedVersion(at: pendingURL) == journalVersion,
+                      ProcessInfo.processInfo.systemUptime <= deadline else {
+                    throw FileOrganizationError.invalidUndoSnapshot
+                }
+                response = .positions(try FileArrangementExecutor.decode(final))
             }
         } catch let FileOrganizationError.finder(message, number) {
             response = .failed(message: message, number: number)

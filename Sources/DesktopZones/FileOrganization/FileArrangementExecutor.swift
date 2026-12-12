@@ -951,7 +951,8 @@ final class FileArrangementExecutor {
     }
 
     static func appleScript(items: [FileArrangementUndoItem], expectedURLs: [String: String] = [:],
-                            metrics: FinderIconMetrics? = nil, writeCoordinates: Bool = true, settle: Bool = true) -> String {
+                            metrics: FinderIconMetrics? = nil, writeCoordinates: Bool = true, settle: Bool = true,
+                            verifyCoordinates: Bool = true) -> String {
         let viewCheck: String
         if let metrics {
             viewCheck = """
@@ -992,7 +993,7 @@ final class FileArrangementExecutor {
             set desktop position of item \(quote($0.name)) of desktop to {\($0.targetPosition[0]), \($0.targetPosition[1])}
             """
         }.joined(separator: "\n        ")
-        let checks = items.map {
+        let checks = items.filter { _ in verifyCoordinates }.map {
             """
             if ((current date) - operationStarted) > 15 then error "Finder verification time budget exceeded." number 7210
             \(checkURL($0))

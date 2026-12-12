@@ -535,6 +535,23 @@ final class OverlayCoordinator {
         var currentIDs: Set<String> = []
         var collapsedIDs: Set<String> = []
         var dropIDs: Set<String> = []
+        // Compute the exact strip set before allocating any new ones, so
+        // stale strips never consume the next configuration's slots.
+        var plannedDrops: [String: [String: CGRect]] = [:]
+        if renderLocked && lockedDropTargets {
+            var remaining = 64
+            for id in displays.keys.sorted() {
+                guard let state = displays[id] else { continue }
+                let rects = ZoneLayout.lockedDropRects(zones: store.zones(on: id),
+                    viewport: state.frame.size, limit: remaining)
+                plannedDrops[id] = rects
+                remaining -= rects.count
+            }
+        }
+        let admittedDrops = Set(plannedDrops.values.flatMap { $0.keys })
+        for id in Array(dropWindows.keys) where !admittedDrops.contains(id) {
+            if let old = dropWindows.removeValue(forKey: id) { old.orderOut(nil); old.close() }
+        }
         scheduleCropRender()
         var collapseBudget = 16_000_000
         for id in displays.keys.sorted() {
@@ -580,8 +597,7 @@ final class OverlayCoordinator {
                 }
                 renderLockedWindows(zones: expanded, frame: state.frame, wallpaperImages: images)
                 if lockedDropTargets {
-                    let rects = ZoneLayout.lockedDropRects(zones: zones, viewport: state.frame.size,
-                        limit: 64 - dropIDs.count)
+                    let rects = plannedDrops[id] ?? [:]
                     for zone in expanded {
                         guard let header = rects[zone.id] else { continue }
                         dropIDs.insert(zone.id)

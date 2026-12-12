@@ -1635,17 +1635,23 @@ enum DesktopZonesSelfTest {
                 FinderDesktopEntry(name: name, position: points[name]!, finderURL: "file:///fixture/Desktop/" + name)
             }
             var fail = true
+            var replaceSecond = false
+            var liveIDs = ids
             var writes = 0
             let access = FinderTransactionAccess(read: {
                 FileMembershipSnapshot(finderItemCount: 2, memberships: [],
                     outsideItems: names.map(entry), failures: [], iconMetrics: .baseline)
             }, identify: { name in
-                guard let id = ids[name] else { throw PersistentMembershipError.unavailable(name) }
+                guard let id = liveIDs[name] else { throw PersistentMembershipError.unavailable(name) }
                 return id
             }, runningPID: { 1234 }, simulatedWrite: { item in
                 writes += 1
                 if fail && writes == 2 { throw FileOrganizationError.malformedFinderResult }
                 points[item.name] = item.targetPosition
+                if replaceSecond && item.name == names[0] {
+                    liveIDs[names[1]] = DesktopFileIdentity(volume: "fixture", inode: 999,
+                        created: Date(timeIntervalSince1970: 2))
+                }
                 return entry(item.name)
             })
             let executor = FileArrangementExecutor(undoURL: url, access: access)
@@ -1677,6 +1683,26 @@ enum DesktopZonesSelfTest {
             _ = try await executor.recoverPending(expected: journal)
             require(points == original && writes == 3 && !executor.hasPendingRecovery && !executor.canUndo,
                 "recovery writes only unrestored coordinate and retires journal")
+
+            writes = 0
+            replaceSecond = true
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids)
+                require(false, "replacement between writes must not be moved")
+            } catch FileOrganizationError.recoveryRequired {}
+            require(writes == 1 && points[names[1]] == original[names[1]] && executor.hasPendingRecovery,
+                "second identity is checked before dispatch")
+            let replacementJournal = try executor.pendingBaseline()
+            do {
+                _ = try await executor.recoverPending(expected: replacementJournal)
+                require(false, "recovery must refuse replaced item")
+            } catch PersistentMembershipError.conflict {}
+            require(writes == 1 && executor.hasPendingRecovery, "conflict preserves recovery record")
+            liveIDs = ids
+            replaceSecond = false
+            _ = try await executor.recoverPending(expected: replacementJournal)
+            require(points == original && writes == 2 && !executor.hasPendingRecovery,
+                "original identities permit recovery retry")
         }
     }
 
@@ -2870,7 +2896,7 @@ enum DesktopZonesSelfTest {
             ("read-only arrangement preflight", FileArrangementExecutor.appleScript(
                 items: [item], expectedURLs: urls, metrics: .baseline, writeCoordinates: false)),
             ("single-item dispatch", FileArrangementExecutor.appleScript(
-                items: [item], expectedURLs: urls, metrics: .baseline, settle: false))
+                items: [item], expectedURLs: urls, metrics: .baseline, settle: false, verifyCoordinates: false))
         ]
         require(!scripts[5].1.contains("set desktop position of item"), "preflight cannot write coordinates")
         var failures = 0
