@@ -351,3 +351,7 @@ Build 36 CI [48916042371](https://github.com/lgg/DesktopZones/actions/runs/48916
 ## Build 38 targeted post-CI corrections
 
 Build 37 passed both macOS 15 architectures in [CI 48917735493](https://github.com/lgg/DesktopZones/actions/runs/48917735493) at `77bf1be001741145b87e60922725d06c0ce04a01`: 16 Python tests on ARM64, Swift self-tests on both, line/function/region coverage 45.68% / 51.53% / 46.26%, ZIP/DMG/signature validation and two unexpired artifact sets at verification. Build 38 corrects Q15–Q17; new exact-SHA hosted verification and native acceptance remain pending. No CI or publication requested in this change.
+
+## CI action runtime maintenance
+
+The owner requested removal of obsolete Node.js action runtimes. Both workflows now pin [actions/checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1) and the macOS matrix pins [actions/upload-artifact v7.0.2](https://github.com/actions/upload-artifact/releases/tag/v7.0.2). Both exact action manifests declare `node24`; no application code, test, permissions, workflow trigger, artifact contract or build number changes. Build 44 run 48926171265 was already in progress at the preceding SHA and was not interrupted or duplicated. Its results cannot attest the new workflow revision; verify the new revision separately when authorized, with no release publication.

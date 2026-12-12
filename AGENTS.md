@@ -63,3 +63,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 43 supersedes Build 42 after targeted Q26 regression review. The static audit remains closed. Run the exact-SHA hosted verification only with explicit authorization; do not restart generic audits.
 
 - Build 44 supersedes Build 43 after CI 48925431474 reported the same Swift closure lifetime error on both architectures. Keep strict Swift checks and all assertions. The owner authorized verification and confirmed-error correction; run the corrected SHA without publication.
+
+- CI action maintenance: use official stable SHA-pinned Node.js 24 actions (checkout v7.0.1 and upload-artifact v7.0.2). Inspect each action's runtime and compatibility when updating; do not globally force a runtime or weaken permissions to hide deprecation warnings. A workflow-only change does not bump the app build number or invalidate an already running job, but must not be represented as exact-SHA verified until tested. No publication.
