@@ -4,7 +4,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Execution policy
 - On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
-- Build 24 passed both hosted architectures in [run 48856306867](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 27 consolidates the independent audits; the owner requested code-only consolidation without intermediate CI. Final hosted verification of build 27 requires a separate explicit dispatch. Keep native acceptance and preview promotion separate.
+- Build 24 passed both hosted architectures in [run 48856306867](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 28 consolidates the nine remaining control-audit findings; the owner requested code-only consolidation without intermediate CI. Final hosted verification of build 28 requires a separate explicit dispatch; if exact-SHA verified packages exist, reuse their original run. Keep native acceptance and preview promotion separate.
 - Hosted CI compiles and runs self-tests and verifies packaged bundles; real Finder/AX behavior still requires separate native acceptance.
 - Preserve upstream attribution.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
@@ -30,11 +30,12 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
 - [ ] Static audit of every changed path, migration, error handling, memory/lifecycle and race conditions.
 
-## Final gate (build 27 CI deferred; native acceptance pending)
+## Final gate (build 28 CI deferred; native acceptance pending)
 - [x] Build 24: successful hosted CI, both architectures, ZIP/DMG artifacts and checksums; historical verified revision only.
 - [x] Implement separate promotion workflow and offline regression fixtures (six local Python tests passed).
 - [x] Implement A01–A11 and regression fixtures; thirteen offline Python tests passed. See [ledger](docs/audit-ledger-build27.md).
-- [ ] Verify build 27 on both hosted architectures, including Swift regressions, native exclusive rename and shell syntax.
+- [x] Implement the nine follow-ups A02, A11–A18, including negative regression sources. Fourteen applicable offline Python tests passed on exact blobs. See [build 28 ledger](docs/audit-ledger-build28.md).
+- [ ] Verify build 28 on both hosted architectures, including Swift regressions, journal flush and partial-coordinate fixtures, native exclusive rename and shell syntax.
 - [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.

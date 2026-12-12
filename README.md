@@ -55,7 +55,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 27 consolidates A01–A11 and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 28 consolidates the nine remaining findings from the build 27 control audits and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
 ### Hosted CI
 
@@ -128,8 +128,10 @@ DesktopZones is a development fork of [Desktop Zones Native](https://github.com/
 - [Upstream release notes](RELEASE_NOTES.md) — historical releases, not fork releases.
 - [Development documentation](docs/current-status.md) — implementation status and validation evidence.
 
-## Build 27 reliability and resource limits
+## Build 28 reliability and resource limits
 
-See [the consolidated audit ledger](docs/audit-ledger-build27.md). Locked presentation estimates a maximum of 128 million backing pixels and 256 buffered windows, including editor surfaces, padding and reserved drop strips. If exceeded, locked panels and their Finder organization commands are unavailable; the menu warns and editing remains available. The saved layout is not changed. The estimate is not a measured total memory limit.
+See [the control-audit ledger](docs/audit-ledger-build28.md) and [the previous ledger](docs/audit-ledger-build27.md). Admission checks editor surfaces before creation and locked surfaces before rendering, with 128 million backing pixels and 256 owned windows, including padding and reserved drop strips. Old topology and obsolete zone/strip surfaces are retired before replacement. If locked presentation exceeds the estimate, the saved layout remains editable provided the editors themselves fit. No actual WindowServer/RSS limit is asserted.
 
-The local installer requires Python 3 for exclusive, identity-checked bundle moves. On failure it restores the prior bundle when safe, verifies its signature and preserves uncertain or failed staging paths for review.
+Both local bundle build and installation require Python 3 for exclusive, identity-checked moves and rollback. Failed or uncertain staging paths and prior bundles are retained for review; a successful repeat build may leave a previous bundle in its staging directory. Review before deleting. Export confirms the captured destination version separately before replacing an existing file.
+
+Finder writes require successful journal/file/directory flushes, and recheck each object's identity just before individual dispatch. The bounded worker verifies all endpoints after settling. These are source corrections, not proof of atomic Finder writes, power-loss survival, or native throughput. A successful main run with verified unexpired packages for the exact SHA is reused rather than rerun; promotion uses the original run ID.

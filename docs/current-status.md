@@ -1,6 +1,6 @@
 # Current fork status — development preview
 
-> **Current gate:** 0.7.3 build 24 passed both hosted macOS architectures on exact commit `15ef84e51b5428b5606e423198f56ebf6069ad83` ([run 48856306867, attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867)); line/function/region coverage 43.67% / 50.26% / 43.88%. Build 27 consolidates A01–A11; thirteen offline Python tests passed (six promotion, seven installer), with one Darwin-specific test and all new Swift tests pending. No new release or intermediate CI; native acceptance and upstream permission remain open.
+> **Current gate:** 0.7.3 build 24 passed both hosted macOS architectures on exact commit `15ef84e51b5428b5606e423198f56ebf6069ad83` ([run 48856306867, attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867)); line/function/region coverage 43.67% / 50.26% / 43.88%. Build 28 implements the remaining nine control-audit findings A02, A11–A18; fourteen offline Python tests passed (seven promotion/reuse, seven rollback), with one Darwin-specific test and all new Swift tests pending. [Build 28 ledger](audit-ledger-build28.md). No new release or intermediate CI; native acceptance and upstream permission remain open.
 
 ## 2026-12-11 hosted CI follow-up
 
@@ -299,3 +299,7 @@ Historical static checkpoint: 12 completed component reviews, passes 11–12 con
 ## Build 27 consolidated audit
 
 All eleven findings have source corrections and [tracked regression gates](audit-ledger-build27.md). The last successful hosted run is build 24 only. Native acceptance, latency measurements, live promotion and upstream authorization remain open.
+
+## Build 28 control-audit corrections
+
+Exact-SHA reuse admission, bounded owned-window transitions, shared bundle rollback, archive and registration identity, explicit export baseline, durable journal and committed-endpoint flushing, partial-write and failure-injection fixtures, and per-item Finder identity checks are implemented. The new bounded per-item scripts may reduce maximum throughput; actual macOS timings, APFS flush behavior, interruption recovery and WindowServer memory remain acceptance gates. No hosted CI or release was started. Do not interpret historical build 24 coverage as current.

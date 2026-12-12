@@ -34,3 +34,7 @@ The promotion verifier now requires a non-duplicated complete job listing, artif
 ## Build 27 CI policy
 
 The main `push` trigger is removed, eliminating automatic duplicate builds after PR integration. PR checks remain; `workflow_dispatch` on main verifies and packages the intended exact revision after owner approval. Do not dispatch again if that exact main revision already has a successful unexpired package run. An already checked PR is not automatically equivalent to a main run: distinct SHA, runner environment and provenance may require verification. Cross-SHA PR artifact reuse is not implemented. Promotion still validates historical successful push runs and newly authorized main dispatch runs without rebuilding.
+
+## Build 28 exact-SHA reuse
+
+The Ubuntu admission job consults the existing promotion verifier for each completed successful main run on the exact SHA and accepts only two verified architecture jobs and available artifacts with origin/digest metadata. It excludes the current run, skipped-matrix reuse runs, expired artifacts, PRs and other SHAs. If accepted, the existing run ID is in the step summary and the macOS matrix is skipped; use that original run ID for promotion. If no eligible result exists, run the usual matrix. API failures fail the admission job rather than automatically consuming macOS runner capacity. Offline test covers mixed candidate evidence; live GitHub dispatch remains untested. No new CI was triggered.
