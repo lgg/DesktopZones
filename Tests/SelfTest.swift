@@ -1012,11 +1012,11 @@ enum DesktopZonesSelfTest {
         try await withTemporaryLayoutAsync { url in
             let groups = PersistentMembershipStore(url: url, desktop: nil)
             let baseline = try await groups.captureBaselineAsync()
-            require(baseline == nil, "missing group state baseline")
+            require(baseline.bytes == nil, "missing group state baseline")
             let existing = try JSONEncoder().encode(saved)
             try existing.write(to: url)
             let current = try await groups.captureBaselineAsync()
-            require(current == existing, "background membership read captures exact existing bytes")
+            require(current.bytes == existing, "background membership read captures exact existing bytes")
             do {
                 _ = try await groups.capture(FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: []), expectedBaseline: baseline)
                 require(false, "stale capture baseline rejected")
@@ -1657,6 +1657,36 @@ enum DesktopZonesSelfTest {
             require(!executor.hasPendingRecovery && executor.canUndo, "successful group-only transaction exposes Undo")
             let committed = try ManagedStateFile.read(groupsURL)
             require(committed == bytes, "group-only transaction commits exact bytes")
+            let staleUndoConfirmation = try executor.captureConfirmation(recovery: false)
+            guard let undoBytes = staleUndoConfirmation.undo.bytes else { throw FileOrganizationError.noUndoSnapshot }
+            let independentUndo = undoURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            try ManagedStateFile.createExclusive(undoBytes, at: independentUndo)
+            try FileManager.default.removeItem(at: undoURL)
+            try FileManager.default.moveItem(at: independentUndo, to: undoURL)
+            let independentUndoVersion = try ManagedStateFile.ownedVersion(at: undoURL)
+            do {
+                _ = try await executor.undo(expected: undoBytes, confirmation: staleUndoConfirmation)
+                require(false, "stale Undo confirmation must be refused")
+            } catch {}
+            let currentUndoVersion = try ManagedStateFile.ownedVersion(at: undoURL)
+            let currentGroups = try ManagedStateFile.read(groupsURL)
+            require(currentUndoVersion == independentUndoVersion && currentGroups == committed &&
+                !executor.hasPendingRecovery, "stale Undo confirmation preserves both endpoints")
+            let groupConfirmation = try executor.captureConfirmation(recovery: false)
+            guard let groupBytes = groupConfirmation.groups?.bytes else { throw PersistentMembershipError.invalidDocument }
+            let independentGroup = groupsURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            try ManagedStateFile.createExclusive(groupBytes, at: independentGroup)
+            try FileManager.default.removeItem(at: groupsURL)
+            try FileManager.default.moveItem(at: independentGroup, to: groupsURL)
+            let independentGroupVersion = try ManagedStateFile.ownedVersion(at: groupsURL)
+            do {
+                _ = try await executor.undo(expected: undoBytes, confirmation: groupConfirmation)
+                require(false, "same-byte group substitution must revoke combined Undo consent")
+            } catch {}
+            let preservedGroupVersion = try ManagedStateFile.ownedVersion(at: groupsURL)
+            let preservedUndoVersion = try ManagedStateFile.ownedVersion(at: undoURL)
+            require(preservedGroupVersion == independentGroupVersion && preservedUndoVersion == independentUndoVersion &&
+                !executor.hasPendingRecovery, "stale group confirmation preserves both active endpoints")
             _ = try await executor.undo()
             let restored = try ManagedStateFile.read(groupsURL)
             require(restored == nil && !executor.hasPendingRecovery && !executor.canUndo,
@@ -1762,6 +1792,28 @@ enum DesktopZonesSelfTest {
                 "post-publication group replacement leaves active journal and exact independent endpoint")
             let journalBeforeSwap = try lateExecutor.pendingBaseline()
             let committedBeforeSwap = try lateExecutor.undoStateForArchive()
+            let staleConfirmation = try lateExecutor.captureConfirmation(recovery: true)
+            let staleReplacement = pendingURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            try ManagedStateFile.createExclusive(journalBeforeSwap, at: staleReplacement)
+            try FileManager.default.removeItem(at: pendingURL)
+            try FileManager.default.moveItem(at: staleReplacement, to: pendingURL)
+            let staleVersion = try ManagedStateFile.ownedVersion(at: pendingURL)
+            var admitted = false
+            do {
+                _ = try await lateExecutor.recoverPending(expected: journalBeforeSwap, expectedUndo: committedBeforeSwap,
+                    confirmation: staleConfirmation) { admitted = true }
+                require(false, "same-byte journal substitution before recovery admission must be refused")
+            } catch {}
+            let preservedStaleVersion = try ManagedStateFile.ownedVersion(at: pendingURL)
+            require(!admitted && preservedStaleVersion == staleVersion && lateExecutor.hasPendingRecovery,
+                "stale recovery confirmation refuses before mutation")
+            do {
+                try lateExecutor.archiveUnrecoverablePending(expected: journalBeforeSwap, expectedUndo: committedBeforeSwap,
+                    confirmation: staleConfirmation)
+                require(false, "stale archive confirmation must not retire independent journal")
+            } catch {}
+            let afterArchive = try ManagedStateFile.ownedVersion(at: pendingURL)
+            require(afterArchive == staleVersion && lateExecutor.hasPendingRecovery, "stale archive preserves independent journal")
             var swappedJournalVersion: ManagedStateFile.OwnedFileVersion?
             do {
                 _ = try await lateExecutor.recoverPending(expected: journalBeforeSwap, expectedUndo: committedBeforeSwap) {
@@ -2869,9 +2921,10 @@ enum DesktopZonesSelfTest {
             let snapshot = FileMembershipSnapshot(finderItemCount: 1,
                 memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: zone), items: [entry])],
                 outsideItems: [], failures: [], iconMetrics: .baseline)
+            let emptyBaseline = try store.captureBaseline()
             var validationCalls = 0
             do {
-                _ = try await store.capture(snapshot, expectedBaseline: nil) {
+                _ = try await store.capture(snapshot, expectedBaseline: emptyBaseline) {
                     validationCalls += 1
                     if validationCalls == 2 { throw CancellationError() }
                 }
@@ -2879,7 +2932,7 @@ enum DesktopZonesSelfTest {
             } catch is CancellationError {}
             let absent = try ManagedStateFile.read(url)
             require(validationCalls == 2 && absent == nil, "final guard cancels staged publication without a new group file")
-            let count = try await store.capture(snapshot, expectedBaseline: nil)
+            let count = try await store.capture(snapshot, expectedBaseline: emptyBaseline)
             require(count == 1, "same group capture succeeds without cancellation")
             let baseline = try store.captureBaseline()
             let moved = FileMembershipSnapshot(finderItemCount: 1,
@@ -2895,7 +2948,41 @@ enum DesktopZonesSelfTest {
                 require(false, "late cancellation cannot replace prior groups")
             } catch is CancellationError {}
             let preserved = try ManagedStateFile.read(url)
-            require(replacementChecks == 2 && preserved == baseline, "late cancellation preserves prior group bytes")
+            require(replacementChecks == 2 && preserved == baseline.bytes, "late cancellation preserves prior group bytes")
+            guard let source = baseline.bytes else { throw PersistentMembershipError.invalidDocument }
+            let originalVersion = try ManagedStateFile.ownedVersion(at: url)
+            func substitute() throws -> ManagedStateFile.OwnedFileVersion {
+                let independent = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                try ManagedStateFile.createExclusive(source, at: independent)
+                try FileManager.default.removeItem(at: url)
+                try FileManager.default.moveItem(at: independent, to: url)
+                return try ManagedStateFile.ownedVersion(at: url)
+            }
+            let independentVersion = try substitute()
+            require(independentVersion != originalVersion, "independent membership identity differs")
+            do {
+                _ = try await store.capture(snapshot, expectedBaseline: baseline)
+                require(false, "stale no-op group confirmation must be refused")
+            } catch {}
+            let fresh = try await store.captureBaselineAsync()
+            var lateVersion: ManagedStateFile.OwnedFileVersion?
+            var checks = 0
+            do {
+                _ = try await store.capture(moved, expectedBaseline: fresh) {
+                    checks += 1
+                    if checks == 2 { lateVersion = try substitute() }
+                }
+                require(false, "late same-byte membership replacement must block publication")
+            } catch {}
+            let lateBytes = try ManagedStateFile.read(url)
+            let liveVersion = try ManagedStateFile.ownedVersion(at: url)
+            require(checks == 2 && lateVersion == liveVersion && liveVersion != independentVersion &&
+                lateBytes == source, "standalone group publication preserves independent same-byte replacement")
+            let other = PersistentMembershipStore(url: url.deletingLastPathComponent().appendingPathComponent("other-groups"), desktop: desktop)
+            do {
+                try other.requireBaseline(emptyBaseline)
+                require(false, "absent membership confirmation is bound to the original path")
+            } catch {}
         }
     }
 

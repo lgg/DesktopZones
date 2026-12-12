@@ -82,28 +82,15 @@ final class LayoutProfileStore {
     }
 
     private nonisolated static func capture(at destination: URL) throws -> Baseline {
-        let identity = ManagedStateFile.existsOrUncertain(destination)
-            ? try ManagedStateFile.ownedVersion(at: destination) : nil
-        let bytes = try ManagedStateFile.read(destination)
-        let baseline = Baseline(bytes: bytes, catalog: try decodeCatalog(bytes),
-            destination: destination, identity: identity)
-        try requireCurrent(baseline)
-        return baseline
+        let endpoint = try ManagedStateFile.captureEndpoint(at: destination)
+        return Baseline(bytes: endpoint.bytes, catalog: try decodeCatalog(endpoint.bytes),
+            destination: endpoint.destination, identity: endpoint.version)
     }
 
     private nonisolated static func requireCurrent(_ baseline: Baseline) throws {
-        if let identity = baseline.identity, let bytes = baseline.bytes {
-            do {
-                try ManagedStateFile.requireOwnedVersion(identity, at: baseline.destination, bytes: bytes)
-            } catch {
-                throw LayoutProfileError.invalid
-            }
-        } else {
-            guard baseline.identity == nil, baseline.bytes == nil,
-                  !ManagedStateFile.existsOrUncertain(baseline.destination) else {
-                throw LayoutProfileError.invalid
-            }
-        }
+        do {
+            try ManagedStateFile.requireEndpointVersion(baseline.identity, at: baseline.destination, bytes: baseline.bytes)
+        } catch { throw LayoutProfileError.invalid }
     }
 
     private var isReadingBaseline = false

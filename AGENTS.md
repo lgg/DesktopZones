@@ -41,3 +41,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 32 supersedes Build 31 for exact-SHA final verification. Q05–Q06 source corrections are integrated; run new layout identity regression sources with explicitly authorized verification.
 
 - Build 33 supersedes Build 32 for final verification. Q07–Q09 transaction identity corrections are integrated at source level; run all regression sources with explicitly authorized CI.
+
+- Build 34 supersedes Build 33 for final verification. Q10–Q11 source corrections are integrated; run all regression sources with explicitly authorized CI.

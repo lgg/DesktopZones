@@ -202,6 +202,33 @@ enum ManagedStateFile {
         return version
     }
 
+    struct EndpointSnapshot: Sendable {
+        let destination: URL
+        let bytes: Data?
+        let version: OwnedFileVersion?
+
+        func requireCurrent(at url: URL) throws {
+            guard destination == url.standardizedFileURL else { throw CocoaError(.fileWriteUnknown) }
+            try ManagedStateFile.requireEndpointVersion(version, at: url, bytes: bytes)
+        }
+    }
+
+    static func captureEndpoint(at url: URL) throws -> EndpointSnapshot {
+        let destination = url.standardizedFileURL
+        let version = existsOrUncertain(destination) ? try ownedVersion(at: destination) : nil
+        let bytes = try read(destination)
+        // read() checks the opened descriptor and its path. Compare the
+        // initial identity once more without reading the full payload again.
+        if let version, bytes != nil {
+            guard try ownedVersion(at: destination) == version else { throw CocoaError(.fileReadUnknown) }
+        } else {
+            guard version == nil, bytes == nil, !existsOrUncertain(destination) else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+        return EndpointSnapshot(destination: destination, bytes: bytes, version: version)
+    }
+
     static func unlinkOwned(_ version: OwnedFileVersion, at url: URL, bytes: Data) throws {
         try requireOwnedVersion(version, at: url, bytes: bytes)
         guard Darwin.unlink(url.path) == 0 else {
@@ -1203,14 +1230,8 @@ final class LayoutStore {
 
     private nonisolated static func requireDiskVersion(at url: URL, bytes: Data?,
                                                        version: ManagedStateFile.OwnedFileVersion?) throws {
-        if let bytes, let version {
-            do { try ManagedStateFile.requireOwnedVersion(version, at: url, bytes: bytes) }
-            catch { throw LayoutError.externalChange }
-        } else {
-            guard bytes == nil, version == nil, !ManagedStateFile.existsOrUncertain(url) else {
-                throw LayoutError.externalChange
-            }
-        }
+        do { try ManagedStateFile.requireEndpointVersion(version, at: url, bytes: bytes) }
+        catch { throw LayoutError.externalChange }
     }
 
     private func verifyDiskBaseline() throws {

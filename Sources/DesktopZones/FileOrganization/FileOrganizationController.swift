@@ -269,8 +269,8 @@ final class FileOrganizationController {
             let observed = try await requireEnabledScanAsync(zones: [])
             let groupBaseline = try await persistentGroups.captureBaselineAsync()
             try ensureCurrent(zones)
-            guard let groupBaseline else { throw PersistentMembershipError.invalidDocument }
-            let document = try PersistentMembershipStore.decodeDocument(groupBaseline)
+            guard let groupBytes = groupBaseline.bytes else { throw PersistentMembershipError.invalidDocument }
+            let document = try PersistentMembershipStore.decodeDocument(groupBytes)
             let observedIdentities = try await PersistentMembershipStore.readLiveIdentities(
                 names: observed.allItems.filter(\.isDirectDesktopItem).map(\.name), strict: false)
             try ensureCurrent(zones)
@@ -321,9 +321,9 @@ final class FileOrganizationController {
         }
     }
 
-    private func rulePlan(zones: [Zone], baseline: Data?) async throws -> (FileArrangementPreview, [String: DesktopFileIdentity]) {
+    private func rulePlan(zones: [Zone], baseline: PersistentMembershipStore.Baseline) async throws -> (FileArrangementPreview, [String: DesktopFileIdentity]) {
         try persistentGroups.requireBaseline(baseline)
-        let document = try baseline.map(PersistentMembershipStore.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
+        let document = try baseline.bytes.map(PersistentMembershipStore.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
         let snapshot = try await requireEnabledScanAsync(zones: zones)
         guard snapshot.isComplete else { throw PersistentMembershipError.invalidDocument }
         let identities = try await PersistentMembershipStore.readLiveIdentities(
@@ -591,8 +591,9 @@ final class FileOrganizationController {
 
     func archiveInterruptedOperation() {
         perform(allowDuringReflow: true, allowPendingRecovery: true) {
-            let expected = try executor.pendingBaseline()
-            let expectedUndo = try executor.undoStateForArchive()
+            let confirmation = try executor.captureConfirmation(recovery: true, includeGroups: false)
+            guard let expected = confirmation.pending.bytes else { throw FileOrganizationError.noUndoSnapshot }
+            let expectedUndo = confirmation.undo.bytes
             let alert = NSAlert()
             alert.messageText = L10n.text("Archive unresolved operation?")
             alert.informativeText = L10n.text("No icon positions will be changed. The pending journal and active Undo will be archived, not deleted. Use only if recovery is impossible or you have manually restored your layout.")
@@ -600,7 +601,7 @@ final class FileOrganizationController {
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try checkOperationContext()
-            try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: expectedUndo)
+            try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: expectedUndo, confirmation: confirmation)
         }
         onStateChanged?()
     }
@@ -608,8 +609,9 @@ final class FileOrganizationController {
     func recoverInterruptedOperation() {
         performAsync(allowDuringReflow: true, allowPendingRecovery: true) { [self] in
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
-            let expected = try executor.pendingBaseline()
-            let expectedUndo = try executor.undoStateForArchive()
+            let confirmation = try executor.captureConfirmation(recovery: true)
+            guard let expected = confirmation.pending.bytes else { throw FileOrganizationError.noUndoSnapshot }
+            let expectedUndo = confirmation.undo.bytes
             let alert = NSAlert()
             alert.messageText = L10n.text("Recover interrupted icon arrangement?")
             alert.informativeText = L10n.text("Restore pre-operation coordinates only for positively identified files still at recorded positions. Missing, moved or obstructed icons block recovery. No files are moved.")
@@ -621,7 +623,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Session or display configuration changed."])
             }
             try checkOperationContext()
-            let result = try await executor.recoverPending(expected: expected, expectedUndo: expectedUndo) {
+            let result = try await executor.recoverPending(expected: expected, expectedUndo: expectedUndo, confirmation: confirmation) {
                 try self.checkOperationContext()
                 guard self.settings.isEnabled, self.canRecover?() == true,
                       self.currentTopology?() == baseline else {
@@ -636,7 +638,8 @@ final class FileOrganizationController {
     func undo() {
         performAsync { [self] in
             guard settings.isEnabled else { throw FileOrganizationError.disabled }
-            let expected = try executor.undoBaseline()
+            let confirmation = try executor.captureConfirmation(recovery: false)
+            guard let expected = confirmation.undo.bytes else { throw FileOrganizationError.noUndoSnapshot }
             let alert = NSAlert()
             alert.messageText = L10n.text("Undo the last Zone arrangement?")
             alert.informativeText = L10n.text("Finder icon coordinates will be restored from the last verified snapshot, along with any recorded group change. Independently changed groups block combined Undo. Files will not be moved or renamed.")
@@ -647,7 +650,7 @@ final class FileOrganizationController {
                 throw PersistentMembershipError.conflict(["Display configuration changed."])
             }
             try checkOperationContext()
-            let result = try await executor.undo(expected: expected) {
+            let result = try await executor.undo(expected: expected, confirmation: confirmation) {
                 try self.checkOperationContext()
                 guard self.settings.isEnabled, self.currentTopology?() == baseline,
                       self.currentZones?() != nil else {

@@ -292,11 +292,49 @@ final class FileArrangementExecutor {
         }
     }
 
+    struct Confirmation {
+        let pending: ManagedStateFile.EndpointSnapshot
+        let undo: ManagedStateFile.EndpointSnapshot
+        let groups: ManagedStateFile.EndpointSnapshot?
+    }
+
+    private var groupsURL: URL {
+        undoURL.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
+    }
+
+    func captureConfirmation(recovery: Bool, includeGroups: Bool = true) throws -> Confirmation {
+        let pending = try ManagedStateFile.captureEndpoint(at: pendingURL)
+        let undo = try ManagedStateFile.captureEndpoint(at: undoURL)
+        let hasGroupChange: Bool
+        if recovery {
+            guard let bytes = pending.bytes else { throw FileOrganizationError.noUndoSnapshot }
+            hasGroupChange = includeGroups &&
+                (try? JSONDecoder().decode(PendingFinderTransaction.self, from: bytes))?.document.groupChange != nil
+        } else {
+            guard pending.bytes == nil, let bytes = undo.bytes else { throw FileOrganizationError.noUndoSnapshot }
+            hasGroupChange = includeGroups &&
+                (try? JSONDecoder().decode(FileArrangementUndoDocument.self, from: bytes))?.groupChange != nil
+        }
+        let groups = hasGroupChange ? try ManagedStateFile.captureEndpoint(at: groupsURL) : nil
+        let confirmation = Confirmation(pending: pending, undo: undo, groups: groups)
+        try requireConfirmation(confirmation)
+        return confirmation
+    }
+
+    private func requireConfirmation(_ confirmation: Confirmation?) throws {
+        guard let confirmation else { return }
+        try confirmation.pending.requireCurrent(at: pendingURL)
+        try confirmation.undo.requireCurrent(at: undoURL)
+        try confirmation.groups?.requireCurrent(at: groupsURL)
+    }
+
     func undoStateForArchive() throws -> Data? { try ManagedStateFile.read(undoURL) }
 
-    func archiveUnrecoverablePending(expected: Data, expectedUndo: Data? = nil) throws {
+    func archiveUnrecoverablePending(expected: Data, expectedUndo: Data? = nil,
+                                     confirmation: Confirmation? = nil) throws {
         try reserveTransaction()
         defer { Self.transactionActive = false }
+        try requireConfirmation(confirmation)
         guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
@@ -317,9 +355,11 @@ final class FileArrangementExecutor {
     }
 
     func recoverPending(expected: Data, expectedUndo: Data? = nil,
+                        confirmation: Confirmation? = nil,
                         validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
         try reserveTransaction()
         defer { Self.transactionActive = false }
+        try requireConfirmation(confirmation)
         guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
@@ -342,6 +382,7 @@ final class FileArrangementExecutor {
             preparedGroup = try await groupStore.prepareTransition(change.reversed, allowAlreadyApplied: true)
         } else { preparedGroup = nil }
         defer { preparedGroup?.discard() }
+        try requireConfirmation(confirmation)
         let quarantineCurrent = transaction.action == "ARRANGE" &&
             expectedUndo.map { !transaction.isActivePredecessor($0) } == true
         let restoredDocument: FileArrangementUndoDocument?
@@ -570,9 +611,10 @@ final class FileArrangementExecutor {
         } catch { throw FileOrganizationError.recoveryRequired(error.localizedDescription) }
     }
 
-    func undo(expected: Data? = nil, validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
+    func undo(expected: Data? = nil, confirmation: Confirmation? = nil, validateContext: @MainActor () throws -> Void = {}) async throws -> FileArrangementExecutionResult {
         try reserveTransaction()
         defer { Self.transactionActive = false }
+        try requireConfirmation(confirmation)
         let baselineBytes = try undoBaseline()
         try requireUndoBytes(baselineBytes)
         if let expected, baselineBytes != expected {
@@ -626,6 +668,8 @@ final class FileArrangementExecutor {
         try checkedTopology(baseline)
         try requireUndoBytes(baselineBytes)
         guard issues.isEmpty else {
+            try requireNoPendingRecovery()
+            try requireConfirmation(confirmation)
             let archive: URL
             do { archive = try quarantineUndoSnapshot(expected: baselineBytes) }
             catch {
@@ -653,6 +697,7 @@ final class FileArrangementExecutor {
         if let change = pending.groupChange { preparedGroup = try await groupStore.prepareTransition(change) }
         else { preparedGroup = nil }
         defer { preparedGroup?.discard() }
+        try requireConfirmation(confirmation)
         try validateContext()
         try checkFinder(finderPID)
         try checkedTopology(baseline)

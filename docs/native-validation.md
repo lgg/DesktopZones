@@ -250,3 +250,7 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 ## Build 33 — transaction identity acceptance (pending)
 
 - Run same-byte group replacement/removal, Undo substitution and committed group substitution during synchronization fixtures. Confirm active journal is retained on mismatch. Re-run prior gates at the exact Build 33 SHA.
+
+## Build 34 — confirmation identity acceptance (pending)
+
+- Run standalone group replacement/no-op, wrong-store absence and stale Undo/recovery/archive confirmation fixtures. Confirm group-aware recovery and Undo modal behavior and measure state I/O latency. Re-run prior gates at the exact Build 34 SHA.
