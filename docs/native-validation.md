@@ -254,3 +254,7 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 ## Build 34 — confirmation identity acceptance (pending)
 
 - Run standalone group replacement/no-op, wrong-store absence and stale Undo/recovery/archive confirmation fixtures. Confirm group-aware recovery and Undo modal behavior and measure state I/O latency. Re-run prior gates at the exact Build 34 SHA.
+
+## Build 35 — initial watcher acceptance (pending)
+
+- Run initial revision/alias/root substitution, cancellation, revocation and failure fixtures and prior repeated-start/cancel regressions. Confirm failed initial admission leaves no active watcher or stamp and explicit restart authorizes the current directory. Re-run prior gates at the exact Build 35 SHA.

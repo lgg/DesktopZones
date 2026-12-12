@@ -45,6 +45,7 @@ enum DesktopZonesSelfTest {
         try await testCancelledWatcherDoesNotReplay()
         try await testRevokedRestartFailure()
         try await testRestartReadEndpointChanges()
+        try await testInitialReadEndpointChanges()
         try testRoutineBackupRotation()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
@@ -2761,6 +2762,66 @@ enum DesktopZonesSelfTest {
             require(retargeted && !invalid && !watcher.running,
                 "alias retargeted after read invalidates watcher")
             require(!watcher.matches(renewed), "retargeting revokes prior authorization")
+        }
+    }
+
+    @MainActor
+    private static func testInitialReadEndpointChanges() async throws {
+        for mode in ["revision", "alias", "root", "cancel", "revoke", "failure"] {
+            try await withTemporaryLayoutAsync { url in
+                let parent = url.deletingLastPathComponent()
+                let first = parent.appendingPathComponent("first", isDirectory: true)
+                let second = parent.appendingPathComponent("second", isDirectory: true)
+                let alias = parent.appendingPathComponent("Desktop")
+                try FileManager.default.createDirectory(at: first, withIntermediateDirectories: false)
+                try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
+                try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: first)
+                let watcher = DesktopDirectoryWatcher()
+                defer { watcher.stop() }
+                var injected = false
+                var deliveries = 0
+                watcher.onChange = { deliveries += 1 }
+                watcher.canSchedule = { true }
+                let task = Task { @MainActor in
+                    await watcher.start(url: alias, onInitialRead: {
+                        // This callback runs after the background read, before
+                        // publishing the first baseline. No stale stamp exists.
+                        require(watcher.stamp == nil && watcher.isStarting, "initial read is not yet authorized")
+                        switch mode {
+                        case "revision":
+                            try Data([1]).write(to: first.appendingPathComponent("new.txt"))
+                        case "alias":
+                            try FileManager.default.removeItem(at: alias)
+                            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: second)
+                        case "root":
+                            let retired = parent.appendingPathComponent("retired", isDirectory: true)
+                            try FileManager.default.moveItem(at: first, to: retired)
+                            try FileManager.default.moveItem(at: second, to: first)
+                        case "cancel":
+                            withUnsafeCurrentTask { $0?.cancel() }
+                        case "revoke":
+                            watcher.cancelPending()
+                        default:
+                            injected = true
+                            throw CocoaError(.fileReadUnknown)
+                        }
+                        injected = true
+                    })
+                }
+                let started = await task.value
+                require(injected && !started && !watcher.running && !watcher.isStarting &&
+                    watcher.stamp == nil, "initial admission refuses " + mode + " without retaining a watch")
+                require(deliveries == 0, "rejected startup does not dispatch automatic organization")
+                let fresh = await watcher.start(url: alias)
+                require(fresh, "explicit fresh startup succeeds after " + mode)
+                guard let stamp = watcher.stamp else {
+                    require(false, "fresh startup supplies a stamp")
+                    return
+                }
+                require(watcher.matches(stamp), "fresh startup authorizes only the live endpoint")
+                let full = await watcher.matchesFull(stamp)
+                require(full, "fresh startup verifies the full live snapshot")
+            }
         }
     }
 

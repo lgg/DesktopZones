@@ -228,8 +228,22 @@ final class DesktopDirectoryWatcher {
         }
     }
 
+    /// A read may have completed before its main-actor continuation runs.
+    /// A changed alias or root cannot be reused; revision drift on the same
+    /// root is distinct so an existing watch can request a fresh observation.
+    private static func readEndpointIsCurrent(_ observed: DesktopDirectoryEntries,
+                                              requested: URL, watched: URL) throws -> Bool {
+        guard requested.resolvingSymlinksInPath().standardizedFileURL == watched else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let current = try DesktopDirectoryEntries.currentVersion(at: watched)
+        guard current.root == observed.root else { throw CocoaError(.fileReadUnknown) }
+        return current == observed.version
+    }
+
     @discardableResult
     func start(url: URL, onStarting: @MainActor () -> Void = {},
+               onInitialRead: @MainActor () throws -> Void = {},
                onRestartRead: @MainActor () throws -> Void = {}) async -> Bool {
         guard url.isFileURL, !isStarting, !preparationRunning else { return false }
         preparationRunning = true
@@ -245,20 +259,10 @@ final class DesktopDirectoryWatcher {
                 let observed = try result.get()
                 guard generation == token, running, authorization == debounceGeneration,
                       !Task.isCancelled else { return false }
-                // Recheck the live endpoint after the asynchronous read and
-                // any intervening main-actor callbacks.
-                guard requested.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
-                    invalidate()
-                    return false
-                }
-                let current = try DesktopDirectoryEntries.currentVersion(at: watchedURL)
-                guard current.root == observed.root else {
-                    invalidate()
-                    return false
-                }
-                guard current == observed.version else {
-                    // Same directory, newer revision: keep the watch alive
-                    // but do not claim a stale read verified it.
+                // An existing watch can reobserve a newer revision; do not
+                // report success while its installed baseline is stale.
+                guard try Self.readEndpointIsCurrent(observed, requested: requested, watched: watchedURL),
+                      self.baseline?.version == observed.version else {
                     observeEntries(token: token)
                     return false
                 }
@@ -306,15 +310,26 @@ final class DesktopDirectoryWatcher {
         let result = await Self.readAsync(requestedURL: requested, watchedURL: prepared.resolved,
             root: prepared.root)
         guard generation == token else { return false }
-        guard debounceGeneration == authorization, !Task.isCancelled,
-              case let .success(current) = result else {
-            stop()
+        do {
+            let current = try result.get()
+            try onInitialRead()
+            guard generation == token else { return false }
+            guard debounceGeneration == authorization, !Task.isCancelled,
+                  try Self.readEndpointIsCurrent(current, requested: requested, watched: prepared.resolved) else {
+                // Initial admission has no previously authorized baseline.
+                // Refuse rather than leave a partially initialized watch.
+                stop()
+                return false
+            }
+            baseline = current
+            isStarting = false
+            scheduleObservation()
+            return true
+        } catch {
+            // A revoked startup must not retire a different generation.
+            if generation == token { stop() }
             return false
         }
-        baseline = current
-        isStarting = false
-        scheduleObservation()
-        return true
     }
 
     private func invalidate() {

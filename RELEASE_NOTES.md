@@ -2,6 +2,10 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 35) — final watcher admission follow-up
+
+- Share initial and repeated watcher endpoint validation; reject stale initial admission and verify fresh startup. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build35.md).
+
 ## 0.7.3 (build 34) — confirmation and membership identity
 
 - Retain exact membership and interactive Undo/recovery/archive confirmation endpoint versions. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build34.md).
