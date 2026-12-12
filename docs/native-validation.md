@@ -264,3 +264,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Run stale and late same-byte journal substitution, synthetic-record refusal and fresh-confirmation retirement regressions. Confirm no system preference write is enabled. Re-run prior gates at the exact Build 36 SHA.
 
 - Run layout import same-byte source substitution before/after staging and verify fresh confirmation of a hard-linked readable source succeeds; destination must remain unchanged on refusal.
+
+- Build 37: verify the full Finder worker regression suite and both architectures after correcting the nonoptional AppleScript return type.

@@ -30,7 +30,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
 - [x] Conclude the static audit cycle at owner direction after the Build 29 targeted follow-up. Historical review counters remain in the [static audit ledger](docs/static-audit-log.md); native verification and future defect-triggered reviews remain separate.
 
-## Final gate (build 36 CI authorized; native acceptance pending)
+## Final gate (build 37 CI authorized; native acceptance pending)
 - [x] Build 24: successful hosted CI, both architectures, ZIP/DMG artifacts and checksums; historical verified revision only.
 - [x] Implement separate promotion workflow and offline regression fixtures (six local Python tests passed).
 - [x] Implement A01–A11 and regression fixtures; thirteen offline Python tests passed. See [ledger](docs/audit-ledger-build27.md).
@@ -44,7 +44,8 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [x] Correct Q10–Q11 and add confirmation regression sources. [Build 34 ledger](docs/code-quality-audit-build34.md).
 - [x] Correct Q12 and add initial watcher admission regression sources. [Build 35 ledger](docs/code-quality-audit-build35.md).
 - [x] Correct Q13–Q14 and add journal/import identity regression sources. [Build 36 ledger](docs/code-quality-audit-build36.md).
-- [ ] Verify build 36 on both hosted architectures, including Swift regressions, journal flush and partial-coordinate fixtures, native exclusive rename and shell syntax.
+- [x] Repair Build 36 CI compilation failure in FinderWorker without relaxing checks.
+- [ ] Verify build 37 on both hosted architectures, including Swift regressions, journal flush and partial-coordinate fixtures, native exclusive rename and shell syntax.
 - [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.

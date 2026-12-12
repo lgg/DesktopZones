@@ -2,6 +2,10 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 37) — Swift compilation repair
+
+- Fix nonoptional AppleScript result handling in the Finder worker; preserve all admission and result checks.
+
 ## 0.7.3 (build 36) — Native Hide and import confirmation
 
 - Retain the confirmed journal and import source file identities; stale same-byte replacements are refused. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build36.md).

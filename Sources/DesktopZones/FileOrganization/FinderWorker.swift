@@ -514,8 +514,11 @@ enum FinderWorker {
                     // Bind the actual object immediately before dispatch, not
                     // just before the entire multi-item script.
                     try write.validateItem(item, journalVersion: journalVersion)
-                    guard getppid() == parent, ProcessInfo.processInfo.systemUptime < deadline,
-                          let result = single.executeAndReturnError(&singleError), singleError == nil else {
+                    guard getppid() == parent, ProcessInfo.processInfo.systemUptime < deadline else {
+                        throw FileOrganizationError.invalidUndoSnapshot
+                    }
+                    let result = single.executeAndReturnError(&singleError)
+                    guard singleError == nil else {
                         throw scriptError(singleError, fallback: "Finder item operation failed.")
                     }
                     try write.validateItem(item, journalVersion: journalVersion)

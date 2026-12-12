@@ -1,3 +1,3 @@
-Build 36 final verification
-Audited source base: 2f68c10720dd3478b97d58ba48fefdded002f0f7
+Build 37 final verification — repair Build 36 CI 48916042371
+Source predecessor: e7a0a1148d0a867eab7b32dad43ab9b39eebe84d
 Scope: both macOS architectures, full tests, coverage and package artifacts; no publication.

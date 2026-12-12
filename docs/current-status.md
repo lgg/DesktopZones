@@ -343,3 +343,7 @@ Offline verification on Linux: `python3 test-install-state.py -v` — 7 passed, 
 ## Build 36 final CI authorization
 
 The owner authorized hosted verification without release publication. The CI-request commit retains the audited Build 36 sources and version from `2f68c10720dd3478b97d58ba48fefdded002f0f7` unchanged. The main workflow runs on a deliberately changed `.github/ci-request` marker or manual dispatch, not ordinary main pushes. Exact verified artifacts remain bound to the actual CI commit; no release promotion is invoked.
+
+## Build 37 CI repair
+
+Build 36 CI [48916042371](https://github.com/lgg/DesktopZones/actions/runs/48916042371) failed on both macOS architectures at Swift 6.1.2 compilation: `NSAppleScript.executeAndReturnError` returns a nonoptional descriptor when called on a nonoptional script. Build 37 separates parent/deadline admission from execution and explicitly checks the error dictionary before the unchanged post-dispatch identity and result validation. No tests or safety checks relaxed. All 16 Python tests passed on ARM64 in the failed Build 36 run; Swift tests, coverage and artifacts were not reached. Build 37 verification is separately requested; no release promotion.
