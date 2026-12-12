@@ -436,10 +436,10 @@ final class PersistentMembershipStore {
             return identity
         }
         let revalidate: @MainActor () async throws -> Void = {
+            try Self.requireCurrentGeometry(snapshot, observed: try await readCurrent())
             guard try await self.captureIdentities(snapshot) == captured else {
                 throw PersistentMembershipError.conflict(["Desktop identities changed during group capture."])
             }
-            try Self.requireCurrentGeometry(snapshot, observed: try await readCurrent())
         }
         if expectedBaseline.bytes != nil, Set(previous.members) == Set(document.members) {
             try await revalidate()
@@ -605,11 +605,11 @@ final class PersistentMembershipStore {
             return
         }
         try await write(document, replacing: baseline.state, backup: false, revalidate: {
+            try Self.requireCurrentGeometry(after, observed: try await readCurrent())
             let verified = try await Self.readIdentities(names: names, desktop: self.desktop, strict: false)
             guard verified == baseline.identities else {
                 throw PersistentMembershipError.conflict(["Desktop identity changed before group publication."])
             }
-            try Self.requireCurrentGeometry(after, observed: try await readCurrent())
         }, validateContext: validateContext)
     }
 
@@ -690,10 +690,10 @@ final class PersistentMembershipStore {
             return
         }
         try await write(document, replacing: baseline, backup: false, revalidate: {
+            try Self.requireCurrentGeometry(snapshot, observed: try await readCurrent())
             guard try await self.captureIdentities(snapshot) == captured else {
                 throw PersistentMembershipError.conflict(["Desktop identities changed during group synchronization."])
             }
-            try Self.requireCurrentGeometry(snapshot, observed: try await readCurrent())
         }, validateContext: {})
     }
 
