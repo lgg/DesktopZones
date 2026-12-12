@@ -339,3 +339,7 @@ Build 36 corrects Q13: the manual Native Hide recovery journal retains its exact
 Q14 (Low): imported layout source snapshots now retain the descriptor-verified file identity and bytes, and reject same-byte source replacement before or during layout staging. The source remains read-only and may be foreign-owned or hard-linked; owned destination rules are unchanged. Stable read comparison reuses the full identity (including birth time). Regression sources cover stale/late replacement and successful fresh hard-linked input.
 
 Offline verification on Linux: `python3 test-install-state.py -v` — 7 passed, 1 Darwin-exclusive rename fixture skipped. Both copied files verified against exact Git blob IDs (`0606dc54b37647b8defba92fb9f1457f35aad043`, `2351a03a14fd500aac73cc333b7dc6d6bd9c2dd7`). This does not execute the new Swift fixtures or prove macOS behavior.
+
+## Build 36 final CI authorization
+
+The owner authorized hosted verification without release publication. The CI-request commit retains the audited Build 36 sources and version from `2f68c10720dd3478b97d58ba48fefdded002f0f7` unchanged. The main workflow runs on a deliberately changed `.github/ci-request` marker or manual dispatch, not ordinary main pushes. Exact verified artifacts remain bound to the actual CI commit; no release promotion is invoked.
