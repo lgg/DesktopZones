@@ -55,7 +55,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 Build 37 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48917735493). Build 43 failed compilation on both architectures in [CI 48925431474](https://github.com/lgg/DesktopZones/actions/runs/48925431474). Build 44 passed [hosted CI on both architectures](https://github.com/lgg/DesktopZones/actions/runs/48926171265) at `8949843`; the later Node.js 24 workflow update remains unverified. Native acceptance on a real Mac remains pending. See [current status](docs/current-status.md), [release notes](RELEASE_NOTES.md) and [available fork releases](https://github.com/lgg/DesktopZones/releases). The upstream 0.7.0 release is not a build of this fork.
+> **Development preview:** 0.7.3 Build 37 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48917735493). Build 43 failed compilation on both architectures in [CI 48925431474](https://github.com/lgg/DesktopZones/actions/runs/48925431474). Build 44 passed [hosted CI on both architectures](https://github.com/lgg/DesktopZones/actions/runs/48926171265) at `8949843` and is now available as [v0.7.3 (Build 44)](https://github.com/lgg/DesktopZones/releases/tag/v0.7.3). Node.js 24 checkout passed the release-promotion job; the next normal build uses the updated upload action. Native acceptance on a real Mac remains pending. See [current status](docs/current-status.md), [release notes](RELEASE_NOTES.md) and [available fork releases](https://github.com/lgg/DesktopZones/releases). The upstream 0.7.0 release is not a build of this fork.
 
 ### Hosted CI
 

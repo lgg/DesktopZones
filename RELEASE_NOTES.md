@@ -5,7 +5,7 @@
 ## 0.7.3 (build 44) — CI compilation correction
 
 - Correct the capture callback lifetime reported by Swift 6.1.2 on both macOS architectures in CI 48925431474. Geometry, identity and cancellation checks and test assertions are unchanged.
-- Corrected Build 44 passed CI 48926171265 on both architectures. Later Node.js 24 workflow maintenance is not covered by that run; no release publication.
+- Corrected Build 44 passed CI 48926171265 on both architectures. The verified [v0.7.3 preview release](https://github.com/lgg/DesktopZones/releases/tag/v0.7.3) was published in [promotion run 48927763610](https://github.com/lgg/DesktopZones/actions/runs/48927763610) on 2026-12-12. Its immutable tag points to `894984380e4be3a8e4bca0d296abb945365dfc13` (Build 44). All six assets were validated and uploaded without a new macOS build. The Node.js 24 checkout ran successfully in promotion; the upgraded upload action will run during the next normally required build. Native acceptance is separate.
 
 ## 0.7.3 (build 43) — Acceptance report regression
 
