@@ -4,7 +4,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Execution policy
 - On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
-- Build 24 passed both hosted architectures in [run 48856306867](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 28 consolidates the nine remaining control-audit findings; the owner requested code-only consolidation without intermediate CI. Build 29 addresses four additional control-audit findings; build 30 adds Q01 profile-catalog identity validation; build 31 addresses Q02–Q04 watcher and window lifecycle/resource findings; build 32 addresses Q05–Q06 layout identity and deferred export admission; build 33 addresses Q07–Q09 transaction endpoint identity; build 34 addresses Q10–Q11 confirmation and membership identity; build 35 closes Q12 watcher admission; build 36 addresses Q13–Q14 native-hide journal retirement and import identity; final hosted verification of build 36 is explicitly authorized via a scoped CI-request push (or manual dispatch); if exact-SHA verified packages exist, reuse their original run. Keep native acceptance and preview promotion separate.
+- Build 37 passed both macOS 15 architectures in [CI 48917735493](https://github.com/lgg/DesktopZones/actions/runs/48917735493) at `77bf1be001741145b87e60922725d06c0ce04a01`: 16 Python tests on ARM64, Swift self-tests on both, line/function/region coverage 45.68% / 51.53% / 46.26%, ZIP/DMG/signature validation and two unexpired artifact sets at verification. Build 38 corrects Q15–Q17; new exact-SHA hosted verification and native acceptance remain pending. No CI or publication requested in this change. Historical audit details: [static audit ledger](docs/static-audit-log.md).
 - Hosted CI compiles and runs self-tests and verifies packaged bundles; real Finder/AX behavior still requires separate native acceptance.
 - Preserve upstream attribution.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
@@ -30,7 +30,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
 - [x] Conclude the static audit cycle at owner direction after the Build 29 targeted follow-up. Historical review counters remain in the [static audit ledger](docs/static-audit-log.md); native verification and future defect-triggered reviews remain separate.
 
-## Final gate (build 37 CI authorized; native acceptance pending)
+## Final gate (build 38 CI deferred; native acceptance pending)
 - [x] Build 24: successful hosted CI, both architectures, ZIP/DMG artifacts and checksums; historical verified revision only.
 - [x] Implement separate promotion workflow and offline regression fixtures (six local Python tests passed).
 - [x] Implement A01–A11 and regression fixtures; thirteen offline Python tests passed. See [ledger](docs/audit-ledger-build27.md).
@@ -45,7 +45,9 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [x] Correct Q12 and add initial watcher admission regression sources. [Build 35 ledger](docs/code-quality-audit-build35.md).
 - [x] Correct Q13–Q14 and add journal/import identity regression sources. [Build 36 ledger](docs/code-quality-audit-build36.md).
 - [x] Repair Build 36 CI compilation failure in FinderWorker without relaxing checks.
-- [ ] Verify build 37 on both hosted architectures, including Swift regressions, journal flush and partial-coordinate fixtures, native exclusive rename and shell syntax.
+- [x] Build 37: both architectures passed full Swift regressions, 16 Python tests, shell syntax and package verification ([CI](https://github.com/lgg/DesktopZones/actions/runs/48917735493)).
+- [x] Correct Q15–Q17; add late same-byte archive substitution regressions and isolate fixture flags. [Build 38 audit](docs/code-quality-audit-build38.md).
+- [ ] Verify exact Build 38 on both hosted architectures; check Swift warnings and new regressions.
 - [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.

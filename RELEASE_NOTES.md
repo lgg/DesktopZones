@@ -2,7 +2,14 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 38) — Archive confirmation and test fixture follow-up
+
+- Retain the admitted recovery journal and Undo identities throughout manual archive, including late context validation; preserve independent replacements. Add deterministic archive substitution and fresh-confirmation fixtures.
+- Isolate mutable failure-injection flags on the main actor and reconcile documentation with the successful Build 37 CI. Build 38 verification is deferred; no new release.
+
 ## 0.7.3 (build 37) — Swift compilation repair
+
+- Both hosted architectures passed [CI 48917735493](https://github.com/lgg/DesktopZones/actions/runs/48917735493) with 45.68% line, 51.53% function and 46.26% region coverage.
 
 - Fix nonoptional AppleScript result handling in the Finder worker; preserve all admission and result checks.
 

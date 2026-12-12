@@ -1276,6 +1276,7 @@ enum DesktopZonesSelfTest {
         try await testImportSourceIdentity()
         try testFinderDescriptorDecoding()
         try await testChangedRecoveryConfirmation()
+        try await testArchiveConfirmationContinuity()
         try await testAsyncGroupTransactionCancellation()
         try await testPartialCoordinateFailure()
         try await testLegacyRemovalUncertainty()
@@ -1610,6 +1611,81 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
+    private static func testArchiveConfirmationContinuity() async throws {
+        for withUndo in [false, true] {
+            for injection in (withUndo ? [1, 2, 3] : [1, 2]) {
+                try await withTemporaryLayoutAsync { undoURL in
+                    let directory = undoURL.deletingLastPathComponent()
+                    let pending = directory.appendingPathComponent("file-organization-pending.json")
+                    let journal = Data("unresolved journal fixture".utf8)
+                    let undo = withUndo ? Data("active Undo fixture".utf8) : nil
+                    try ManagedStateFile.createExclusive(journal, at: pending)
+                    if let undo { try ManagedStateFile.createExclusive(undo, at: undoURL) }
+                    let access = FinderTransactionAccess(read: {
+                        require(false, "archive must not contact Finder")
+                        throw FileOrganizationError.malformedFinderResult
+                    }, identify: { name in
+                        require(false, "archive must not inspect live file identities")
+                        throw PersistentMembershipError.unavailable(name)
+                    }, runningPID: {
+                        require(false, "archive must not inspect Finder PID")
+                        return 1234
+                    })
+                    let executor = FileArrangementExecutor(undoURL: undoURL, access: access)
+                    let confirmation = try executor.captureConfirmation(recovery: true, includeGroups: false)
+                    let originalUndo = try ManagedStateFile.captureEndpoint(at: undoURL)
+                    var calls = 0
+                    var replacementVersion: ManagedStateFile.OwnedFileVersion?
+                    do {
+                        try executor.archiveUnrecoverablePending(expected: journal, expectedUndo: undo,
+                            confirmation: confirmation) {
+                            calls += 1
+                            if calls == injection {
+                                let replacement = directory.appendingPathComponent(UUID().uuidString)
+                                try ManagedStateFile.createExclusive(journal, at: replacement)
+                                try FileManager.default.removeItem(at: pending)
+                                try FileManager.default.moveItem(at: replacement, to: pending)
+                                replacementVersion = try ManagedStateFile.ownedVersion(at: pending)
+                            }
+                        }
+                        require(false, "late same-byte journal replacement must block archive")
+                    } catch {}
+                    let current = try ManagedStateFile.captureEndpoint(at: pending)
+                    let currentUndo = try ManagedStateFile.captureEndpoint(at: undoURL)
+                    let entries = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                    let quarantinedUndo = entries.filter { $0.lastPathComponent.hasPrefix("file-organization-undo.stale-") }
+                    let quarantineBytes = try quarantinedUndo.map { try ManagedStateFile.read($0) }
+                    require(calls == injection && replacementVersion != nil &&
+                        replacementVersion != confirmation.pending.version &&
+                        current.version == replacementVersion && current.bytes == journal &&
+                        executor.hasPendingRecovery &&
+                        !entries.contains(where: { $0.lastPathComponent.hasPrefix("file-organization-pending.abandoned-") }),
+                        "injected substitution preserves independent journal without retiring it")
+                    if injection == 3 {
+                        require(currentUndo.bytes == nil && quarantinedUndo.count == 1 &&
+                            quarantineBytes == [undo],
+                            "late journal conflict preserves already quarantined Undo")
+                    } else {
+                        require(currentUndo == originalUndo && quarantinedUndo.isEmpty,
+                            "early journal conflict preserves confirmed Undo without archive")
+                    }
+                    let fresh = try executor.captureConfirmation(recovery: true, includeGroups: false)
+                    try executor.archiveUnrecoverablePending(expected: journal, expectedUndo: fresh.undo.bytes, confirmation: fresh)
+                    let archived = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                    let journals = archived.filter { $0.lastPathComponent.hasPrefix("file-organization-pending.abandoned-") }
+                    let undos = archived.filter { $0.lastPathComponent.hasPrefix("file-organization-undo.stale-") }
+                    let journalBytes = try journals.map { try ManagedStateFile.read($0) }
+                    let undoBytes = try undos.map { try ManagedStateFile.read($0) }
+                    require(!executor.hasPendingRecovery && !ManagedStateFile.existsOrUncertain(undoURL) &&
+                        journals.count == 1 && journalBytes == [Optional(journal)] &&
+                        undoBytes == (undo.map { [Optional($0)] } ?? []),
+                        "fresh confirmation archives exactly the admitted bytes")
+                }
+            }
+        }
+    }
+
+    @MainActor
     private final class TransactionFixtureState {
         var reads = 0
         var cancelAt: Int? = 1
@@ -1893,6 +1969,13 @@ enum DesktopZonesSelfTest {
     }
 
     @MainActor
+    private final class PartialCoordinateFixtureFlags {
+        var fail = true
+        var replaceSecond = false
+        var replaceWritten = false
+    }
+
+    @MainActor
     private static func testPartialCoordinateFailure() async throws {
         try await withTemporaryLayoutAsync { url in
             let zone = ZoneLayout.defaultZones(in: CGSize(width: 1200, height: 800))[0]
@@ -1910,9 +1993,7 @@ enum DesktopZonesSelfTest {
             func entry(_ name: String) -> FinderDesktopEntry {
                 FinderDesktopEntry(name: name, position: points[name]!, finderURL: "file:///fixture/Desktop/" + name)
             }
-            var fail = true
-            var replaceSecond = false
-            var replaceWritten = false
+            let flags = PartialCoordinateFixtureFlags()
             var liveIDs = ids
             var writes = 0
             let access = FinderTransactionAccess(read: {
@@ -1923,12 +2004,12 @@ enum DesktopZonesSelfTest {
                 return id
             }, runningPID: { 1234 }, simulatedWrite: { item in
                 writes += 1
-                if fail && writes == 2 { throw FileOrganizationError.malformedFinderResult }
+                if flags.fail && writes == 2 { throw FileOrganizationError.malformedFinderResult }
                 points[item.name] = item.targetPosition
-                if replaceWritten {
+                if flags.replaceWritten {
                     liveIDs[item.name] = DesktopFileIdentity(volume: "fixture", inode: 998, created: Date(timeIntervalSince1970: 2))
                 }
-                if replaceSecond && item.name == names[0] {
+                if flags.replaceSecond && item.name == names[0] {
                     liveIDs[names[1]] = DesktopFileIdentity(volume: "fixture", inode: 999,
                         created: Date(timeIntervalSince1970: 2))
                 }
@@ -1959,13 +2040,13 @@ enum DesktopZonesSelfTest {
                 points[names[1]] == original[names[1]] && executor.hasPendingRecovery && !executor.canUndo,
                 "partial failure retains journal and exact coordinate evidence")
             let journal = try executor.pendingBaseline()
-            fail = false
+            flags.fail = false
             _ = try await executor.recoverPending(expected: journal)
             require(points == original && writes == 3 && !executor.hasPendingRecovery && !executor.canUndo,
                 "recovery writes only unrestored coordinate and retires journal")
 
             writes = 0
-            replaceSecond = true
+            flags.replaceSecond = true
             do {
                 _ = try await executor.apply(preview, expectedIdentities: ids)
                 require(false, "replacement between writes must not be moved")
@@ -1979,20 +2060,20 @@ enum DesktopZonesSelfTest {
             } catch PersistentMembershipError.conflict {}
             require(writes == 1 && executor.hasPendingRecovery, "conflict preserves recovery record")
             liveIDs = ids
-            replaceSecond = false
+            flags.replaceSecond = false
             _ = try await executor.recoverPending(expected: replacementJournal)
             require(points == original && writes == 2 && !executor.hasPendingRecovery,
                 "original identities permit recovery retry")
 
             writes = 0
-            replaceWritten = true
+            flags.replaceWritten = true
             do {
                 _ = try await executor.apply(preview, expectedIdentities: ids)
                 require(false, "identity replaced during write must stop immediately")
             } catch FileOrganizationError.recoveryRequired {}
             require(writes == 1 && executor.hasPendingRecovery, "post-write identity check stops batch")
             liveIDs = ids
-            replaceWritten = false
+            flags.replaceWritten = false
             let postWriteJournal = try executor.pendingBaseline()
             _ = try await executor.recoverPending(expected: postWriteJournal)
             require(points == original && !executor.hasPendingRecovery, "post-write conflict is recoverable")

@@ -265,4 +265,4 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 - Run layout import same-byte source substitution before/after staging and verify fresh confirmation of a hard-linked readable source succeeds; destination must remain unchanged on refusal.
 
-- Build 37: verify the full Finder worker regression suite and both architectures after correcting the nonoptional AppleScript return type.
+- Build 37 hosted verification passed on both architectures (run 48917735493). Build 38 adds late same-byte journal substitution regressions; verify both architectures when authorized and exercise manual archive/recovery on a real Mac separately.

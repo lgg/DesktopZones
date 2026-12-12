@@ -1,0 +1,9 @@
+# Build 38 targeted control audit
+
+Base: `77bf1be001741145b87e60922725d06c0ce04a01` (Build 37, v0.7.3). Build 37 passed both macOS 15 architectures in [CI 48917735493](https://github.com/lgg/DesktopZones/actions/runs/48917735493) at `77bf1be001741145b87e60922725d06c0ce04a01`: 16 Python tests on ARM64, Swift self-tests on both, line/function/region coverage 45.68% / 51.53% / 46.26%, ZIP/DMG/signature validation and two unexpired artifact sets at verification. Build 38 corrects Q15–Q17; new exact-SHA hosted verification and native acceptance remain pending. No CI or publication requested in this change.
+
+- Q15 (medium): retain the admitted pending/Undo identities, rather than reacquire the journal token after checking consent. Validate context and journal identity at both Undo and pending archive boundaries; recovery also uses the admitted token. Archive still cannot promise a filesystem compare-and-swap or atomic multi-file retirement against non-cooperating processes. If an external edit occurs after Undo quarantine, preserve its archive and refuse pending retirement; manual reconciliation may be required.
+- Q16 (low): synchronize current README, roadmap, status, release notes, instructions and localized guides; keep historical CI evidence separate.
+- Q17 (low): replace the three mutable captured flags with a main-actor fixture object; no assertion removed or expectation relaxed.
+
+Regression sources: five late same-byte replacement cases (with/without Undo, admission/pre-rename, plus after Undo quarantine), proving injected replacement and preservation of the independent journal, and either the unchanged Undo endpoint or its already created archive. Fresh authorized archive then verifies exact preserved bytes. The existing recovery and partial-write fixtures are retained. Native Swift compilation/tests and warning clearance require separately authorized CI. No intermediate CI or release.

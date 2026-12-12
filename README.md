@@ -55,7 +55,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 29 addresses the four remaining findings from the build 28 control audit (A02, A14, A16, A17) and includes the final A17 test-hardening. Build 30 adds the profile-catalog identity correction; Build 31 adds watcher and window lifecycle/resource corrections. Build 32 strengthens layout identity and deferred export admission. [Build 32 audit](docs/code-quality-audit-build32.md). Build 33 strengthens group/Undo transaction identity and journal retirement. [Build 33 audit](docs/code-quality-audit-build33.md). Build 34 binds interactive confirmations and standalone membership to exact file identity. [Build 34 audit](docs/code-quality-audit-build34.md). Build 35 closes the initial watcher admission gap. [Build 35 audit](docs/code-quality-audit-build35.md). Build 36 binds Native Hide journal retirement and layout imports to the confirmed file identity. [Build 36 audit](docs/code-quality-audit-build36.md). Build 37 fixes the Swift compile failure from [Build 36 CI](https://github.com/lgg/DesktopZones/actions/runs/48916042371). Final CI and native acceptance remain pending. [Build 31 audit](docs/code-quality-audit-build31.md). [Code-quality follow-up](docs/code-quality-audit-build30.md). See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** 0.7.3 Build 37 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48917735493). Current Build 38 contains targeted post-CI journal and test-fixture corrections and awaits separately authorized verification. Native acceptance and distribution authorization remain pending. See [current status](docs/current-status.md), [release notes](RELEASE_NOTES.md) and [available fork releases](https://github.com/lgg/DesktopZones/releases). The upstream 0.7.0 release is not a build of this fork.
 
 ### Hosted CI
 
@@ -67,7 +67,7 @@ To distribute a verified preview, use the separate [Publish verified macOS previ
 
 - macOS 13 or later (declared deployment target; not a verified compatibility matrix).
 - Swift 6.1 or later and Apple Command Line Tools or Xcode for a local build.
-- Hosted builds passed on macOS 15 for both architectures at build 24. Physical-Mac acceptance and compatibility across other macOS versions remain incomplete.
+- Hosted builds passed on macOS 15 for both architectures at Build 37 (current Build 38 is not yet verified). Physical-Mac acceptance and compatibility across other macOS versions remain incomplete.
 
 ### Build from source
 

@@ -44,3 +44,8 @@ The Ubuntu admission job consults the existing promotion verifier for each compl
 A candidate whose job/artifact evidence cannot be retrieved is skipped; a failed global reuse lookup emits no reuse ID and logs the reason. The ordinary full architecture matrix remains the safe fallback. No admission rule was relaxed; live workflow behavior awaits explicit final CI.
 
 Eight offline promotion/reuse Python tests passed on Linux (`python3 scripts/test-promotion.py -v`). Exact Git blob IDs verified: reuse-ci.py `751dc86feb2e2ec6d6d82bc360e6eb6ca6a49765`, test-promotion.py `0631113f2eb2c410d2b759762f448282e7a8a763`, verify-promotion.py `748ba1f325bb3895c3c26aee5879a7959cca76ca`. Installer tests unchanged and not rerun in this pass.
+
+## Build 37 hosted result and Build 38 follow-up
+
+Build 37 passed both macOS 15 architectures in [CI 48917735493](https://github.com/lgg/DesktopZones/actions/runs/48917735493) at `77bf1be001741145b87e60922725d06c0ce04a01`: 16 Python tests on ARM64, Swift self-tests on both, line/function/region coverage 45.68% / 51.53% / 46.26%, ZIP/DMG/signature validation and two unexpired artifact sets at verification. Build 38 corrects Q15–Q17; new exact-SHA hosted verification and native acceptance remain pending. No CI or publication requested in this change.
+The explicitly changed `.github/ci-request` marker also triggers the main workflow; ordinary main pushes do not. Promotion remains separate and uses immutable exact-SHA artifacts. Node 20 action deprecation remains an informational maintenance item; no dependency or workflow changes in Build 38.

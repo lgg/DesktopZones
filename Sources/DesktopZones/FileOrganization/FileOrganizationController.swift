@@ -601,7 +601,9 @@ final class FileOrganizationController {
             alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             try checkOperationContext()
-            try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: expectedUndo, confirmation: confirmation)
+            try executor.archiveUnrecoverablePending(expected: expected, expectedUndo: expectedUndo, confirmation: confirmation) {
+                try self.checkOperationContext()
+            }
         }
         onStateChanged?()
     }

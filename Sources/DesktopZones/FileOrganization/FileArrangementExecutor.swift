@@ -244,7 +244,8 @@ final class FileArrangementExecutor {
 
     private func archivePending(reason: String = "resolved", expected: Data,
                                 committedUndo: Data? = nil, groupChange: PersistentGroupTransition? = nil,
-                                committedGroupVersion: ManagedStateFile.OwnedFileVersion? = nil) throws {
+                                committedGroupVersion: ManagedStateFile.OwnedFileVersion? = nil,
+                                validateContext: @MainActor () throws -> Void = {}) throws {
         func requireCommittedEndpoints() throws {
             try requireUndoBytes(committedUndo)
             if let groupChange {
@@ -286,6 +287,7 @@ final class FileArrangementExecutor {
         } else {
             let archive = pendingURL.deletingLastPathComponent().appendingPathComponent("file-organization-pending.\(reason)-\(UUID().uuidString).json")
             try ManagedStateFile.archive(pendingURL, to: archive, expected: expected) {
+                try validateContext()
                 try self.requireDurableJournal(expected)
                 try requireCommittedEndpoints()
             }
@@ -331,19 +333,36 @@ final class FileArrangementExecutor {
     func undoStateForArchive() throws -> Data? { try ManagedStateFile.read(undoURL) }
 
     func archiveUnrecoverablePending(expected: Data, expectedUndo: Data? = nil,
-                                     confirmation: Confirmation? = nil) throws {
+                                     confirmation: Confirmation? = nil,
+                                     validateContext: @MainActor () throws -> Void = {}) throws {
         try reserveTransaction()
         defer { Self.transactionActive = false }
-        try requireConfirmation(confirmation)
-        guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
+        // Keep the admitted endpoint, including its identity, throughout both
+        // archives. A caller without a modal confirmation admits a fresh one.
+        let admitted = try confirmation ?? captureConfirmation(recovery: true, includeGroups: false)
+        try requireConfirmation(admitted)
+        guard admitted.pending.bytes == expected, let version = admitted.pending.version,
+              admitted.undo.bytes == expectedUndo, admitted.undo.version == activeUndoVersion else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
-        durableJournalVersion = try ManagedStateFile.captureEndpointVersion(at: pendingURL, expected: expected)
+        durableJournalVersion = version
+        try validateContext()
+        try requireConfirmation(admitted)
+        try requireDurableJournal(expected)
         try requireUndoBytes(expectedUndo)
         // Do not trust an active undo after an unresolved coordinate transaction.
-        if let expectedUndo { _ = try quarantineUndoSnapshot(expected: expectedUndo) }
+        if let expectedUndo {
+            _ = try quarantineUndoSnapshot(expected: expectedUndo) {
+                try validateContext()
+                try self.requireConfirmation(admitted)
+                try self.requireDurableJournal(expected)
+            }
+        }
         try requireUndoBytes(nil)
-        try archivePending(reason: "abandoned", expected: expected)
+        try archivePending(reason: "abandoned", expected: expected, validateContext: {
+            try validateContext()
+            try admitted.groups?.requireCurrent(at: self.groupsURL)
+        })
     }
 
     private func checkedTopology(_ expected: LayoutTopology?) throws {
@@ -363,7 +382,17 @@ final class FileArrangementExecutor {
         guard try pendingBaseline() == expected, try ManagedStateFile.read(undoURL) == expectedUndo else {
             throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
         }
-        guard let recoveryVersion = try ManagedStateFile.captureEndpointVersion(at: pendingURL, expected: expected) else {
+        let admittedVersion: ManagedStateFile.OwnedFileVersion?
+        if let confirmation {
+            guard confirmation.pending.bytes == expected, confirmation.undo.bytes == expectedUndo,
+                  confirmation.undo.version == activeUndoVersion else {
+                throw PersistentMembershipError.conflict(["The pending journal changed after confirmation was opened."])
+            }
+            admittedVersion = confirmation.pending.version
+        } else {
+            admittedVersion = try ManagedStateFile.captureEndpointVersion(at: pendingURL, expected: expected)
+        }
+        guard let recoveryVersion = admittedVersion else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
         try requireUndoBytes(expectedUndo)
@@ -796,7 +825,8 @@ final class FileArrangementExecutor {
         return prepared.bytes
     }
 
-    private func quarantineUndoSnapshot(expected: Data) throws -> URL {
+    private func quarantineUndoSnapshot(expected: Data,
+                                        validateContext: @MainActor () throws -> Void = {}) throws -> URL {
         try requireUndoBytes(expected)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -805,6 +835,7 @@ final class FileArrangementExecutor {
             "file-organization-undo.stale-\(formatter.string(from: Date()))-\(UUID().uuidString).json"
         )
         try ManagedStateFile.archive(undoURL, to: archiveURL, expected: expected) {
+            try validateContext()
             try self.requireUndoBytes(expected)
         }
         activeUndoVersion = nil
