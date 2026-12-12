@@ -22,7 +22,7 @@ Build 24 passed both architectures at `15ef84e51b5428b5606e423198f56ebf6069ad83`
 
 1. Run **macOS CI and packages** once on the intended `main` revision after explicit authorization. Require successful ARM64 and Intel jobs and unexpired artifacts (seven-day retention).
 2. Record the successful run ID and full source SHA. Do not select an untested newer revision. A different build of the same version cannot overwrite an existing release tag.
-3. After confirming upstream distribution permission and owner approval, manually dispatch **Publish verified macOS preview** on main with `run_id`, `source_sha`, and `distribution_authorized=true`. No macOS build or self-test is dispatched by promotion.
+3. On explicit owner request, manually dispatch **Publish verified macOS preview** on main with `run_id` and `source_sha`, or commit `.github/release-request` containing those string fields. No additional confirmation field or macOS build is required. The tag is bound to the previously verified source; subsequent documentation/workflow-only commits do not require a rebuild.
 4. Promotion checks source workflow, repository, branch, successful architecture jobs/steps, source ancestry, artifact IDs, mandatory origin metadata and SHA-256 digests, and SHA-256 manifests, source version and expected package names. It creates a new immutable tag at the source SHA, uploads a draft, verifies assets, then publishes. A failed operation may retain a tag/draft for manual reconciliation; never move an existing tag or overwrite a published asset. If artifacts expire, the exact source requires fresh authorized verification before it can be promoted.
 
 Actual promotion has not been dispatched. Native acceptance is separate from hosted verification and promotion.

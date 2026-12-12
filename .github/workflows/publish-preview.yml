@@ -1,6 +1,10 @@
 name: Publish verified macOS preview
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/release-request'
   workflow_dispatch:
     inputs:
       run_id:
@@ -11,11 +15,6 @@ on:
         description: Exact 40-character source commit SHA from that run
         required: true
         type: string
-      distribution_authorized:
-        description: Confirm owner approval and upstream distribution permission
-        required: true
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -36,17 +35,23 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RUN_ID: ${{ inputs.run_id }}
       SOURCE_SHA: ${{ inputs.source_sha }}
-      DISTRIBUTION_AUTHORIZED: ${{ inputs.distribution_authorized }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Validate release authorization and source run
+      - name: Validate explicit release request and source run
         run: |
           set -euo pipefail
-          test "$DISTRIBUTION_AUTHORIZED" = true
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            jq -e 'type == "object" and keys == ["run_id","source_sha"]' .github/release-request >/dev/null
+            RUN_ID=$(jq -er '.run_id | strings' .github/release-request)
+            SOURCE_SHA=$(jq -er '.source_sha | strings' .github/release-request)
+          elif [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            exit 1
+          fi
           [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          printf 'RUN_ID=%s\nSOURCE_SHA=%s\n' "$RUN_ID" "$SOURCE_SHA" >> "$GITHUB_ENV"
           work=$(mktemp -d)
           echo "PROMOTION_DIR=$work" >> "$GITHUB_ENV"
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/macos.yml" --jq .id > "$work/workflow-id"

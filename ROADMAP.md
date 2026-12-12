@@ -54,8 +54,8 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [x] Preserve a fresh blocked report for a known acceptance command on unsupported builds (Build 43).
 - [x] Correct the confirmed Build 43 Swift closure lifetime compilation error (Build 44).
 - [x] Verify Build 44 source on both hosted architectures in CI 48926171265; check Swift warnings and new regressions.
-- [ ] Verify the subsequent Node.js 24 workflow revision when authorized (do not retry successful jobs of the old run).
-- [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
+- [ ] Observe the Node.js 24 workflow on the next normally required CI; do not repeat already verified application builds solely for workflow maintenance.
+- [ ] Promote the existing Build 44 verified artifacts on the owner's explicit release request; no additional confirmation and no rebuild. Verify the resulting release and six assets.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.
 - [ ] Package ad-hoc-signed preview DMG and ZIP after both hosted builds pass; notarize if credentials become available.

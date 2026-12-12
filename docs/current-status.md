@@ -4,7 +4,7 @@
 
 ## 2026-12-11 hosted CI follow-up
 
-The owner authorized GitHub-hosted CI. The proposed workflow builds on standard macOS 15 arm64 and Intel runners, runs the existing full self-test, verifies the extracted signed ZIP and produces DMG and SHA-256 files. Both hosted builds passed in run 48789927124 attempt 5 and PR #2 was merged. At that historical checkpoint the owner authorized preview publication. The current workflow separates verification artifacts from promotion; explicit owner and upstream distribution authorization is required. Real Finder/AX and multi-display validation remain required. The earlier freeze statements below describe historical checkpoints.
+The owner authorized GitHub-hosted CI. The proposed workflow builds on standard macOS 15 arm64 and Intel runners, runs the existing full self-test, verifies the extracted signed ZIP and produces DMG and SHA-256 files. Both hosted builds passed in run 48789927124 attempt 5 and PR #2 was merged. At that historical checkpoint the owner authorized preview publication. The current workflow separates verification artifacts from promotion; the former extra distribution confirmation was superseded by the owner's explicit release-request policy on 2026-12-12. Real Finder/AX and multi-display validation remain required. The earlier freeze statements below describe historical checkpoints.
 
 As of 2026-12-08, the owner authorized integrating `develop/macos-fences` into `main` as an unreleased development preview. The latest source is not fully validated. The audit entries below are historical checkpoints. Owner-provided terminal output confirms that at revision 12595a8904be499b51ffb2854299b351c106b6a2 on arm64 macOS 26.6.2 (25G83) / Swift 6.3.3 all six AppleScript compilation checks and the full self-test passed, the production build linked successfully in 24.66 seconds, and build-app.sh completed local ad-hoc signing and bundle verification. Owner subsequently confirmed launch and menu-based visual Quick Hide/restore; enabled global double-click failed to hide. A targeted gesture correction and diagnostics are committed at 07e8f3d; compilation and native confirmation of that revision are pending. Zone movement report still needs edit-mode confirmation. GitHub Actions and release publication remain frozen; the owner explicitly authorized this source consolidation only. No checklist item below claims runtime verification.
 
@@ -298,7 +298,7 @@ Historical static checkpoint: 12 completed component reviews, passes 11–12 con
 
 ## Build 27 consolidated audit
 
-All eleven findings have source corrections and [tracked regression gates](audit-ledger-build27.md). The last successful hosted run is build 24 only. Native acceptance, latency measurements, live promotion and upstream authorization remain open.
+All eleven findings have source corrections and [tracked regression gates](audit-ledger-build27.md). The last successful hosted run is build 24 only. At that historical checkpoint, native acceptance, latency measurements and live promotion remained open; the additional release-confirmation requirement was later superseded.
 
 ## Build 28 control-audit corrections
 
@@ -354,4 +354,8 @@ Build 37 passed both macOS 15 architectures in [CI 48917735493](https://github.c
 
 ## CI action runtime maintenance
 
-The owner requested removal of obsolete Node.js action runtimes. Both workflows now pin [actions/checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1) and the macOS matrix pins [actions/upload-artifact v7.0.2](https://github.com/actions/upload-artifact/releases/tag/v7.0.2). Both exact action manifests declare `node24`; no application code, test, permissions, workflow trigger, artifact contract or build number changes. Build 44 run 48926171265 completed successfully at the preceding SHA and was not interrupted or duplicated. Its results cannot attest the new workflow revision; verify the new revision separately when authorized, with no release publication.
+The owner requested removal of obsolete Node.js action runtimes. Both workflows now pin [actions/checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1) and the macOS matrix pins [actions/upload-artifact v7.0.2](https://github.com/actions/upload-artifact/releases/tag/v7.0.2). Both exact action manifests declare `node24`; no application code, test, permissions, workflow trigger, artifact contract or build number changes. Build 44 run 48926171265 completed successfully at the preceding SHA and was not interrupted or duplicated. Its results cannot attest the new workflow revision, but application source and verified package provenance are unchanged. Observe the updated CI during the next normally necessary build; do not rerun macOS solely for workflow maintenance. Promotion of existing artifacts is independent.
+
+## Build 44 publication request
+
+The owner explicitly requested release promotion without rebuilding. Use CI 48926171265, source `894984380e4be3a8e4bca0d296abb945365dfc13`, version 0.7.3 Build 44. No additional confirmation input is required. The release workflow checks both artifact IDs and SHA-256 digests, verifies the draft assets and publishes the immutable source tag. The separate `.github/release-request` trigger does not run macOS CI. Preview status remains accurate; native acceptance is not implied. Publication is requested, not claimed complete until GitHub confirms the release.

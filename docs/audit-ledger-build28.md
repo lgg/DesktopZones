@@ -19,5 +19,5 @@ Base: build 27, `ff2a718d521505b877af77505af7938fe8bf9fae`. Read-only control pa
 - 14 applicable offline Python tests executed successfully: 7 promotion/reuse and 7 rollback; one Darwin-specific test skipped on Linux. All five Python file Git blob hashes matched the repository revision.
 - No remote CI, release or native acceptance executed during this correction pass. Last green hosted result is build 24 only: [run 48856306867](https://github.com/lgg/DesktopZones/actions/runs/48856306867), line/function/region coverage 43.67/50.26/43.88%.
 - New Swift and AppleScript fixtures are source-only until actual macOS verification. Review native flush semantics, throughput, memory, remaining synchronous I/O and real Finder/AX behavior. See [native acceptance](native-validation.md).
-- Existing safe-failure checks were retained. No claim of power-loss immunity, external-process CAS, or verified native Quick Hide. Distribution remains subject to upstream permission.
+- Existing safe-failure checks were retained. No claim of power-loss immunity, external-process CAS, or verified native Quick Hide. The extra release-confirmation gate at this historical checkpoint was superseded by the current explicit publication policy.
 

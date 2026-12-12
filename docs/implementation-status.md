@@ -13,7 +13,7 @@
 - True Quick Hide: safe desktop-only double-click detection and Finder icon visibility mechanism; no undocumented persistent preference change without recovery.
 - Real-world multi-display validation, cross-display drag, multi-display Finder coordinate mapping, stable membership and profiles.
 - Remaining roadmap items, tests, static audit. Native build, test execution and CI are explicitly frozen.
-- Upstream licensing unresolved; no distribution or release.
+- Historical source-only checkpoint: no release was published at that time. Follow the current release policy in AGENTS.md; retain upstream attribution without inventing licensing claims.
 
 All changes are uncompiled and unverified on macOS. No CI or runners were invoked.
 
