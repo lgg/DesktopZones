@@ -363,3 +363,7 @@ The owner explicitly requested release promotion without rebuilding. Use CI 4892
 ## Technical release gate verification (2026-12-12)
 
 Both workflow files, their request markers, package/build/test/promotion scripts and current agent skills were checked. No separate distribution confirmation input, runtime check or licensing gate remains in the executable CI/promotion path. Promotion run 48927763610 succeeded with only the exact CI run ID and source SHA, and published all six assets. Historical issue comments and audit entries are not active requirements; consult the authoritative current policy at the top of AGENTS.md. This verification does not establish third-party licensing rights. No new build or promotion is needed for this documentation clarification.
+
+## Latest release metadata correction
+
+The owner requested normal GitHub releases rather than prereleases so that `/releases/latest` resolves. The promotion workflow now publishes normal releases and verifies the latest API, with an exact-source metadata-only path for an already published release whose asset digests match verified CI artifacts. The v0.7.3 correction is requested using CI 48926171265; no application rebuild, tag movement or asset replacement. Confirm actual result from the promotion run and release API.

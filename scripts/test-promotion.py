@@ -92,12 +92,22 @@ class PromotionTests(unittest.TestCase):
             path.write_bytes(b"package")
             asset = dict(name=path.name, state="uploaded", size=path.stat().st_size,
                          digest="sha256:" + promotion.digest(path))
-            draft = dict(draft=True, prerelease=True, tag_name="v0.7.3", assets=[asset])
+            draft = dict(draft=True, prerelease=False, tag_name="v0.7.3", assets=[asset])
             promotion.validate_draft(draft, root, "0.7.3")
+            with self.assertRaises(ValueError):
+                promotion.validate_draft({**draft, "prerelease": True}, root, "0.7.3")
+            published = {**draft, "draft": False}
+            promotion.validate_published(published, root, "0.7.3", stable=True)
+            promotion.validate_published({**published, "prerelease": True}, root, "0.7.3")
+            for change in ({"prerelease": True}, {"draft": True}, {"tag_name": "v0.7.2"}):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    promotion.validate_published({**published, **change}, root, "0.7.3", stable=True)
             for checksum in (None, "sha256:" + "0" * 64):
                 asset["digest"] = checksum
                 with self.subTest(checksum=checksum), self.assertRaises(ValueError):
                     promotion.validate_draft(draft, root, "0.7.3")
+                with self.subTest(checksum=checksum), self.assertRaises(ValueError):
+                    promotion.validate_published(published, root, "0.7.3", stable=True)
 
     def test_reuse_exact_verified_run(self):
         reuse_spec = importlib.util.spec_from_file_location("reuse", Path(__file__).with_name("reuse-ci.py"))

@@ -1,4 +1,4 @@
-name: Publish verified macOS preview
+name: Publish verified macOS release
 
 on:
   push:
@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test release promotion contract
+        run: python3 scripts/test-promotion.py
       - name: Validate explicit release request and source run
         run: |
           set -euo pipefail
@@ -73,27 +75,39 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$PROMOTION_DIR/run-after.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" > "$PROMOTION_DIR/artifacts-after.json"
           python3 scripts/verify-promotion.py packages "$PROMOTION_DIR" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
-      - name: Create immutable tag and verify draft assets before publication
+      - name: Publish verified assets as the latest normal release
         run: |
           set -euo pipefail
           version=$(cat "$PROMOTION_DIR/version")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
-          # Atomic ref creation refuses an existing tag; never move or reuse it.
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" --silent
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
-            --title "Desktop Zones $version (preview)" \
-            --notes "Promoted without rebuilding from successful macOS CI run $RUN_ID, commit $SOURCE_SHA. Ad-hoc signed, not notarized. Native Finder, Accessibility, Quick Hide and multi-display acceptance remains pending." \
-            "$PROMOTION_DIR"/dist/*
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag and .draft == true)] | if length == 1 then .[0] else error("Expected one draft") end' > "$PROMOTION_DIR/draft.json"
-          python3 scripts/verify-promotion.py draft "$PROMOTION_DIR" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
-          release_id=$(jq -er '.id | select(type == "number" and . > 0)' "$PROMOTION_DIR/draft.json")
+            jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | if length <= 1 then . else error("Duplicate releases") end' > "$PROMOTION_DIR/matches.json"
+          if [[ $(jq length "$PROMOTION_DIR/matches.json") == 1 ]]; then
+            # Existing release: allow metadata-only promotion of the exact verified assets.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
+            jq -e '.[0]' "$PROMOTION_DIR/matches.json" > "$PROMOTION_DIR/existing.json"
+            python3 scripts/verify-promotion.py existing "$PROMOTION_DIR" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
+            release_id=$(jq -er '.id | select(type == "number" and . > 0)' "$PROMOTION_DIR/existing.json")
+          else
+            # Never move an existing tag or overwrite a published asset.
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SOURCE_SHA" --silent
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "Desktop Zones $version" \
+              --notes "Promoted without rebuilding from successful macOS CI run $RUN_ID, commit $SOURCE_SHA. Ad-hoc signed, not notarized. Native Finder, Accessibility, Quick Hide and multi-display acceptance remains pending." \
+              "$PROMOTION_DIR"/dist/*
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+              jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag and .draft == true)] | if length == 1 then .[0] else error("Expected one draft") end' > "$PROMOTION_DIR/draft.json"
+            python3 scripts/verify-promotion.py draft "$PROMOTION_DIR" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
+            release_id=$(jq -er '.id | select(type == "number" and . > 0)' "$PROMOTION_DIR/draft.json")
+          fi
           [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F draft=false --silent
-          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.draft == false and .prerelease == true' | grep -Fx true
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" -F draft=false -F prerelease=false -f make_latest=true -f "name=Desktop Zones $version" --silent
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" > "$PROMOTION_DIR/published.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$PROMOTION_DIR/latest.json"
+          python3 scripts/verify-promotion.py latest "$PROMOTION_DIR" "$GITHUB_REPOSITORY" "$RUN_ID" "$SOURCE_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$SOURCE_SHA"
       - name: Clean promotion workspace
         if: always()

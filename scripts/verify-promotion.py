@@ -127,8 +127,21 @@ def extract_verified(archive, target, version, arch, metadata):
 
 
 def validate_draft(payload, target, version):
-    require(payload["draft"] and payload["prerelease"] and payload["tag_name"] == f"v{version}",
-            "Unexpected release draft")
+    require(payload["draft"] is True and payload["prerelease"] is False,
+            "Expected a normal release draft")
+    validate_release_assets(payload, target, version)
+
+
+def validate_published(payload, target, version, stable=False):
+    require(payload["draft"] is False and isinstance(payload["prerelease"], bool),
+            "Expected a published release")
+    if stable:
+        require(payload["prerelease"] is False, "Release is still a prerelease")
+    validate_release_assets(payload, target, version)
+
+
+def validate_release_assets(payload, target, version):
+    require(payload["tag_name"] == f"v{version}", "Unexpected release tag")
     expected = {p.name: p for p in target.iterdir()}
     assets = payload["assets"]
     require(len(assets) == len(expected) and {a["name"] for a in assets} == set(expected),
@@ -170,6 +183,14 @@ def main(action, root, repo, run_id, sha):
             extract_verified(root / f"{arch}.zip", target, version, arch, artifacts[arch])
     elif action == "draft":
         validate_draft(load(root, "draft.json"), root / "dist", version)
+    elif action == "existing":
+        validate_published(load(root, "existing.json"), root / "dist", version)
+    elif action == "latest":
+        published = load(root, "published.json")
+        latest = load(root, "latest.json")
+        validate_published(published, root / "dist", version, stable=True)
+        validate_published(latest, root / "dist", version, stable=True)
+        require(published["id"] == latest["id"], "Latest points to a different release")
     else:
         raise ValueError("Unknown validation action")
 
