@@ -2,6 +2,11 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 39) — Bundle validation identity
+
+- Bind bundle identifier/signature verification to the same directory identity throughout build and installation; refuse a substituted bundle rather than adopting it.
+- Add offline fixtures for wrong identifiers, successful validation, and replacement during signature verification. Hosted and native verification remain pending; no release.
+
 ## 0.7.3 (build 38) — Archive confirmation and test fixture follow-up
 
 - Retain the admitted recovery journal and Undo identities throughout manual archive, including late context validation; preserve independent replacements. Add deterministic archive substitution and fresh-confirmation fixtures.

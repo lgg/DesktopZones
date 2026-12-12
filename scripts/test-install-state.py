@@ -1,8 +1,10 @@
 """Offline installer rollback state tests. No real application is touched."""
 import importlib.util
+import plistlib
 import tempfile
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("install_state", Path(__file__).with_name("install-state.py"))
@@ -36,6 +38,39 @@ class RollbackTests(unittest.TestCase):
 
     def rollback(self):
         state.rollback(self.installed, self.staged, self.new, self.backup, self.old, self.rename)
+
+    @staticmethod
+    def write_bundle(path, identifier="com.steven.DesktopZones"):
+        (path / "Contents").mkdir()
+        (path / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIdentifier": identifier}))
+
+    def test_bundle_identity_rejects_wrong_identifier(self):
+        self.write_bundle(self.installed, "other.application")
+        with self.assertRaisesRegex(ValueError, "different application"):
+            state.bundle_identity(self.installed)
+        self.assertEqual(state.identity(self.installed), self.old)
+
+    def test_bundle_identity_preserves_admitted_directory(self):
+        self.write_bundle(self.staged)
+        with patch.object(state.subprocess, "run") as verify:
+            self.assertEqual(state.bundle_identity(self.staged, True), self.new)
+            verify.assert_called_once()
+
+    def test_bundle_replacement_during_signature_check_is_refused(self):
+        self.write_bundle(self.staged)
+        original = self.staged.with_name("original-stage")
+        def substitute(*args, **kwargs):
+            self.staged.rename(original)
+            self.staged.mkdir()
+            self.write_bundle(self.staged)
+        with patch.object(state.subprocess, "run", side_effect=substitute):
+            with self.assertRaisesRegex(ValueError, "changed during validation"):
+                state.bundle_identity(self.staged, True)
+        self.assertEqual(state.identity(original), self.new)
+        self.assertNotEqual(state.identity(self.staged), self.new)
+        self.assertEqual((self.staged / "Contents" / "Info.plist").read_bytes(),
+                         (original / "Contents" / "Info.plist").read_bytes())
 
     def test_before_move(self):
         self.rollback()

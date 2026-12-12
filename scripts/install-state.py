@@ -1,7 +1,9 @@
 """Exclusive macOS bundle moves and identity-checked installer rollback."""
 import ctypes
 import os
+import plistlib
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,6 +15,26 @@ def identity(path):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid():
         raise ValueError(f"Not an owned bundle directory: {path}")
     return f"{info.st_dev}:{info.st_ino}"
+
+
+def checked_identity(path, check):
+    expected = identity(path)
+    check(path)
+    if identity(path) != expected:
+        raise ValueError(f"Bundle changed during validation: {path}")
+    return expected
+
+
+def bundle_identity(path, verify_signature=False):
+    def check(bundle):
+        with (bundle / "Contents" / "Info.plist").open("rb") as stream:
+            info = plistlib.load(stream)
+        if not isinstance(info, dict) or info.get("CFBundleIdentifier") != "com.steven.DesktopZones":
+            raise ValueError(f"Refusing a different application: {bundle}")
+        if verify_signature:
+            subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)],
+                           check=True, stdout=sys.stderr)
+    return checked_identity(path, check)
 
 
 def present(path):
@@ -64,6 +86,8 @@ def main(argv):
     action = argv[0]
     if action == "identity":
         print(identity(Path(argv[1])))
+    elif action == "bundle-identity":
+        print(bundle_identity(Path(argv[1]), verify_signature=len(argv) == 3 and argv[2] == "signed"))
     elif action == "move":
         move_owned(Path(argv[1]), Path(argv[2]), argv[3])
     elif action == "rollback":
@@ -76,5 +100,5 @@ def main(argv):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except (OSError, ValueError, AttributeError) as error:
+    except (OSError, ValueError, AttributeError, plistlib.InvalidFileException, subprocess.CalledProcessError) as error:
         sys.exit(f"Installer state check refused: {error}")
