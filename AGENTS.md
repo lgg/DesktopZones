@@ -57,3 +57,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 40 supersedes Build 39 for exact-SHA verification. Protect application/worker lease files and legacy login registration from layout export; revalidate asynchronous watcher observations before adoption. No intermediate CI or release.
 
 - Build 41 supersedes Build 40. Identity batches must retain the admitted Desktop root and revision; membership publication must revalidate fresh Finder geometry after staging. No intermediate CI or release.
+
+- Build 42 closes the requested static audit cycle. Q23–Q25 are source-level corrections; do not restart generic audits without concrete evidence. Next gate is explicitly authorized exact-SHA hosted CI on both architectures; native acceptance and publication remain separate.

@@ -1597,22 +1597,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         applicationObservers.removeAll()
     }
 
-    private static let acceptanceCommands = [
-        "--preview-scan-and-quit", "--preview-plan-and-quit", "--preview-arrange-and-quit",
-        "--preview-undo-and-quit", "--preview-resize-matrix-and-quit"
-    ]
-
     private static func acceptanceCommand(arguments: [String]) -> String? {
-        acceptanceCommands.first(where: arguments.contains)
+        switch PreviewAcceptancePolicy.admission(arguments: arguments) {
+        case .normal: return nil
+        case .invalid: return "invalid"
+        case .command(let command): return command.rawValue
+        }
     }
 
     private func runPreviewAcceptanceCommand(settings: FileOrganizationSettings) -> Bool {
         let arguments = ProcessInfo.processInfo.arguments
-        guard let command = Self.acceptanceCommand(arguments: arguments) else { return false }
-        let selected = Self.acceptanceCommands.filter(arguments.contains)
-        guard settings.isAvailable, selected.count == 1 else {
-            return finishAcceptance(command: command, report: "BLOCKED: unsupported or ambiguous acceptance command", status: 2)
+        guard Self.acceptanceCommand(arguments: arguments) != nil else { return false }
+        guard case .command(let admitted) = PreviewAcceptancePolicy.admission(arguments: arguments),
+              settings.isAvailable else {
+            FileHandle.standardError.write(Data("BLOCKED: unsupported or ambiguous acceptance command\n".utf8))
+            Darwin.exit(2)
         }
+        let command = admitted.rawValue
         let writes = command == "--preview-arrange-and-quit" || command == "--preview-undo-and-quit"
         guard let store, let baseline = DisplayIdentity.topology, baseline.screens.count == 1,
               let primary = baseline.screens.first else {
@@ -1667,8 +1668,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         snapshot,
                         groupByType: settings.groupByType
                     )
-                    let identityStore = PersistentMembershipStore()
-                    let expected = try PersistentMembershipStore.identities(names: preview.moves.map(\.name), identify: identityStore.identity(for:))
+                    let expected = try await PersistentMembershipStore.readLiveIdentities(names: preview.moves.map(\.name))
+                    try validateWriteContext()
                     report = preview.report + "\n\n" + (try await executor.apply(preview, expectedIdentities: expected,
                         validateContext: validateWriteContext)).report
                 case "--preview-undo-and-quit":
@@ -1720,11 +1721,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             throw FileOrganizationError.invalidResizeReflow(["Original Finder geometry is unverified."])
         }
         let session = try ResizeReflowSession(snapshot: captured)
-        let identityStore = PersistentMembershipStore()
-        let expected = try PersistentMembershipStore.identities(
-            names: session.memberships.flatMap(\.items).map(\.name), identify: identityStore.identity(for:))
+        let names = session.memberships.flatMap(\.items).map(\.name)
+        let expected = try await PersistentMembershipStore.readLiveIdentities(names: names)
         let observed = try await service.scanAsync(zones: [])
-        try PersistentMembershipStore.verify(expected, identify: identityStore.identity(for:))
+        guard try await PersistentMembershipStore.readLiveIdentities(names: names) == expected else {
+            throw PersistentMembershipError.conflict(["Desktop identity changed between matrix scans."])
+        }
         guard observed.supportsGeometryCapture, observed.iconMetrics == captured.iconMetrics else {
             throw FileOrganizationError.invalidResizeReflow(["Finder geometry changed or became unverified between scans."])
         }
@@ -1813,17 +1815,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             throw PersistentMembershipError.conflict(["Application Support is unavailable."])
         }
         let directory = support.appendingPathComponent("DesktopZonesPreviewAcceptance", isDirectory: true)
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true
-        )
-        let name = command
-            .replacingOccurrences(of: "--preview-", with: "")
-            .replacingOccurrences(of: "-and-quit", with: "")
-        let url = directory.appendingPathComponent("\(name)-report.txt")
-        let baseline = try ManagedStateFile.read(url)
-        // Reports include filenames. Keep them private and refuse a symlink
-        // or a competing replacement rather than writing through it.
-        try ManagedStateFile.replace(Data(text.utf8), at: url, expected: baseline)
+        guard let admitted = PreviewAcceptancePolicy.Command(rawValue: command) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        try PreviewAcceptancePolicy.writeReport(Data(text.utf8), command: admitted, directory: directory)
     }
 }

@@ -2,6 +2,13 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 42) — Final static audit follow-up
+
+- Reject duplicate, unknown and conflicting preview CLI flags without launching the normal UI.
+- Preserve exact report-file identity and refuse aliased or unsafe report directories; run acceptance identity batches on the existing background worker.
+- Make missing mandatory watcher/native-hide test fixtures fail rather than return silently.
+- Close the requested static audit cycle; hosted verification and native acceptance remain pending.
+
 ## 0.7.3 (build 41) — Membership evidence continuity
 
 - Bind every identity batch to a single Desktop root and revision, including best-effort reads.

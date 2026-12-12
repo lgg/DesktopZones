@@ -35,6 +35,7 @@ enum DesktopZonesSelfTest {
         readGate.release()
         require(readGate.acquire(), "slot reusable after actual completion")
         readGate.release()
+        try testPreviewAcceptancePolicy()
         try testNativeHideRecoveryPolicy()
         try testNativeHideEvidenceAndJournal()
         try testNativeHideTransitionSession()
@@ -3012,7 +3013,7 @@ enum DesktopZonesSelfTest {
             let started = await watcher.start(url: root)
             require(started, "watcher starts for cancellation regression")
             defer { watcher.stop() }
-            guard started, let original = watcher.stamp else { return }
+            guard started, let original = watcher.stamp else { require(false, "started watcher must supply cancellation baseline"); return }
             // Write and cancel in the same main-actor turn, before the queued
             // filesystem notification can be handled.
             try Data([1]).write(to: root.appendingPathComponent("cancelled.txt"))
@@ -3416,6 +3417,60 @@ enum DesktopZonesSelfTest {
         }
     }
 
+    private static func testPreviewAcceptancePolicy() throws {
+        typealias Policy = PreviewAcceptancePolicy
+        let exe = "DesktopZones"
+        let permit = "--allow-finder-coordinate-writes"
+        require(Policy.admission(arguments: [exe]) == .normal, "normal launch is not an acceptance command")
+        require(Policy.admission(arguments: [exe, "-psn_0_123"]) == .normal, "normal AppKit launch argument is allowed")
+        for command in Policy.Command.allCases {
+            require(Policy.admission(arguments: [exe, command.rawValue]) == .command(command), "each known CLI command is admitted")
+            require(Policy.admission(arguments: [exe, command.rawValue, command.rawValue]) == .invalid, "duplicate command is rejected")
+            require(Policy.admission(arguments: [exe, command.rawValue, "--preview-typo-and-quit"]) == .invalid, "unknown companion command is rejected")
+            require(Policy.admission(arguments: [exe, command.rawValue, permit, permit]) == .invalid, "duplicate write permit is rejected")
+            require(Policy.admission(arguments: [exe, command.rawValue, permit]) ==
+                ((command == .arrange || command == .undo) ? .command(command) : .invalid), "write permit belongs only to write commands")
+        }
+        require(Policy.admission(arguments: [exe, "--preview-unknown-and-quit"]) == .invalid, "unknown preview command cannot open normal UI")
+        require(Policy.admission(arguments: [exe, permit]) == .invalid, "standalone write permit cannot open normal UI")
+        require(Policy.admission(arguments: [exe, Policy.Command.scan.rawValue, Policy.Command.undo.rawValue]) == .invalid,
+            "multiple different commands are rejected")
+        try withTemporaryLayout { url in
+            let root = url.deletingLastPathComponent()
+            let directory = root.appendingPathComponent("reports", isDirectory: true)
+            let initial = Data("original".utf8)
+            let replacement = Data("replacement".utf8)
+            try Policy.writeReport(initial, command: .scan, directory: directory)
+            let report = directory.appendingPathComponent(Policy.Command.scan.reportName)
+            let baseline = try ManagedStateFile.captureEndpoint(at: report)
+            require(baseline.bytes == initial && baseline.version != nil, "report writes an owned private file")
+            var external: ManagedStateFile.EndpointSnapshot?
+            do {
+                try Policy.writeReport(replacement, command: .scan, directory: directory) {
+                    let independent = root.appendingPathComponent("independent")
+                    try ManagedStateFile.createExclusive(initial, at: independent)
+                    try FileManager.default.removeItem(at: report)
+                    try FileManager.default.moveItem(at: independent, to: report)
+                    external = try ManagedStateFile.captureEndpoint(at: report)
+                }
+                require(false, "same-byte independent report replacement must be refused")
+            } catch {}
+            let preserved = try ManagedStateFile.captureEndpoint(at: report)
+            require(external != nil && preserved == external && preserved != baseline, "independent report identity and bytes survive")
+            try Policy.writeReport(replacement, command: .scan, directory: directory)
+            let updated = try ManagedStateFile.captureEndpoint(at: report)
+            require(updated.bytes == replacement && updated != preserved, "unchanged owned report can be replaced")
+            let alias = root.appendingPathComponent("report-alias")
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: directory)
+            do {
+                try Policy.writeReport(initial, command: .scan, directory: alias)
+                require(false, "symlinked report directory must be refused")
+            } catch {}
+            let afterAlias = try ManagedStateFile.captureEndpoint(at: report)
+            require(afterAlias == updated, "report directory alias cannot alter target report")
+        }
+    }
+
     private static func testNativeHideTransitionSession() throws {
         let topology = LayoutTopology(primaryID: "main", screens: [
             .init(id: "main", x: 0, y: 0, width: 1440, height: 900, scale: 2),
@@ -3452,7 +3507,7 @@ enum DesktopZonesSelfTest {
                 request?.matches(visible, journal: bytes, now: 16) == false &&
                 request?.matches(observed(original, .visible, .visible, pid: 124), journal: bytes, now: 10) == false,
                 "conditional write request expires and binds Finder environment")
-            guard var unissued = NativeHideTransitionSession(pending: pending, initial: visible, now: 10) else { return }
+            guard var unissued = NativeHideTransitionSession(pending: pending, initial: visible, now: 10) else { require(false, "unissued native session fixture must initialize"); return }
             require(unissued.observe(hidden, journalBytes: bytes, now: 11) == .recoveryRequired &&
                 unissued.authorizeRestore(confirmed: true, observed: hidden, journalBytes: bytes, now: 11) == nil,
                 "external hide before issuance cannot be restored by this session")
@@ -3463,7 +3518,7 @@ enum DesktopZonesSelfTest {
                 "current request can be consumed before adapter write")
             require(!session.consumeForDispatch(request, observed: visible, journalBytes: bytes, now: 10),
                 "a consumed request cannot be dispatched twice")
-            guard var unconsumed = NativeHideTransitionSession(pending: pending, initial: visible, now: 10) else { return }
+            guard var unconsumed = NativeHideTransitionSession(pending: pending, initial: visible, now: 10) else { require(false, "unconsumed native session fixture must initialize"); return }
             guard let unused = unconsumed.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 10) else {
                 require(false, "unconsumed fixture request"); return
             }
@@ -3503,7 +3558,7 @@ enum DesktopZonesSelfTest {
             require(!session.canRetire(observed: visible, journalBytes: Data(), now: 16),
                 "changed journal blocks retirement")
 
-            guard var timedOut = NativeHideTransitionSession(pending: pending, initial: visible, now: 20) else { return }
+            guard var timedOut = NativeHideTransitionSession(pending: pending, initial: visible, now: 20) else { require(false, "timedOut native session fixture must initialize"); return }
             guard let timeoutRequest = timedOut.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 20, timeout: 1) else {
                 require(false, "timeout fixture request"); return
             }
@@ -3518,7 +3573,7 @@ enum DesktopZonesSelfTest {
             require(timedOut.authorizeRestore(confirmed: true, observed: foreign, journalBytes: bytes, now: 23) == nil,
                 "external host override prevents restore request")
 
-            guard var restarted = NativeHideTransitionSession(pending: pending, initial: visible, now: 30) else { return }
+            guard var restarted = NativeHideTransitionSession(pending: pending, initial: visible, now: 30) else { require(false, "restarted native session fixture must initialize"); return }
             guard let restartRequest = restarted.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 30) else {
                 require(false, "restart fixture request"); return
             }
@@ -3532,7 +3587,7 @@ enum DesktopZonesSelfTest {
             require(restarted.authorizeRestore(confirmed: true, observed: hidden, journalBytes: bytes, now: 32) == nil,
                 "invalidated environment cannot revive old session authorization")
 
-            guard var reveal = NativeHideTransitionSession(pending: pending, initial: visible, now: 40) else { return }
+            guard var reveal = NativeHideTransitionSession(pending: pending, initial: visible, now: 40) else { require(false, "reveal native session fixture must initialize"); return }
             guard let revealRequest = reveal.authorizeHide(confirmed: true, observed: visible, journalBytes: bytes, now: 40) else {
                 require(false, "reveal fixture request"); return
             }
