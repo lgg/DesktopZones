@@ -394,6 +394,52 @@ enum DesktopZonesSelfTest {
             try await profiles.save(name: "Work", topology: topology, zones: loaded.zones, automatic: true)
             let afterNoop = try profiles.captureBaseline()
             require(beforeNoop.bytes == afterNoop.bytes, "saving an unchanged first profile does not reorder the catalog")
+            let catalogURL = url.deletingLastPathComponent().appendingPathComponent("profiles.json")
+            guard let catalogBytes = afterNoop.bytes else { throw LayoutProfileError.invalid }
+            let originalVersion = try ManagedStateFile.ownedVersion(at: catalogURL)
+            func replaceCatalogWithIdenticalBytes() throws {
+                let independent = catalogURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                try ManagedStateFile.createExclusive(catalogBytes, at: independent)
+                try FileManager.default.removeItem(at: catalogURL)
+                try FileManager.default.moveItem(at: independent, to: catalogURL)
+            }
+            try replaceCatalogWithIdenticalBytes()
+            let replacementVersion = try ManagedStateFile.ownedVersion(at: catalogURL)
+            require(replacementVersion != originalVersion, "independent catalog replacement changes identity")
+            do {
+                try profiles.requireBaseline(afterNoop)
+                require(false, "same-byte catalog replacement invalidates confirmation")
+            } catch LayoutProfileError.invalid {}
+            do {
+                try await profiles.save(name: "Work", topology: topology, zones: loaded.zones,
+                    automatic: true, expected: afterNoop)
+                require(false, "same-byte replacement rejects stale no-op save")
+            } catch LayoutProfileError.invalid {}
+            do {
+                try await profiles.remove(id: profile.id, expected: profile, expectedCatalog: afterNoop)
+                require(false, "same-byte replacement rejects stale removal")
+            } catch LayoutProfileError.invalid {}
+            let replacementBytes = try ManagedStateFile.read(catalogURL)
+            let preservedVersion = try ManagedStateFile.ownedVersion(at: catalogURL)
+            require(replacementBytes == catalogBytes && preservedVersion == replacementVersion,
+                "stale catalog operations preserve the independent replacement")
+            let freshCatalog = try await profiles.captureBaselineAsync()
+            try profiles.requireBaseline(freshCatalog)
+            var lateValidationCount = 0
+            do {
+                try await profiles.save(name: "Late replacement", topology: topology, zones: loaded.zones,
+                    automatic: false, expected: freshCatalog) {
+                    lateValidationCount += 1
+                    if lateValidationCount == 2 { try replaceCatalogWithIdenticalBytes() }
+                }
+                require(false, "same-byte replacement after staging must prevent publication")
+            } catch LayoutProfileError.invalid {}
+            let lateBytes = try ManagedStateFile.read(catalogURL)
+            let lateVersion = try ManagedStateFile.ownedVersion(at: catalogURL)
+            require(lateValidationCount == 2 && lateBytes == catalogBytes && lateVersion != replacementVersion,
+                "late same-byte replacement survives staged mutation")
+            let currentCatalog = try profiles.captureBaseline()
+            try profiles.requireBaseline(currentCatalog)
             let otherStore = LayoutProfileStore(url: url.deletingLastPathComponent().appendingPathComponent("other-profiles.json"))
             do {
                 try otherStore.requireBaseline(emptyCatalog)

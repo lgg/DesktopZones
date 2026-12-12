@@ -72,11 +72,38 @@ final class LayoutProfileStore {
         let bytes: Data?
         fileprivate let catalog: LayoutProfileCatalog
         fileprivate let destination: URL
+        fileprivate let identity: ManagedStateFile.OwnedFileVersion?
     }
 
     func captureBaseline() throws -> Baseline {
-        let bytes = try stateBytes()
-        return Baseline(bytes: bytes, catalog: try Self.decodeCatalog(bytes), destination: url.standardizedFileURL)
+        try StateIOObservation.measure("profile catalog capture") {
+            try Self.capture(at: url.standardizedFileURL)
+        }
+    }
+
+    private nonisolated static func capture(at destination: URL) throws -> Baseline {
+        let identity = ManagedStateFile.existsOrUncertain(destination)
+            ? try ManagedStateFile.ownedVersion(at: destination) : nil
+        let bytes = try ManagedStateFile.read(destination)
+        let baseline = Baseline(bytes: bytes, catalog: try decodeCatalog(bytes),
+            destination: destination, identity: identity)
+        try requireCurrent(baseline)
+        return baseline
+    }
+
+    private nonisolated static func requireCurrent(_ baseline: Baseline) throws {
+        if let identity = baseline.identity, let bytes = baseline.bytes {
+            do {
+                try ManagedStateFile.requireOwnedVersion(identity, at: baseline.destination, bytes: bytes)
+            } catch {
+                throw LayoutProfileError.invalid
+            }
+        } else {
+            guard baseline.identity == nil, baseline.bytes == nil,
+                  !ManagedStateFile.existsOrUncertain(baseline.destination) else {
+                throw LayoutProfileError.invalid
+            }
+        }
     }
 
     private var isReadingBaseline = false
@@ -90,8 +117,7 @@ final class LayoutProfileStore {
         let baseline: Baseline = try await withCheckedThrowingContinuation { continuation in
             Self.writeQueue.async {
                 continuation.resume(with: Result {
-                    let bytes = try ManagedStateFile.read(destination)
-                    return Baseline(bytes: bytes, catalog: try Self.decodeCatalog(bytes), destination: destination)
+                    try Self.capture(at: destination)
                 })
             }
         }
@@ -100,9 +126,8 @@ final class LayoutProfileStore {
     }
 
     func requireBaseline(_ baseline: Baseline) throws {
-        guard baseline.destination == url.standardizedFileURL, try stateBytes() == baseline.bytes else {
-            throw LayoutProfileError.invalid
-        }
+        guard baseline.destination == url.standardizedFileURL else { throw LayoutProfileError.invalid }
+        try StateIOObservation.measure("profile catalog validation") { try Self.requireCurrent(baseline) }
     }
 
     func load() throws -> LayoutProfileCatalog {
@@ -160,7 +185,6 @@ final class LayoutProfileStore {
             guard expected.destination == url.standardizedFileURL else { throw LayoutProfileError.invalid }
             captured = expected
         } else { captured = try await captureBaselineAsync() }
-        let baseline = captured.bytes
         let original = captured.catalog
         var catalog = original
         let existing = catalog.profiles.first { $0.name == name && $0.topology == topology }
@@ -180,7 +204,7 @@ final class LayoutProfileStore {
             catalog.automaticIDs.removeAll { $0 == profile.id }
         }
         if catalog != original {
-            try await write(catalog, replacing: baseline, validateContext: validateContext)
+            try await write(catalog, replacing: captured, validateContext: validateContext)
         } else {
             try Task.checkCancellation()
             try validateContext()
@@ -209,14 +233,13 @@ final class LayoutProfileStore {
             guard expectedCatalog.destination == url.standardizedFileURL else { throw LayoutProfileError.invalid }
             captured = expectedCatalog
         } else { captured = try await captureBaselineAsync() }
-        let baseline = captured.bytes
         let original = captured.catalog
         var catalog = original
         if let expected, catalog.profiles.first(where: { $0.id == id }) != expected { throw LayoutProfileError.invalid }
         catalog.profiles.removeAll { $0.id == id }
         catalog.automaticIDs.removeAll { $0 == id }
         if catalog != original {
-            try await write(catalog, replacing: baseline, validateContext: validateContext)
+            try await write(catalog, replacing: captured, validateContext: validateContext)
         } else {
             try Task.checkCancellation()
             try validateContext()
@@ -224,21 +247,22 @@ final class LayoutProfileStore {
         }
     }
 
-    private func write(_ catalog: LayoutProfileCatalog, replacing baseline: Data?,
+    private func write(_ catalog: LayoutProfileCatalog, replacing baseline: Baseline,
                        validateContext: @MainActor () throws -> Void) async throws {
-        let destination = url
+        let destination = url.standardizedFileURL
+        guard baseline.destination == destination else { throw LayoutProfileError.invalid }
         let prepared: ManagedStateFile.PreparedExclusive = try await withCheckedThrowingContinuation { continuation in
             Self.writeQueue.async {
                 continuation.resume(with: Result {
                     let directory = destination.deletingLastPathComponent()
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                    guard try ManagedStateFile.read(destination) == baseline else { throw LayoutProfileError.invalid }
+                    try Self.requireCurrent(baseline)
                     let encoder = JSONEncoder()
                     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                     let bytes = try encoder.encode(catalog)
                     _ = try Self.decodeCatalog(bytes)
-                    if let baseline {
-                        try RoutineBackupStore.save(baseline, directory: directory,
+                    if let bytes = baseline.bytes {
+                        try RoutineBackupStore.save(bytes, directory: directory,
                             prefix: "layout-profiles.previous-") { _ = try Self.decodeCatalog($0) }
                     }
                     return try ManagedStateFile.prepareExclusive(bytes, at: destination)
@@ -248,7 +272,9 @@ final class LayoutProfileStore {
         defer { ManagedStateFile.discardPrepared(prepared) }
         try Task.checkCancellation()
         try validateContext()
-        try ManagedStateFile.publishReplacement(prepared, expected: baseline)
+        try ManagedStateFile.publishReplacement(prepared, expected: baseline.bytes) {
+            try Self.requireCurrent(baseline)
+        }
         try ManagedStateFile.verifyExclusive(prepared)
     }
 

@@ -234,3 +234,7 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - Verify bootout failure/identity change blocks subsequent legacy mutations until restart and preserves the independently replaced plist. Use a disposable account, not the owner's login settings.
 - Verify post-item identity replacement stops the remaining batch. The strengthened retirement self-test must reach the unique injected post-archive failure, prove both writes and the exact committed Undo digest, preserve exact archive bytes, and recover the original coordinates and prior Undo/journal state. Exercise actual APFS and directory flush faults separately from the injected fixtures.
 - Re-run all Build 28 gates against the exact Build 29 revision; historical success does not count.
+
+## Build 30 — profile identity acceptance (pending)
+
+- Run profile same-byte replacement fixtures for stale no-op save, removal and final publication after staging. Verify independent catalog identity and bytes remain intact. Re-run all Build 29 gates at the exact Build 30 SHA.
