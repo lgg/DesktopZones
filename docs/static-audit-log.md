@@ -276,3 +276,11 @@ Build 34 corrects Q10: standalone group capture, rule planning, explicit drops a
 ## Build 35 final targeted watcher follow-up
 
 Build 35 closes Q12: initial and repeated watcher startup share live alias/root/revision validation after asynchronous reads. Initial drift, cancellation, revocation or read failure stops the unadmitted watch; repeated same-root drift schedules observation without falsely reporting success, including when a fresh read differs from the installed baseline. Prior Q01–Q11 source corrections retained. New Swift fixtures inject revision/alias/root substitution, cancellation, revocation and failure before initial baseline publication, then verify explicit fresh startup. No hosted CI, native tests, build or release executed.
+
+## Build 36 cross-component follow-up
+
+Build 36 corrects Q13: the manual Native Hide recovery journal retains its exact owned endpoint identity from creation/read through user confirmation and final archive validation. A same-byte replacement (including one injected during final validation) is preserved instead of archived; the current preference/context is rechecked at the archive boundary. Synthetic transition-model fixtures cannot authorize live retirement. Existing native backend remains diagnostic-only; no system preference writes enabled. Added stale/late substitution regressions and explicit fresh-confirmation success. No native test, build, hosted CI or release executed.
+
+Q14 (Low): imported layout source snapshots now retain the descriptor-verified file identity and bytes, and reject same-byte source replacement before or during layout staging. The source remains read-only and may be foreign-owned or hard-linked; owned destination rules are unchanged. Stable read comparison reuses the full identity (including birth time). Regression sources cover stale/late replacement and successful fresh hard-linked input.
+
+Offline verification on Linux: `python3 test-install-state.py -v` — 7 passed, 1 Darwin-exclusive rename fixture skipped. Both copied files verified against exact Git blob IDs (`0606dc54b37647b8defba92fb9f1457f35aad043`, `2351a03a14fd500aac73cc333b7dc6d6bd9c2dd7`). This does not execute the new Swift fixtures or prove macOS behavior.

@@ -258,3 +258,9 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 ## Build 35 — initial watcher acceptance (pending)
 
 - Run initial revision/alias/root substitution, cancellation, revocation and failure fixtures and prior repeated-start/cancel regressions. Confirm failed initial admission leaves no active watcher or stamp and explicit restart authorizes the current directory. Re-run prior gates at the exact Build 35 SHA.
+
+## Build 36 — Native Hide journal acceptance (pending)
+
+- Run stale and late same-byte journal substitution, synthetic-record refusal and fresh-confirmation retirement regressions. Confirm no system preference write is enabled. Re-run prior gates at the exact Build 36 SHA.
+
+- Run layout import same-byte source substitution before/after staging and verify fresh confirmation of a hard-linked readable source succeeds; destination must remain unchanged on refusal.

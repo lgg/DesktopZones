@@ -2,6 +2,10 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 36) — Native Hide and import confirmation
+
+- Retain the confirmed journal and import source file identities; stale same-byte replacements are refused. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build36.md).
+
 ## 0.7.3 (build 35) — final watcher admission follow-up
 
 - Share initial and repeated watcher endpoint validation; reject stale initial admission and verify fresh startup. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build35.md).

@@ -213,16 +213,26 @@ struct NativeHideJournalStore {
     struct Pending: Equatable {
         let intent: NativeHideIntent
         let bytes: Data
+        // Pure transition-model fixtures have no persisted endpoint and
+        // cannot authorize archive of a live journal.
+        let endpoint: ManagedStateFile.EndpointSnapshot?
+
+        init(intent: NativeHideIntent, bytes: Data, endpoint: ManagedStateFile.EndpointSnapshot? = nil) {
+            self.intent = intent
+            self.bytes = bytes
+            self.endpoint = endpoint
+        }
     }
 
     var hasPending: Bool { ManagedStateFile.existsOrUncertain(url) }
 
     func read() throws -> Pending? {
-        guard let bytes = try ManagedStateFile.read(url) else { return nil }
+        let endpoint = try ManagedStateFile.captureEndpoint(at: url)
+        guard let bytes = endpoint.bytes else { return nil }
         guard bytes.count <= 16_384 else { throw CocoaError(.fileReadTooLarge) }
         let intent = try JSONDecoder().decode(NativeHideIntent.self, from: bytes)
         guard intent.isValid else { throw CocoaError(.fileReadCorruptFile) }
-        return Pending(intent: intent, bytes: bytes)
+        return Pending(intent: intent, bytes: bytes, endpoint: endpoint)
     }
 
     func prepare(original: NativeHidePreferenceSnapshot,
@@ -235,30 +245,35 @@ struct NativeHideJournalStore {
         let bytes = try encoder.encode(intent)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard readCurrent() == original else { throw CocoaError(.fileWriteUnknown) }
-        try ManagedStateFile.createExclusive(bytes, at: url)
-        // If a concurrent preference change occurs, retain the journal;
+        let prepared = try ManagedStateFile.prepareExclusive(bytes, at: url)
+        defer { ManagedStateFile.discardPrepared(prepared) }
+        try ManagedStateFile.publishExclusive(prepared)
+        let version = try ManagedStateFile.verifyExclusive(prepared)
+        let endpoint = ManagedStateFile.EndpointSnapshot(destination: url.standardizedFileURL, bytes: bytes, version: version)
+        // If a concurrent preference or file change occurs, retain the journal;
         // it must not authorize any future native mutation.
-        guard readCurrent() == original, try ManagedStateFile.read(url) == bytes else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        return Pending(intent: intent, bytes: bytes)
+        guard readCurrent() == original else { throw CocoaError(.fileWriteUnknown) }
+        try endpoint.requireCurrent(at: url)
+        return Pending(intent: intent, bytes: bytes, endpoint: endpoint)
     }
 
     func retireAfterManualRestoration(_ pending: Pending,
                                       validateContext: () throws -> Void = {},
                                       readCurrent: () -> NativeHidePreferenceSnapshot) throws {
         try validateContext()
-        guard pending.intent.isValid, try read() == pending,
+        guard pending.intent.isValid, let endpoint = pending.endpoint,
+              endpoint.bytes == pending.bytes, try read() == pending,
               pending.intent.recoveryDecision(observed: readCurrent()) == .noWriteNeeded else {
             throw CocoaError(.fileWriteUnknown)
         }
         let archive = url.deletingLastPathComponent().appendingPathComponent("native-hide-resolved-\(UUID().uuidString).json")
-        guard try ManagedStateFile.read(url) == pending.bytes,
-              pending.intent.recoveryDecision(observed: readCurrent()) == .noWriteNeeded else {
-            throw CocoaError(.fileWriteUnknown)
+        try ManagedStateFile.archive(url, to: archive, expected: pending.bytes) {
+            try validateContext()
+            guard pending.intent.recoveryDecision(observed: readCurrent()) == .noWriteNeeded else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try endpoint.requireCurrent(at: url)
         }
-        try validateContext()
-        try ManagedStateFile.archive(url, to: archive, expected: pending.bytes)
     }
 }
 

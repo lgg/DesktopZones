@@ -28,7 +28,29 @@ enum ManagedStateFile {
 
     private static let maximumBytes = 64 * 1024 * 1024
 
+    // A readable import need not be owned by this process or have only one
+    // link. Keep this identity type separate from owned mutation endpoints.
+    struct ReadSnapshot: Equatable, Sendable {
+        let source: URL
+        let bytes: Data
+        fileprivate let identity: StagedIdentity
+
+        func requireCurrent() throws {
+            guard try ManagedStateFile.captureReadable(at: source) == self else {
+                throw CocoaError(.fileReadUnknown)
+            }
+        }
+    }
+
+    static func captureReadable(at url: URL) throws -> ReadSnapshot? {
+        try readVersioned(url, requireOwner: false)
+    }
+
     static func read(_ url: URL, requireOwner: Bool = true) throws -> Data? {
+        try readVersioned(url, requireOwner: requireOwner)?.bytes
+    }
+
+    private static func readVersioned(_ url: URL, requireOwner: Bool) throws -> ReadSnapshot? {
         guard url.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         if fd < 0 {
@@ -53,14 +75,11 @@ enum ManagedStateFile {
         guard fstat(fd, &after) == 0, lstat(url.path, &path) == 0,
               sameVersion(before, after), sameVersion(after, path),
               Int64(bytes.count) == after.st_size else { throw CocoaError(.fileReadUnknown) }
-        return bytes
+        return ReadSnapshot(source: url.standardizedFileURL, bytes: bytes, identity: StagedIdentity(after))
     }
 
     private static func sameVersion(_ a: stat, _ b: stat) -> Bool {
-        a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
-        a.st_mode == b.st_mode && a.st_uid == b.st_uid && a.st_nlink == b.st_nlink &&
-        a.st_mtimespec.tv_sec == b.st_mtimespec.tv_sec && a.st_mtimespec.tv_nsec == b.st_mtimespec.tv_nsec &&
-        a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec
+        StagedIdentity(a) == StagedIdentity(b)
     }
 
     /// Byte comparison protects against known independent modifications. For
@@ -202,7 +221,7 @@ enum ManagedStateFile {
         return version
     }
 
-    struct EndpointSnapshot: Sendable {
+    struct EndpointSnapshot: Equatable, Sendable {
         let destination: URL
         let bytes: Data?
         let version: OwnedFileVersion?
@@ -815,11 +834,15 @@ final class LayoutStore {
         let expected: Data?
     }
 
+    enum ImportConsentError: LocalizedError {
+        case sourceChanged
+        var errorDescription: String? { "Import source changed after confirmation. No layout was imported." }
+    }
+
     struct ImportSnapshot: Sendable {
-        fileprivate let source: URL
+        fileprivate let input: ManagedStateFile.ReadSnapshot
         fileprivate let requested: URL
         fileprivate let destination: URL
-        fileprivate let bytes: Data
         fileprivate let document: LayoutDocument
     }
 
@@ -836,15 +859,15 @@ final class LayoutStore {
                 continuation.resume(with: Result {
                     let source = url.resolvingSymlinksInPath().standardizedFileURL
                     guard source.path.caseInsensitiveCompare(destination.resolvingSymlinksInPath().standardizedFileURL.path) != .orderedSame,
-                          let bytes = try ManagedStateFile.read(source, requireOwner: false) else {
+                          let input = try ManagedStateFile.captureReadable(at: source) else {
                         throw LayoutError.invalidDocument
                     }
-                    let document = try JSONDecoder().decode(LayoutDocument.self, from: bytes)
+                    let document = try JSONDecoder().decode(LayoutDocument.self, from: input.bytes)
                     guard document.version == LayoutDocument.currentVersion, LayoutValidation.valid(document.zones) else {
                         throw LayoutError.invalidDocument
                     }
-                    return ImportSnapshot(source: source, requested: url.standardizedFileURL,
-                        destination: destination.standardizedFileURL, bytes: bytes, document: document)
+                    return ImportSnapshot(input: input, requested: url.standardizedFileURL,
+                        destination: destination.standardizedFileURL, document: document)
                 })
             }
         }
@@ -871,11 +894,12 @@ final class LayoutStore {
         }
         try await replaceLayout(imported, reason: "import", validateContext: {
             try validateContext()
-            guard url.resolvingSymlinksInPath().standardizedFileURL == input.source,
-                  input.source.path.caseInsensitiveCompare(self.storageURL.resolvingSymlinksInPath().standardizedFileURL.path) != .orderedSame,
-                  try ManagedStateFile.read(input.source, requireOwner: false) == input.bytes else {
-                throw LayoutError.externalChange
+            guard url.resolvingSymlinksInPath().standardizedFileURL == input.input.source,
+                  input.input.source.path.caseInsensitiveCompare(self.storageURL.resolvingSymlinksInPath().standardizedFileURL.path) != .orderedSame else {
+                throw ImportConsentError.sourceChanged
             }
+            do { try input.input.requireCurrent() }
+            catch { throw ImportConsentError.sourceChanged }
         })
     }
 

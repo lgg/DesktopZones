@@ -45,3 +45,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 34 supersedes Build 33 for final verification. Q10–Q11 source corrections are integrated; run all regression sources with explicitly authorized CI.
 
 - Build 35 supersedes Build 34 for final verification. Q12 source corrections are integrated; Q01–Q12 source-level audit cycle closed, exact-SHA hosted CI and native acceptance pending. Do not restart generic audits without concrete evidence.
+
+- Build 36 supersedes Build 35 for final verification. Q13–Q14 source corrections are integrated; exact-SHA hosted CI and native acceptance remain pending. No native preference mutation is enabled.

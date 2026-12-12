@@ -1273,6 +1273,7 @@ enum DesktopZonesSelfTest {
         try await testExternalLayoutChange()
         try await testLayoutIdentityReplacement()
         try await testLayoutBackupRestore()
+        try await testImportSourceIdentity()
         try testFinderDescriptorDecoding()
         try await testChangedRecoveryConfirmation()
         try await testAsyncGroupTransactionCancellation()
@@ -1369,6 +1370,59 @@ enum DesktopZonesSelfTest {
             await store.savePendingInBackground()
             let preserved = try ManagedStateFile.read(url)
             require(store.writesBlocked && preserved == external, "background save preserves independently changed layout")
+        }
+    }
+
+    @MainActor
+    private static func testImportSourceIdentity() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let store = LayoutStore(storageURL: url, viewport: CGSize(width: 1200, height: 800))
+            let imported = store.zones
+            let source = url.deletingLastPathComponent().appendingPathComponent("source.json")
+            try await store.exportLayout(to: source)
+            guard let sourceBytes = try ManagedStateFile.read(source) else { throw CocoaError(.fileReadUnknown) }
+            let old = try await store.readImportData(from: source)
+            store.addZone()
+            store.flushSave()
+            let priorZones = store.zones
+            let priorBytes = try ManagedStateFile.read(url)
+            require(priorZones != imported, "import source identity fixture changes live layout")
+            func substitute() throws -> ManagedStateFile.OwnedFileVersion {
+                let independent = source.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                try ManagedStateFile.createExclusive(sourceBytes, at: independent)
+                try FileManager.default.removeItem(at: source)
+                try FileManager.default.moveItem(at: independent, to: source)
+                return try ManagedStateFile.ownedVersion(at: source)
+            }
+            let firstVersion = try substitute()
+            do {
+                try await store.importLayout(from: source, expected: old)
+                require(false, "stale same-byte import source must be refused")
+            } catch LayoutStore.ImportConsentError.sourceChanged {}
+            let preserved = try ManagedStateFile.read(url)
+            require(store.zones == priorZones && preserved == priorBytes && !store.writesBlocked,
+                "source refusal preserves live layout without blocking further writes")
+            let fresh = try await store.readImportData(from: source)
+            var lateVersion: ManagedStateFile.OwnedFileVersion?
+            do {
+                try await store.importLayout(from: source, expected: fresh) {
+                    if store.isReplacing { lateVersion = try substitute() }
+                }
+                require(false, "late same-byte import source substitution must be refused")
+            } catch LayoutStore.ImportConsentError.sourceChanged {}
+            let currentVersion = try ManagedStateFile.ownedVersion(at: source)
+            let currentBytes = try ManagedStateFile.read(url)
+            require(lateVersion == currentVersion && currentVersion != firstVersion &&
+                store.zones == priorZones && currentBytes == priorBytes && !store.writesBlocked,
+                "late import refusal preserves both endpoints")
+            // External input is read-only, not an owned state mutation.
+            let alias = source.deletingLastPathComponent().appendingPathComponent("source-hardlink.json")
+            try FileManager.default.linkItem(at: source, to: alias)
+            let confirmed = try await store.readImportData(from: alias)
+            try await store.importLayout(from: alias, expected: confirmed)
+            let importedBytes = try ManagedStateFile.read(url)
+            require(store.zones == imported && importedBytes == sourceBytes && !store.writesBlocked,
+                "fresh confirmation of readable hard-linked source succeeds")
         }
     }
 
@@ -2956,7 +3010,44 @@ enum DesktopZonesSelfTest {
                 require(false, "changed confirmation context must prevent retirement")
             } catch {}
             require(contextChecks == 2 && journal.hasPending, "context rechecked before native journal archive")
-            try journal.retireAfterManualRestoration(pending) { current }
+            func substituteJournal() throws -> ManagedStateFile.OwnedFileVersion {
+                let independent = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                try ManagedStateFile.createExclusive(pending.bytes, at: independent)
+                try FileManager.default.removeItem(at: url)
+                try FileManager.default.moveItem(at: independent, to: url)
+                return try ManagedStateFile.ownedVersion(at: url)
+            }
+            let originalVersion = try ManagedStateFile.ownedVersion(at: url)
+            let independentVersion = try substituteJournal()
+            require(originalVersion != independentVersion, "same-byte native journal has a new identity")
+            do {
+                try journal.retireAfterManualRestoration(pending) { current }
+                require(false, "stale native hide confirmation cannot archive independent journal")
+            } catch {}
+            let preservedVersion = try ManagedStateFile.ownedVersion(at: url)
+            require(preservedVersion == independentVersion && journal.hasPending,
+                "same-byte replacement survives stale native hide consent")
+            guard let fresh = try journal.read() else { throw CocoaError(.fileReadUnknown) }
+            var lateVersion: ManagedStateFile.OwnedFileVersion?
+            var checks = 0
+            do {
+                try journal.retireAfterManualRestoration(fresh, validateContext: {
+                    checks += 1
+                    if checks == 2 { lateVersion = try substituteJournal() }
+                }) { current }
+                require(false, "late native hide substitution must refuse archive")
+            } catch {}
+            let actualVersion = try ManagedStateFile.ownedVersion(at: url)
+            let actualBytes = try ManagedStateFile.read(url)
+            require(checks == 2 && lateVersion == actualVersion && actualVersion != independentVersion &&
+                actualBytes == pending.bytes && journal.hasPending, "late substitution preserves exact independent endpoint")
+            let synthetic = NativeHideJournalStore.Pending(intent: pending.intent, bytes: pending.bytes)
+            do {
+                try journal.retireAfterManualRestoration(synthetic) { current }
+                require(false, "pure transition model cannot authorize live journal retirement")
+            } catch {}
+            guard let confirmed = try journal.read() else { throw CocoaError(.fileReadUnknown) }
+            try journal.retireAfterManualRestoration(confirmed) { current }
             require(!journal.hasPending, "verified original allows intent retirement")
             let next = try journal.prepare(original: original) { current }
             try Data("external".utf8).write(to: url)
