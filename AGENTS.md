@@ -35,3 +35,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 29 static audit cycle is closed at owner direction after the final A17 test-only hardening. Do not restart broad audit loops absent a concrete defect; the next gate is explicitly authorized exact-SHA hosted verification, followed by separate native acceptance. No CI or release was started by the closure.
 
 - Build 30 supersedes Build 29 for the final hosted gate. Q01 profile catalog identity is fixed at source level; the new Swift regression must execute in the explicitly authorized final CI.
+
+- Build 31 supersedes Build 30 for exact-SHA final verification. Q02–Q04 source corrections are integrated; run new watcher/budget regressions only with explicitly authorized verification.

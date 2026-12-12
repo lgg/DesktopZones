@@ -238,3 +238,7 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 ## Build 30 — profile identity acceptance (pending)
 
 - Run profile same-byte replacement fixtures for stale no-op save, removal and final publication after staging. Verify independent catalog identity and bytes remain intact. Re-run all Build 29 gates at the exact Build 30 SHA.
+
+## Build 31 — watcher and presentation acceptance (pending)
+
+- Run watcher restart mutation/alias-retargeting and cover-surface budget fixtures. Repeatedly hide/restore and change display topology and zone/drop configuration; confirm retired windows close, rejected preparation leaves no cover and measure WindowServer/RSS. Re-run prior gates at the exact Build 31 SHA.

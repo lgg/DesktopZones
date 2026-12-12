@@ -168,7 +168,7 @@ final class OverlayCoordinator {
 
     private func discardDisplayPresentation() {
         cancelEditInteractions()
-        displays.values.forEach { $0.editor.orderOut(nil); $0.editor.close() }
+        displays.values.forEach { $0.editor.retire() }
         displays.removeAll()
         renderedTopology = nil
         discardLockedPresentation()
@@ -237,7 +237,7 @@ final class OverlayCoordinator {
             }
         }
         for id in Array(displays.keys) where !connected.contains(id) {
-            displays.removeValue(forKey: id)?.editor.orderOut(nil)
+            displays.removeValue(forKey: id)?.editor.retire()
         }
         guard connected == topology.displayIDs, DisplayIdentity.topology == topology else {
             discardDisplayPresentation()
@@ -550,7 +550,7 @@ final class OverlayCoordinator {
         }
         let admittedDrops = Set(plannedDrops.values.flatMap { $0.keys })
         for id in Array(dropWindows.keys) where !admittedDrops.contains(id) {
-            if let old = dropWindows.removeValue(forKey: id) { old.orderOut(nil); old.close() }
+            if let old = dropWindows.removeValue(forKey: id) { old.retire() }
         }
         scheduleCropRender()
         var collapseBudget = 16_000_000
@@ -587,11 +587,11 @@ final class OverlayCoordinator {
                        let cost = QuickHidePolicy.rasterCost(width: Double(crop.width), height: Double(crop.height), budget: collapseBudget) {
                         collapseBudget -= cost
                         collapsedIDs.insert(zone.id)
-                        if let drop = dropWindows.removeValue(forKey: zone.id) { drop.orderOut(nil); drop.close() }
-                        if let old = lockedWindows.removeValue(forKey: zone.id)?.0 { old.orderOut(nil); old.close() }
+                        if let drop = dropWindows.removeValue(forKey: zone.id) { drop.retire() }
+                        if let old = lockedWindows.removeValue(forKey: zone.id)?.0 { old.retire() }
                         renderCollapsed(zone: zone, frame: state.frame, image: crop)
                     } else {
-                        if let old = collapsedWindows.removeValue(forKey: zone.id) { old.orderOut(nil); old.close() }
+                        if let old = collapsedWindows.removeValue(forKey: zone.id) { old.retire() }
                         expanded.append(zone)
                     }
                 }
@@ -611,13 +611,13 @@ final class OverlayCoordinator {
             }
         }
         for id in Array(dropWindows.keys) where !dropIDs.contains(id) {
-            dropWindows.removeValue(forKey: id)?.orderOut(nil)
+            dropWindows.removeValue(forKey: id)?.retire()
         }
         for id in Array(collapsedWindows.keys) where !currentIDs.contains(id) || (renderLocked && !collapsedIDs.contains(id)) {
-            collapsedWindows.removeValue(forKey: id)?.orderOut(nil)
+            collapsedWindows.removeValue(forKey: id)?.retire()
         }
         for id in Array(lockedWindows.keys) where !currentIDs.contains(id) {
-            lockedWindows.removeValue(forKey: id)?.0.orderOut(nil)
+            lockedWindows.removeValue(forKey: id)?.0.retire()
         }
     }
 
@@ -739,11 +739,11 @@ final class OverlayCoordinator {
             cropKey = nil
             cropImages.removeAll()
         }
-        lockedWindows.values.forEach { $0.0.orderOut(nil); $0.0.close() }
-        collapsedWindows.values.forEach { $0.orderOut(nil); $0.close() }
+        lockedWindows.values.forEach { $0.0.retire() }
+        collapsedWindows.values.forEach { $0.retire() }
         lockedWindows.removeAll()
         collapsedWindows.removeAll()
-        dropWindows.values.forEach { $0.orderOut(nil); $0.close() }
+        dropWindows.values.forEach { $0.retire() }
         dropWindows.removeAll()
     }
 

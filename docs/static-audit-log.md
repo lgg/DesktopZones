@@ -256,3 +256,7 @@ Owner reported on the successful local build at 12595a8: menu Quick Hide works, 
 ## Build 30 targeted code-quality follow-up
 
 Build 30 addresses code-quality finding Q01: bind named layout profile catalog consent to the exact owned file version as well as serialized bytes, across synchronous/asynchronous capture, no-op verification, staging and final publication. Same-byte replacement and replacement during the final context callback now fail closed; existing backups and assertions are retained. The Swift regression source exercises stale no-op, stale removal and late replacement and verifies preservation of the independent file. No native test, build, hosted CI or release executed; final verification must use the exact Build 30 revision.
+
+## Build 31 targeted code-quality follow-up
+
+Build 31 corrects Q02 (watcher restart revalidates the live alias/root/version after asynchronous observation; same-root drift schedules a fresh observation, not stale success; no stamps during active observations), Q03 (Quick Hide independently bounds full-resolution native cover surfaces before wallpaper decoding), and Q04 (permanently discarded overlay/cover windows close through one shared retirement path, including rejected cover preparation). New Swift regression sources cover restart-time mutation/alias retargeting and native cover budget boundaries. WindowServer memory reclamation and runtime lifecycle checks remain native acceptance tasks. No CI, build or release was started.

@@ -54,6 +54,14 @@ enum QuickHidePolicy {
         return count == 1 || (count == 2 && liveButtons == 0)
     }
 
+    /// Downsampling wallpaper does not downsample the native window surface.
+    /// Apply the full-resolution surface budget independently of the raster.
+    static func admitsCoverSurfaces(_ sizes: [CGSize]) -> Bool {
+        guard !sizes.isEmpty, sizes.count <= 32 else { return false }
+        var budget = OverlayWindowBudget()
+        return sizes.allSatisfy { budget.reserve(size: $0, scale: 1) }
+    }
+
     static func snapshotScale(totalPixels: Double, budget: Double = 32_000_000) -> Double? {
         guard totalPixels.isFinite, budget.isFinite, totalPixels > 0, budget > 0 else { return nil }
         return min(1, sqrt(budget / totalPixels))

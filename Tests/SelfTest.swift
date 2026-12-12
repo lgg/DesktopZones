@@ -44,6 +44,7 @@ enum DesktopZonesSelfTest {
         try await testDropOriginVerification()
         try await testCancelledWatcherDoesNotReplay()
         try await testRevokedRestartFailure()
+        try await testRestartReadEndpointChanges()
         try testRoutineBackupRotation()
         var visibility = SessionVisibilityState()
         require(visibility.set(.inactiveSession, active: true) && !visibility.visible, "session inactive hides")
@@ -200,6 +201,15 @@ enum DesktopZonesSelfTest {
         }
         require(!countBudget.reserve(size: CGSize(width: 1, height: 1), scale: 1), "window count bounded")
         require(!countBudget.reserve(size: CGSize(width: 10, height: 10), scale: .nan), "nonfinite window scale rejected")
+        let fullCover = CGSize(width: 8_000, height: 8_000)
+        require(QuickHidePolicy.admitsCoverSurfaces([fullCover, fullCover]),
+            "native cover surfaces admit the exact aggregate limit")
+        let excessiveCovers = [fullCover, fullCover, CGSize(width: 100, height: 100)]
+        require(QuickHidePolicy.snapshotScale(sizes: excessiveCovers) != nil &&
+            !QuickHidePolicy.admitsCoverSurfaces(excessiveCovers),
+            "downsampled wallpaper cannot authorize excessive native window surfaces")
+        require(!QuickHidePolicy.admitsCoverSurfaces([CGSize(width: 16_385, height: 100)]) &&
+            !QuickHidePolicy.admitsCoverSurfaces([]), "cover surface admission rejects invalid dimensions and empty topology")
         require(QuickHidePolicy.snapshotScale(totalPixels: 128_000_000) == 0.5, "multi-display cover downsampling")
         require(QuickHidePolicy.snapshotScale(totalPixels: 0) == nil, "invalid pixel budget input")
         let mixedRasters = [CGSize(width: 7680, height: 4320), CGSize(width: 5120, height: 2880)]
@@ -2484,6 +2494,47 @@ enum DesktopZonesSelfTest {
             require(watcher.stamp != nil, "valid watch rebaselines")
             let failed = await watcher.start(url: root, onRestartRead: { throw CocoaError(.fileReadUnknown) })
             require(!failed && !watcher.running, "current restart failure still invalidates watcher")
+        }
+    }
+
+    @MainActor
+    private static func testRestartReadEndpointChanges() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let parent = url.deletingLastPathComponent()
+            let first = parent.appendingPathComponent("first", isDirectory: true)
+            let second = parent.appendingPathComponent("second", isDirectory: true)
+            let alias = parent.appendingPathComponent("Desktop")
+            try FileManager.default.createDirectory(at: first, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: first)
+            let watcher = DesktopDirectoryWatcher()
+            defer { watcher.stop() }
+            let started = await watcher.start(url: alias)
+            require(started, "watcher starts on original Desktop alias")
+            var changed = false
+            let stale = await watcher.start(url: alias, onRestartRead: {
+                try Data([7]).write(to: first.appendingPathComponent("new.txt"))
+                changed = true
+            })
+            require(changed && !stale && watcher.running, "new same-root revision refuses stale restart success")
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while watcher.stamp == nil && watcher.running && ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            guard let renewed = watcher.stamp else {
+                require(false, "same-root revision is observed again")
+                return
+            }
+            require(watcher.matches(renewed), "new directory revision is verified")
+            var retargeted = false
+            let invalid = await watcher.start(url: alias, onRestartRead: {
+                try FileManager.default.removeItem(at: alias)
+                try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: second)
+                retargeted = true
+            })
+            require(retargeted && !invalid && !watcher.running,
+                "alias retargeted after read invalidates watcher")
+            require(!watcher.matches(renewed), "retargeting revokes prior authorization")
         }
     }
 

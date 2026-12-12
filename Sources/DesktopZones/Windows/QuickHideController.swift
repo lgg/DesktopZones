@@ -96,7 +96,8 @@ final class QuickHideController {
         guard !screens.isEmpty else { lastFailure = .displayChanged; return false }
         let sizes = screens.map { CGSize(width: $0.frame.width * $0.backingScaleFactor,
             height: $0.frame.height * $0.backingScaleFactor) }
-        guard let scale = QuickHidePolicy.snapshotScale(sizes: sizes) else {
+        guard QuickHidePolicy.admitsCoverSurfaces(sizes),
+              let scale = QuickHidePolicy.snapshotScale(sizes: sizes) else {
             lastFailure = .rasterBudget; return false
         }
         var snapshots: [(NSScreen, WallpaperSnapshot?)] = []
@@ -133,6 +134,10 @@ final class QuickHideController {
         guard canHide?() == true else { lastFailure = .unavailable; return false }
         let level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         var preparedWindows: [DesktopOverlayWindow] = []
+        var published = false
+        defer {
+            if !published { preparedWindows.forEach { $0.retire() } }
+        }
         for (screen, snapshot) in snapshots {
             let window = DesktopOverlayWindow(frame: screen.frame, level: level, interactive: true, keyable: false)
             let cover = QuickHideCoverView(frame: NSRect(origin: .zero, size: screen.frame.size))
@@ -168,6 +173,7 @@ final class QuickHideController {
             return false
         }
         coverWindows = preparedWindows
+        published = true
         resetHitSequence()
         coverWindows.forEach { $0.orderFrontRegardless() }
         onVisibilityChanged?(true)
@@ -185,7 +191,7 @@ final class QuickHideController {
         cancelPreparation()
         resetHitSequence()
         guard isHidden else { return }
-        coverWindows.forEach { $0.orderOut(nil) }
+        coverWindows.forEach { $0.retire() }
         coverWindows.removeAll()
         resetHitSequence()
         onVisibilityChanged?(false)

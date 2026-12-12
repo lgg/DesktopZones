@@ -2,6 +2,10 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 31) — watcher and presentation lifecycle
+
+- Revalidate Desktop watcher restart after asynchronous reads; bound native Quick Hide cover surfaces independently of wallpaper resolution; close permanently retired windows. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build31.md).
+
 ## 0.7.3 (build 30) — code-quality follow-up
 
 - Bind profile catalog consent to file identity and exact bytes; reject same-byte replacements before publication. Regression source added. Hosted and native validation pending. [Audit](docs/code-quality-audit-build30.md).

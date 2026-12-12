@@ -28,6 +28,13 @@ final class DesktopOverlayWindow: NSWindow {
         isExcludedFromWindowsMenu = true
     }
 
+    /// Permanently discard an owned presentation; hiding for later reuse
+    /// still uses orderOut alone.
+    func retire() {
+        orderOut(nil)
+        close()
+    }
+
     override var canBecomeKey: Bool { keyable }
     override var canBecomeMain: Bool { false }
 }

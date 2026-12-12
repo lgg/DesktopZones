@@ -139,7 +139,7 @@ final class DesktopDirectoryWatcher {
     }
 
     var stamp: Stamp? {
-        guard running, !isStarting, !needsRebaseline, !observationRequested, baseline != nil else { return nil }
+        guard running, !isStarting, !needsRebaseline, !observationRequested, !observationRunning, baseline != nil else { return nil }
         return Stamp(generation: generation, revision: entryRevision,
             authorizationGeneration: debounceGeneration)
     }
@@ -240,17 +240,35 @@ final class DesktopDirectoryWatcher {
             let token = generation
             let authorization = debounceGeneration
             let result = await Self.readAsync(requestedURL: requested, watchedURL: watchedURL, root: baseline.root)
-            let succeeded: Bool
             do {
                 try onRestartRead()
-                _ = try result.get()
-                succeeded = true
-            } catch { succeeded = false }
-            guard generation == token, running, authorization == debounceGeneration,
-                  !Task.isCancelled else { return false }
-            if succeeded { return true }
-            invalidate()
-            return false
+                let observed = try result.get()
+                guard generation == token, running, authorization == debounceGeneration,
+                      !Task.isCancelled else { return false }
+                // Recheck the live endpoint after the asynchronous read and
+                // any intervening main-actor callbacks.
+                guard requested.resolvingSymlinksInPath().standardizedFileURL == watchedURL else {
+                    invalidate()
+                    return false
+                }
+                let current = try DesktopDirectoryEntries.currentVersion(at: watchedURL)
+                guard current.root == observed.root else {
+                    invalidate()
+                    return false
+                }
+                guard current == observed.version else {
+                    // Same directory, newer revision: keep the watch alive
+                    // but do not claim a stale read verified it.
+                    observeEntries(token: token)
+                    return false
+                }
+                return true
+            } catch {
+                guard generation == token, running, authorization == debounceGeneration,
+                      !Task.isCancelled else { return false }
+                invalidate()
+                return false
+            }
         }
         generation += 1
         let token = generation
