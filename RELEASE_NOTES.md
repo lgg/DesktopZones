@@ -2,6 +2,11 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 44) — CI compilation correction
+
+- Correct the capture callback lifetime reported by Swift 6.1.2 on both macOS architectures in CI 48925431474. Geometry, identity and cancellation checks and test assertions are unchanged.
+- Verify the corrected revision with the authorized CI; no release publication.
+
 ## 0.7.3 (build 43) — Acceptance report regression
 
 - A known command on a Finder-disabled build publishes a blocked report instead of leaving previous success evidence. Invalid or ambiguous arguments do not authorize a report destination.

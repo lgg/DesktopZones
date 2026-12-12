@@ -1,3 +1,3 @@
-Build 43 final verification — explicitly authorized by owner
-Source predecessor: 9027c6cd993b0cc6c533a7d8fdfa2e85c3a52407
+Build 44 corrected final verification — repair Build 43 CI 48925431474
+Source predecessor: dd19695fd1958f4814f91b64c2c1fa66423f242e
 Scope: both macOS architectures, full tests, coverage, compiler warnings, signatures and package artifacts; no publication.

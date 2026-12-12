@@ -1,0 +1,5 @@
+# Build 44 — confirmed CI compiler correction
+
+Build 43 [run 48925431474](https://github.com/lgg/DesktopZones/actions/runs/48925431474) at `dd19695fd1958f4814f91b64c2c1fa66423f242e`: admission passed, ARM64 Python promotion (8) and installation (11) tests passed, both macOS 15 Swift 6.1.2 jobs failed at PersistentMembershipStore.swift:438:62 with "escaping closure captures non-escaping parameter 'readCurrent'". Swift self-tests, coverage, signatures and packages did not execute. No artifacts. Checkout also emitted a runner-level Node.js 20 deprecation warning, not a Swift compiler warning.
+
+Correction: explicitly declare the capture callback escaping and MainActor-isolated; the local revalidation closure is only used for the current capture and is not stored. No checks, tests, or other runtime logic changed. A minimal equivalent Swift 6 closure pattern type-checked locally on Linux; the actual macOS compilation must be verified by the corrected run. All 937 existing assertion lines retained (test file unchanged). No release authorized.

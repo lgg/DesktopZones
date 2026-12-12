@@ -423,7 +423,7 @@ final class PersistentMembershipStore {
 
     func capture(_ snapshot: FileMembershipSnapshot, expectedBaseline: Baseline,
                  expectedIdentities: [String: DesktopFileIdentity]? = nil,
-                 readCurrent: @MainActor () async throws -> FileMembershipSnapshot,
+                 readCurrent: @escaping @MainActor () async throws -> FileMembershipSnapshot,
                  validateContext: () throws -> Void = {}) async throws -> Int {
         try requireBaseline(expectedBaseline)
         let previous = try expectedBaseline.bytes.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
