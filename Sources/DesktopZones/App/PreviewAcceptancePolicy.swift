@@ -36,6 +36,21 @@ enum PreviewAcceptancePolicy {
         return .command(command)
     }
 
+    enum StartupDecision: Equatable {
+        case normal, invalid, unavailable(Command), run(Command)
+    }
+
+    static let unavailableReport = "BLOCKED: Finder integration is unavailable in this build"
+
+    static func startup(arguments: [String], finderAvailable: Bool) -> StartupDecision {
+        switch admission(arguments: arguments) {
+        case .normal: return .normal
+        case .invalid: return .invalid
+        case .command(let command):
+            return finderAvailable ? .run(command) : .unavailable(command)
+        }
+    }
+
     private struct DirectoryIdentity: Equatable {
         let device: dev_t
         let inode: ino_t

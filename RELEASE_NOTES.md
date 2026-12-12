@@ -2,6 +2,11 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 43) — Acceptance report regression
+
+- A known command on a Finder-disabled build publishes a blocked report instead of leaving previous success evidence. Invalid or ambiguous arguments do not authorize a report destination.
+- The static audit remains closed; exact-SHA hosted verification and native acceptance remain pending.
+
 ## 0.7.3 (build 42) — Final static audit follow-up
 
 - Reject duplicate, unknown and conflicting preview CLI flags without launching the normal UI.

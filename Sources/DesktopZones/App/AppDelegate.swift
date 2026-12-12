@@ -1607,13 +1607,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func runPreviewAcceptanceCommand(settings: FileOrganizationSettings) -> Bool {
         let arguments = ProcessInfo.processInfo.arguments
-        guard Self.acceptanceCommand(arguments: arguments) != nil else { return false }
-        guard case .command(let admitted) = PreviewAcceptancePolicy.admission(arguments: arguments),
-              settings.isAvailable else {
+        let command: String
+        switch PreviewAcceptancePolicy.startup(arguments: arguments, finderAvailable: settings.isAvailable) {
+        case .normal:
+            return false
+        case .invalid:
+            // No unambiguous report destination is authorized by invalid arguments.
             FileHandle.standardError.write(Data("BLOCKED: unsupported or ambiguous acceptance command\n".utf8))
             Darwin.exit(2)
+        case .unavailable(let admitted):
+            // A known command has a specific report destination, even when
+            // this build cannot execute it. Replace stale success evidence.
+            return finishAcceptance(command: admitted.rawValue,
+                report: PreviewAcceptancePolicy.unavailableReport, status: 2)
+        case .run(let admitted):
+            command = admitted.rawValue
         }
-        let command = admitted.rawValue
         let writes = command == "--preview-arrange-and-quit" || command == "--preview-undo-and-quit"
         guard let store, let baseline = DisplayIdentity.topology, baseline.screens.count == 1,
               let primary = baseline.screens.first else {

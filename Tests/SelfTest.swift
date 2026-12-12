@@ -3425,6 +3425,12 @@ enum DesktopZonesSelfTest {
         require(Policy.admission(arguments: [exe, "-psn_0_123"]) == .normal, "normal AppKit launch argument is allowed")
         for command in Policy.Command.allCases {
             require(Policy.admission(arguments: [exe, command.rawValue]) == .command(command), "each known CLI command is admitted")
+            require(Policy.startup(arguments: [exe, command.rawValue], finderAvailable: false) == .unavailable(command),
+                "known unsupported CLI command retains its report destination")
+            require(Policy.startup(arguments: [exe, command.rawValue], finderAvailable: true) == .run(command),
+                "known supported CLI command reaches the existing execution guards")
+            require(Policy.startup(arguments: [exe, command.rawValue, command.rawValue], finderAvailable: false) == .invalid,
+                "invalid CLI command never obtains a report destination on unsupported builds")
             require(Policy.admission(arguments: [exe, command.rawValue, command.rawValue]) == .invalid, "duplicate command is rejected")
             require(Policy.admission(arguments: [exe, command.rawValue, "--preview-typo-and-quit"]) == .invalid, "unknown companion command is rejected")
             require(Policy.admission(arguments: [exe, command.rawValue, permit, permit]) == .invalid, "duplicate write permit is rejected")
@@ -3435,6 +3441,11 @@ enum DesktopZonesSelfTest {
         require(Policy.admission(arguments: [exe, permit]) == .invalid, "standalone write permit cannot open normal UI")
         require(Policy.admission(arguments: [exe, Policy.Command.scan.rawValue, Policy.Command.undo.rawValue]) == .invalid,
             "multiple different commands are rejected")
+        for available in [false, true] {
+            require(Policy.startup(arguments: [exe], finderAvailable: available) == .normal, "normal launch is independent of CLI availability")
+            require(Policy.startup(arguments: [exe, "--preview-unknown-and-quit"], finderAvailable: available) == .invalid,
+                "unknown CLI flags cannot be mistaken for an unavailable known command")
+        }
         try withTemporaryLayout { url in
             let root = url.deletingLastPathComponent()
             let directory = root.appendingPathComponent("reports", isDirectory: true)
@@ -3468,6 +3479,13 @@ enum DesktopZonesSelfTest {
             } catch {}
             let afterAlias = try ManagedStateFile.captureEndpoint(at: report)
             require(afterAlias == updated, "report directory alias cannot alter target report")
+            guard case .unavailable(let admitted) = Policy.startup(arguments: [exe, Policy.Command.scan.rawValue], finderAvailable: false) else {
+                require(false, "unavailable CLI fixture retains known command"); return
+            }
+            let blocked = Data(Policy.unavailableReport.utf8)
+            try Policy.writeReport(blocked, command: admitted, directory: directory)
+            let afterBlocked = try ManagedStateFile.captureEndpoint(at: report)
+            require(afterBlocked.bytes == blocked && afterBlocked != updated, "unavailable CLI report replaces stale success evidence")
         }
     }
 

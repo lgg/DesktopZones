@@ -4,7 +4,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Execution policy
 - On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
-- Build 37 passed both macOS 15 architectures in [CI 48917735493](https://github.com/lgg/DesktopZones/actions/runs/48917735493) at `77bf1be001741145b87e60922725d06c0ce04a01`: 16 Python tests on ARM64, Swift self-tests on both, line/function/region coverage 45.68% / 51.53% / 46.26%, ZIP/DMG/signature validation and two unexpired artifact sets at verification. Build 38 corrected Q15–Q17; Build 39 added bundle validation identity hardening; Build 40 protects external state endpoints and late directory observations; Build 41 binds identity batches and group publication geometry; Build 42 hardens CLI admission/report publication and removes silent test fixture exits. The requested static audit cycle is closed. New exact-SHA hosted verification and native acceptance remain pending. No CI or publication requested in this change. Historical audit details: [static audit ledger](docs/static-audit-log.md).
+- Build 37 passed both macOS 15 architectures in [CI 48917735493](https://github.com/lgg/DesktopZones/actions/runs/48917735493) at `77bf1be001741145b87e60922725d06c0ce04a01`: 16 Python tests on ARM64, Swift self-tests on both, line/function/region coverage 45.68% / 51.53% / 46.26%, ZIP/DMG/signature validation and two unexpired artifact sets at verification. Build 38 corrected Q15–Q17; Build 39 added bundle validation identity hardening; Build 40 protects external state endpoints and late directory observations; Build 41 binds identity batches and group publication geometry; Build 42 hardens CLI admission/report publication and removes silent test fixture exits. Build 43 corrects the unavailable acceptance CLI report regression. The requested static audit cycle remains closed. New exact-SHA hosted verification and native acceptance remain pending. No CI or publication requested in this change. Historical audit details: [static audit ledger](docs/static-audit-log.md).
 - Hosted CI compiles and runs self-tests and verifies packaged bundles; real Finder/AX behavior still requires separate native acceptance.
 - Preserve upstream attribution.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
@@ -30,7 +30,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
 - [x] Conclude the static audit cycle at owner direction after the Build 29 targeted follow-up. Historical review counters remain in the [static audit ledger](docs/static-audit-log.md); native verification and future defect-triggered reviews remain separate.
 
-## Final gate (build 42 CI deferred; native acceptance pending)
+## Final gate (build 43 CI deferred; native acceptance pending)
 - [x] Build 24: successful hosted CI, both architectures, ZIP/DMG artifacts and checksums; historical verified revision only.
 - [x] Implement separate promotion workflow and offline regression fixtures (six local Python tests passed).
 - [x] Implement A01–A11 and regression fixtures; thirteen offline Python tests passed. See [ledger](docs/audit-ledger-build27.md).
@@ -51,7 +51,8 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [x] Protect lock/login endpoints from layout export and revalidate late watcher observations (Build 40).
 - [x] Bind identity batches to a single Desktop root and revalidate group geometry after staging (Build 41).
 - [x] Close requested static audit cycle: CLI admission, report identity, strict fixture guards (Build 42).
-- [ ] Verify exact Build 42 on both hosted architectures; check Swift warnings and new regressions.
+- [x] Preserve a fresh blocked report for a known acceptance command on unsupported builds (Build 43).
+- [ ] Verify exact Build 43 on both hosted architectures; check Swift warnings and new regressions.
 - [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.

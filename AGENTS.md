@@ -59,3 +59,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 41 supersedes Build 40. Identity batches must retain the admitted Desktop root and revision; membership publication must revalidate fresh Finder geometry after staging. No intermediate CI or release.
 
 - Build 42 closes the requested static audit cycle. Q23–Q25 are source-level corrections; do not restart generic audits without concrete evidence. Next gate is explicitly authorized exact-SHA hosted CI on both architectures; native acceptance and publication remain separate.
+
+- Build 43 supersedes Build 42 after targeted Q26 regression review. The static audit remains closed. Run the exact-SHA hosted verification only with explicit authorization; do not restart generic audits.
