@@ -11,6 +11,7 @@ struct FinderWriteRequest: Codable, Sendable {
     let topology: LayoutTopology
     let finderPID: pid_t
     let journalDigest: Data
+    let journalVersion: ManagedStateFile.OwnedFileVersion
 
     @MainActor
     func validateItem(_ item: FileArrangementUndoItem, journalVersion: ManagedStateFile.OwnedFileVersion) throws {
@@ -42,8 +43,10 @@ struct FinderWriteRequest: Codable, Sendable {
         }
         let pendingURL = FileArrangementExecutor.defaultUndoURL.deletingLastPathComponent()
             .appendingPathComponent("file-organization-pending.json")
-        guard let bytes = try ManagedStateFile.read(pendingURL),
-              PendingFinderTransaction.digest(bytes) == journalDigest else {
+        guard try ManagedStateFile.ownedVersion(at: pendingURL) == journalVersion,
+              let bytes = try ManagedStateFile.read(pendingURL),
+              PendingFinderTransaction.digest(bytes) == journalDigest,
+              try ManagedStateFile.ownedVersion(at: pendingURL) == journalVersion else {
             throw FileOrganizationError.invalidUndoSnapshot
         }
         let journal = try JSONDecoder().decode(PendingFinderTransaction.self, from: bytes)
@@ -484,7 +487,7 @@ enum FinderWorker {
                 let deadline = ProcessInfo.processInfo.systemUptime + 15
                 let pendingURL = FileArrangementExecutor.defaultUndoURL.deletingLastPathComponent()
                     .appendingPathComponent("file-organization-pending.json")
-                let journalVersion = try ManagedStateFile.ownedVersion(at: pendingURL)
+                let journalVersion = write.journalVersion
                 try write.validate()
                 guard try ManagedStateFile.ownedVersion(at: pendingURL) == journalVersion,
                       getppid() == parent else { return 2 }

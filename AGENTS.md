@@ -19,7 +19,7 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 
 ## Current audit cadence (owner instruction, 2026-12-11)
 
-- Build 24 passed hosted CI at `15ef84e`. The owner requested post-CI audit fixes consolidated without intermediate CI; build 28 is unverified until explicitly dispatched. Retain all assertions and strict Swift checks. During final verification, retry an infrastructure-canceled architecture job on each status check; do not interrupt queued/running jobs or repeat successful architecture jobs. Preview promotion is separate, uses exact verified artifacts, and requires owner/upstream distribution authorization.
+- Build 24 passed hosted CI at `15ef84e`. The owner requested post-CI audit fixes consolidated without intermediate CI; build 29 supersedes build 28 and is unverified until explicitly dispatched. Retain all assertions and strict Swift checks. During final verification, retry an infrastructure-canceled architecture job on each status check; do not interrupt queued/running jobs or repeat successful architecture jobs. Preview promotion is separate, uses exact verified artifacts, and requires owner/upstream distribution authorization.
 - The owner authorized code-only consolidation into the default branch `main` during this cycle. Use a separate working branch and a compare-and-swap fast-forward after reviewing its diff. Do not represent an unbuilt revision as a verified release; the next audit must review the exact merged SHA.
 - Recheck authorization generations after every suspension. Test denied and canceled operations by observing state, not just error type. Avoid shared non-Sendable contexts, and do not suppress Swift isolation diagnostics as a shortcut.
 

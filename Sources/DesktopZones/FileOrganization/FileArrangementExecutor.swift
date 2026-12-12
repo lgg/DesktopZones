@@ -93,12 +93,14 @@ final class FileArrangementExecutor {
     private let undoURL: URL
     private let access: FinderTransactionAccess
     private static var transactionActive = false
+    private var durableJournalVersion: ManagedStateFile.OwnedFileVersion?
 
     private func reserveTransaction() throws {
         try Task.checkCancellation()
         guard !Self.transactionActive, FinderWorker.isDrained else {
             throw PersistentMembershipError.conflict(["Another Finder transaction or helper is still active."])
         }
+        durableJournalVersion = nil
         Self.transactionActive = true
     }
 
@@ -184,9 +186,10 @@ final class FileArrangementExecutor {
             throw error
         }
         do {
-            try await Self.verifyStagedJournal(prepared, destination: destination, synchronize: access.synchronizeJournal)
+            durableJournalVersion = try await Self.verifyStagedJournal(prepared, destination: destination, synchronize: access.synchronizeJournal)
             try Task.checkCancellation()
             try authorize()
+            try requireDurableJournal(prepared.bytes)
             return prepared.bytes
         } catch {
             // Publication succeeded. Even a canceled verification leaves an
@@ -205,17 +208,24 @@ final class FileArrangementExecutor {
     }
 
     private nonisolated static func verifyStagedJournal(_ prepared: ManagedStateFile.PreparedExclusive, destination: URL,
-                                                        synchronize: @escaping @Sendable (URL, Data?) throws -> Void) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                                                        synchronize: @escaping @Sendable (URL, Data?) throws -> Void) async throws -> ManagedStateFile.OwnedFileVersion {
+        try await withCheckedThrowingContinuation { continuation in
             journalQueue.async {
-                let result = Result<Void, Error> {
+                let result = Result<ManagedStateFile.OwnedFileVersion, Error> {
                     defer { ManagedStateFile.discardPrepared(prepared) }
-                    try ManagedStateFile.verifyExclusive(prepared)
+                    let version = try ManagedStateFile.verifyExclusive(prepared)
                     try synchronize(destination, prepared.bytes)
+                    try ManagedStateFile.requireOwnedVersion(version, at: destination, bytes: prepared.bytes)
+                    return version
                 }
                 continuation.resume(with: result)
             }
         }
+    }
+
+    private func requireDurableJournal(_ bytes: Data) throws {
+        guard let version = durableJournalVersion else { throw FileOrganizationError.invalidUndoSnapshot }
+        try ManagedStateFile.requireOwnedVersion(version, at: pendingURL, bytes: bytes)
     }
 
     func pendingBaseline() throws -> Data {
@@ -235,16 +245,19 @@ final class FileArrangementExecutor {
         // it and verify the resulting archive and source absence.
         if reason == "resolved" {
             // Flush committed endpoints before retiring the recovery record.
-            try ManagedStateFile.synchronizeEndpoint(undoURL, expected: committedUndo)
+            try requireDurableJournal(expected)
+            try access.synchronizeJournal(undoURL, committedUndo)
             if let groupChange {
                 let groups = undoURL.deletingLastPathComponent().appendingPathComponent("persistent-membership.json")
-                try ManagedStateFile.synchronizeEndpoint(groups, expected: groupChange.after)
+                try access.synchronizeJournal(groups, groupChange.after)
             }
-            try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: expected)
+            try access.synchronizeJournal(pendingURL, expected)
+            try requireDurableJournal(expected)
             do {
                 try RoutineBackupStore.archive(pendingURL, expected: expected,
-                    prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
-                try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: nil)
+                    prefix: "file-organization-pending.resolved-",
+                    validateSource: { try self.requireDurableJournal(expected) }, validate: RoutineBackupStore.validateJournal)
+                try access.synchronizeJournal(pendingURL, nil)
             } catch {
                 // Keep the archived evidence. Re-establish the active journal
                 // only at an absent endpoint; do not overwrite an external file.
@@ -344,24 +357,30 @@ final class FileArrangementExecutor {
         // Recovery can follow a failed journal flush. Do not send a new
         // external mutation until the existing record has been flushed.
         let recoveryURL = pendingURL
+        let recoveryVersion = try ManagedStateFile.ownedVersion(at: recoveryURL)
+        let synchronize = access.synchronizeJournal
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             Self.journalQueue.async {
                 continuation.resume(with: Result {
-                    try ManagedStateFile.synchronizeEndpoint(recoveryURL, expected: expected)
+                    try ManagedStateFile.requireOwnedVersion(recoveryVersion, at: recoveryURL, bytes: expected)
+                    try synchronize(recoveryURL, expected)
+                    try ManagedStateFile.requireOwnedVersion(recoveryVersion, at: recoveryURL, bytes: expected)
                 })
             }
         }
+        durableJournalVersion = recoveryVersion
+        try Task.checkCancellation()
         try validateContext()
         try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)
-        guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+        try requireDurableJournal(expected)
         if let preparedGroup { try groupStore.requirePreparedSource(preparedGroup) }
         if recoveryPlan.contains(where: { $0.originalPosition != $0.targetPosition }) {
             guard access.allowsCoordinateWrites else { throw FileOrganizationError.invalidUndoSnapshot }
             _ = try await execute(items: recoveryPlan, action: "RECOVER", topology: transaction.document.topology, expectedMetrics: metrics, finderPID: finderPID) {
                 try validateContext()
                 try self.requireUndoBytes(expectedUndo)
-                guard try self.pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+                try self.requireDurableJournal(expected)
                 if let preparedGroup { try self.groupStore.requirePreparedSource(preparedGroup) }
             }
         }
@@ -385,10 +404,10 @@ final class FileArrangementExecutor {
         try validateContext()
         try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)
-        guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+        try requireDurableJournal(expected)
         if let preparedGroup { try groupStore.commitTransition(preparedGroup) }
         try requireUndoBytes(expectedUndo)
-        guard try pendingBaseline() == expected else { throw FileOrganizationError.invalidUndoSnapshot }
+        try requireDurableJournal(expected)
         // Restore the preceding Undo, never silently accept an unrelated one.
         var finalUndoBytes = expectedUndo
         if quarantineCurrent, let bytes = expectedUndo {
@@ -506,16 +525,16 @@ final class FileArrangementExecutor {
             let result = try await execute(items: items, action: "ARRANGE", topology: topology, expectedMetrics: document.iconMetrics, finderPID: finderPID) {
                 try validateContext()
                 try self.requireUndoBytes(expectedUndoBytes)
-                guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
+                try self.requireDurableJournal(journal)
                 if let groupChange { try self.groupStore.requireTransitionSource(groupChange) }
             }
             try validateContext()
             try checkFinder(finderPID)
             try requireUndoBytes(expectedUndoBytes)
-            guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
+            try requireDurableJournal(journal)
             if let preparedGroup { try groupStore.commitTransition(preparedGroup) }
             try requireUndoBytes(expectedUndoBytes)
-            guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
+            try requireDurableJournal(journal)
             let committedUndo = try publishUndo(stagedUndo, expected: expectedUndoBytes)
             if let groupChange { try groupStore.requireTransitionSource(groupChange.reversed) }
             try requireUndoBytes(committedUndo)
@@ -623,16 +642,16 @@ final class FileArrangementExecutor {
             let result = try await execute(items: reversed, action: "UNDO", topology: pending.topology, expectedMetrics: pending.iconMetrics, finderPID: finderPID) {
                 try validateContext()
                 try self.requireUndoBytes(baselineBytes)
-                guard try self.pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
+                try self.requireDurableJournal(journal)
                 if let change = pending.groupChange { try self.groupStore.requireTransitionSource(change) }
             }
             try validateContext()
             try checkFinder(finderPID)
             try requireUndoBytes(baselineBytes)
-            guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
+            try requireDurableJournal(journal)
             if let preparedGroup { try groupStore.commitTransition(preparedGroup) }
             try requireUndoBytes(baselineBytes)
-            guard try pendingBaseline() == journal else { throw FileOrganizationError.invalidUndoSnapshot }
+            try requireDurableJournal(journal)
             try RoutineBackupStore.archive(undoURL, expected: baselineBytes,
                 prefix: "file-organization-undo.completed-", validate: RoutineBackupStore.validateUndo)
             if let change = pending.groupChange { try groupStore.requireTransitionSource(change.reversed) }
@@ -891,7 +910,15 @@ final class FileArrangementExecutor {
                     throw FileOrganizationError.invalidUndoSnapshot
                 }
                 if item.originalPosition != item.targetPosition {
-                    rows.append(try simulate(item))
+                    let observed = try simulate(item)
+                    try Task.checkCancellation()
+                    try authorizeWrite()
+                    try checkFinder(finderPID)
+                    try checkedTopology(topology)
+                    guard try access.identify(item.name) == identity else {
+                        throw FileOrganizationError.invalidUndoSnapshot
+                    }
+                    rows.append(observed)
                 } else {
                     guard let entry = before.entries.first(where: { $0.name == item.name }) else {
                         throw FileOrganizationError.invalidUndoSnapshot
@@ -901,16 +928,21 @@ final class FileArrangementExecutor {
             }
             return rows
         }
-        guard access.usesLiveWriter, let topology else { throw FileOrganizationError.invalidUndoSnapshot }
+        guard access.usesLiveWriter, let topology, let journalVersion = durableJournalVersion else {
+            throw FileOrganizationError.invalidUndoSnapshot
+        }
+        let journalBytes = try pendingBaseline()
+        try requireDurableJournal(journalBytes)
         let request = FinderWriteRequest(action: action, items: items, expectedURLs: before.urls,
             metrics: before.metrics, topology: topology, finderPID: finderPID,
-            journalDigest: PendingFinderTransaction.digest(try pendingBaseline()))
+            journalDigest: PendingFinderTransaction.digest(journalBytes), journalVersion: journalVersion)
         // The parent checks the current layout and authorization immediately
         // before granting the permit. The child independently checks the journal,
         // topology, identities and Finder state before its first AppleEvent.
         let response = try await FinderWorker.run(.write(request)) {
             try authorizeWrite()
             try self.checkedTopology(topology)
+            try self.requireDurableJournal(journalBytes)
             // The child revalidates every file identity after receiving the permit.
             guard try self.access.runningPID() == finderPID,
                   FinderDesktopPreferenceEvidence.read() == .compatible,

@@ -1181,6 +1181,7 @@ enum DesktopZonesSelfTest {
         try await testChangedRecoveryConfirmation()
         try await testAsyncGroupTransactionCancellation()
         try await testPartialCoordinateFailure()
+        try await testLegacyRemovalUncertainty()
         try await testExportConsentBaseline()
         try await testLegacyUndoMetricChange()
         try testManagedStateSafety()
@@ -1636,6 +1637,7 @@ enum DesktopZonesSelfTest {
             }
             var fail = true
             var replaceSecond = false
+            var replaceWritten = false
             var liveIDs = ids
             var writes = 0
             let access = FinderTransactionAccess(read: {
@@ -1648,6 +1650,9 @@ enum DesktopZonesSelfTest {
                 writes += 1
                 if fail && writes == 2 { throw FileOrganizationError.malformedFinderResult }
                 points[item.name] = item.targetPosition
+                if replaceWritten {
+                    liveIDs[item.name] = DesktopFileIdentity(volume: "fixture", inode: 998, created: Date(timeIntervalSince1970: 2))
+                }
                 if replaceSecond && item.name == names[0] {
                     liveIDs[names[1]] = DesktopFileIdentity(volume: "fixture", inode: 999,
                         created: Date(timeIntervalSince1970: 2))
@@ -1703,6 +1708,100 @@ enum DesktopZonesSelfTest {
             _ = try await executor.recoverPending(expected: replacementJournal)
             require(points == original && writes == 2 && !executor.hasPendingRecovery,
                 "original identities permit recovery retry")
+
+            writes = 0
+            replaceWritten = true
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids)
+                require(false, "identity replaced during write must stop immediately")
+            } catch FileOrganizationError.recoveryRequired {}
+            require(writes == 1 && executor.hasPendingRecovery, "post-write identity check stops batch")
+            liveIDs = ids
+            replaceWritten = false
+            let postWriteJournal = try executor.pendingBaseline()
+            _ = try await executor.recoverPending(expected: postWriteJournal)
+            require(points == original && !executor.hasPendingRecovery, "post-write conflict is recoverable")
+
+            writes = 0
+            let swapped = FinderTransactionAccess(read: access.read, identify: access.identify,
+                runningPID: access.runningPID, simulatedWrite: access.simulatedWrite,
+                synchronizeJournal: { endpoint, bytes in
+                    try ManagedStateFile.synchronizeEndpoint(endpoint, expected: bytes)
+                    if endpoint.lastPathComponent == "file-organization-pending.json", let bytes {
+                        let replacement = endpoint.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                        try ManagedStateFile.createExclusive(bytes, at: replacement)
+                        try FileManager.default.removeItem(at: endpoint)
+                        try FileManager.default.moveItem(at: replacement, to: endpoint)
+                    }
+                })
+            let swappedExecutor = FileArrangementExecutor(undoURL: url, access: swapped)
+            do {
+                _ = try await swappedExecutor.apply(preview, expectedIdentities: ids)
+                require(false, "same-byte replacement after flush must not authorize writes")
+            } catch FileOrganizationError.recoveryRequired {}
+            require(writes == 0 && swappedExecutor.hasPendingRecovery, "journal identity survives flush boundary")
+            let swappedJournal = try swappedExecutor.pendingBaseline()
+            let pendingPath = url.deletingLastPathComponent().appendingPathComponent("file-organization-pending.json")
+            let beforeRecovery = try ManagedStateFile.ownedVersion(at: pendingPath)
+            let encodedVersion = try JSONEncoder().encode(beforeRecovery)
+            let decodedVersion = try JSONDecoder().decode(ManagedStateFile.OwnedFileVersion.self, from: encodedVersion)
+            require(decodedVersion == beforeRecovery, "worker transport preserves exact journal version")
+            do {
+                _ = try await swappedExecutor.recoverPending(expected: swappedJournal)
+                require(false, "replacement during recovery flush must refuse recovery")
+            } catch {}
+            let afterRecovery = try ManagedStateFile.ownedVersion(at: pendingPath)
+            require(writes == 0 && swappedExecutor.hasPendingRecovery && afterRecovery != beforeRecovery,
+                "recovery flush refusal preserves replaced journal evidence")
+            _ = try await executor.recoverPending(expected: swappedJournal)
+            let retirementFailure = FinderTransactionAccess(read: access.read, identify: access.identify,
+                runningPID: access.runningPID, simulatedWrite: access.simulatedWrite,
+                synchronizeJournal: { endpoint, bytes in
+                    if endpoint.lastPathComponent == "file-organization-pending.json", bytes == nil {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                    try ManagedStateFile.synchronizeEndpoint(endpoint, expected: bytes)
+                })
+            let retirementExecutor = FileArrangementExecutor(undoURL: url, access: retirementFailure)
+            do {
+                _ = try await retirementExecutor.apply(preview, expectedIdentities: ids)
+                require(false, "failed retirement must not report commit success")
+            } catch FileOrganizationError.recoveryRequired {}
+            require(retirementExecutor.hasPendingRecovery, "retirement failure re-establishes active journal")
+            let retirementJournal = try retirementExecutor.pendingBaseline()
+            let committed = try retirementExecutor.undoStateForArchive()
+            _ = try await executor.recoverPending(expected: retirementJournal, expectedUndo: committed)
+            require(points == original && !executor.hasPendingRecovery, "retirement failure recovers exact endpoints")
+        }
+    }
+
+    @MainActor
+    private static func testLegacyRemovalUncertainty() async throws {
+        try await withTemporaryLayoutAsync { url in
+            let plist = url.deletingLastPathComponent().appendingPathComponent("agent.plist")
+            let data = try PropertyListSerialization.data(fromPropertyList: LoginItemManager.launchAgentPropertyList(
+                appURL: URL(fileURLWithPath: "/Applications/Desktop Zones.app")), format: .xml, options: 0)
+            try ManagedStateFile.createExclusive(data, at: plist)
+            let manager = LoginItemManager(launchAgentURL: plist)
+            var calls = 0
+            do {
+                try await manager.removeLegacyLaunchAgent { _ in
+                    calls += 1
+                    let replacement = plist.deletingLastPathComponent().appendingPathComponent("replacement.plist")
+                    try ManagedStateFile.createExclusive(data, at: replacement)
+                    try FileManager.default.removeItem(at: plist)
+                    try FileManager.default.moveItem(at: replacement, to: plist)
+                    return 0
+                }
+                require(false, "replaced plist cannot be removed")
+            } catch {}
+            require(manager.state == .unavailable && calls == 1, "bootout uncertainty blocks further operations")
+            do {
+                try await manager.removeLegacyLaunchAgent { _ in calls += 1; return 0 }
+                require(false, "uncertain service cannot be changed again")
+            } catch {}
+            let preserved = try ManagedStateFile.read(plist)
+            require(calls == 1 && preserved == data, "replacement remains intact")
         }
     }
 

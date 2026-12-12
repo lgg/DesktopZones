@@ -2,7 +2,11 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
-## 0.7.3 (build 28) — control-audit candidate
+## 0.7.3 (build 29) — control-audit follow-up candidate
+
+- Fix optional CI reuse fallback, uncertain legacy login mutation handling, durable journal identity continuity and simulated post-write/retirement fault coverage. See [build 29 ledger](docs/audit-ledger-build29.md). Eight offline promotion/reuse tests passed against exact Git blobs. No hosted CI or release; Swift and native verification pending.
+
+## 0.7.3 (build 28) — historical control-audit candidate
 
 - Consolidates the nine source reliability correction passes: bounded Finder worker and authorization, journal and state staging, wallpaper/AX work, profile lifecycle and safe worker-directory cleanup.
 - First hosted verification (build 21) failed during Swift 6.1 compilation on Intel; ARM64 was canceled. Build 22 fixed journal and membership staging isolation and the incorrect Undo error enum, but compilation revealed additional membership identity-reader isolation, throwing-call and callback conversion errors. Build 23 fixed those compiler diagnostics; ARM64 then reached self-test compilation, revealing two missing async adaptations. Build 24 fixes both test call sites and clarifies the checked AX cast without weakening assertions or concurrency. Both architecture checks passed on build 24 ([run 48856306867, attempt 7](https://github.com/lgg/DesktopZones/actions/runs/48856306867), commit `15ef84e51b5428b5606e423198f56ebf6069ad83`); measured line coverage 43.67%, function coverage 50.26%, region coverage 43.88% on both runners.

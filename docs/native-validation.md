@@ -227,3 +227,10 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 - A12: in an isolated output directory force signature verification failure after publication, interrupt during exclusive move, and replace the destination with an unrelated bundle. Verify rollback restores the old inode only when safe; retain uncertain stage and previous bundle for inspection.
 - A13–A15: replace archive/LaunchAgent/export endpoints with byte-identical independent objects and change link count; verify rejection, preservation of evidence and no further legacy registration after uncertain outcome. Exercise absent export target appearing after confirmation.
 - A16–A18: use isolated disposable macOS fixture and APFS storage, verify fsync/F_FULLFSYNC and directory errors fail closed, simulate failed synchronization and partial coordinate writes, restart Finder and replace a later same-name object between writes. Confirm journal remains until verified recovery and exact endpoints are flushed. Run compile-only AppleScript fixtures and real Finder tests with deliberate permission, view and topology changes. Record latency and throughput under the 15-second worker deadline; no guarantee of system-level CAS or hardware power-loss survival.
+
+## Build 29 — follow-up acceptance (pending)
+
+- Run the new same-byte journal replacement and Codable transport fixtures, including recovery flush replacement, before trusting Finder write authorization. On real macOS, observe refusal, active journal retention and unchanged coordinates when feasible in an isolated test account.
+- Verify bootout failure/identity change blocks subsequent legacy mutations until restart and preserves the independently replaced plist. Use a disposable account, not the owner's login settings.
+- Verify post-item identity replacement stops the remaining batch, and journal retirement failure restores recoverable evidence. Exercise actual APFS and directory flush faults separately from the injected fixtures.
+- Re-run all Build 28 gates against the exact Build 29 revision; historical success does not count.

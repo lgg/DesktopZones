@@ -19,7 +19,11 @@ def reusable_run(runs, repo, sha, workflow_id, current_id, evidence):
             jobs, artifacts = evidence(run["id"])
             promotion.validate_jobs(jobs, sha, run["run_attempt"])
             promotion.artifacts_by_arch(artifacts, run["id"], sha)
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError) as error:
+            print(f"Cannot reuse run {run['id']}: {error}", file=sys.stderr)
+            continue
+        except (subprocess.CalledProcessError, OSError) as error:
+            print(f"Cannot retrieve evidence for run {run['id']}: {error}", file=sys.stderr)
             continue
         return run["id"]
     return None
@@ -46,4 +50,8 @@ def main(repo, sha, current):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    try:
+        main(*sys.argv[1:])
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError) as error:
+        # Reuse is optional. No positive run ID means perform the full build.
+        print(f"CI reuse unavailable; running fresh verification: {error}", file=sys.stderr)

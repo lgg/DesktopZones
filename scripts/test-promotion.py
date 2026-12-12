@@ -1,6 +1,8 @@
 """Offline regression fixtures for preview promotion admission and integrity."""
 import importlib.util
 import tempfile
+import subprocess
+from unittest.mock import patch
 import unittest
 import zipfile
 from pathlib import Path
@@ -110,13 +112,36 @@ class PromotionTests(unittest.TestCase):
                               digest="sha256:" + "1" * 64,
                               workflow_run={"id": run_id, "head_sha": self.sha, "head_branch": "main"})
                          for i, arch in enumerate(promotion.ARCHES, 1)]
+            if run_id == 15:
+                raise subprocess.CalledProcessError(1, ["gh", "api"])
             if run_id == 11:
                 artifacts[0]["expired"] = True
             return [dict(total_count=2, jobs=jobs)], dict(total_count=2, artifacts=artifacts)
         runs = [self.run, {**self.run, "id": 11}, {**self.run, "id": 12, "head_sha": "b" * 40},
                 {**self.run, "id": 13, "event": "pull_request"}, {**self.run, "id": 14}]
-        self.assertEqual(reuse.reusable_run(runs, self.repo, self.sha, 20, 14, evidence), 10)
+        self.assertEqual(reuse.reusable_run(runs + [{**self.run, "id": 15}], self.repo, self.sha, 20, 14, evidence), 10)
         self.assertIsNone(reuse.reusable_run(runs[1:], self.repo, self.sha, 20, 14, evidence))
+
+    def test_reuse_api_failures_fall_back(self):
+        reuse_spec = importlib.util.spec_from_file_location("reuse", Path(__file__).with_name("reuse-ci.py"))
+        reuse = importlib.util.module_from_spec(reuse_spec)
+        reuse_spec.loader.exec_module(reuse)
+        failure = subprocess.CalledProcessError(1, ["gh", "api"])
+        with patch.object(reuse, "api", side_effect=failure):
+            with self.assertRaises(subprocess.CalledProcessError):
+                reuse.main(self.repo, self.sha, 99)
+        def evidence(run_id):
+            raise failure
+        self.assertIsNone(reuse.reusable_run([self.run], self.repo, self.sha, 20, 99, evidence))
+        with patch.object(subprocess, "check_output", side_effect=failure):
+            # Execute the real entry point; no stdout reuse ID on API failure.
+            import runpy
+            import sys
+            import io
+            from contextlib import redirect_stdout
+            with patch.object(sys, "argv", ["reuse-ci.py", self.repo, self.sha, "99"]), redirect_stdout(io.StringIO()) as out:
+                runpy.run_path(str(Path(__file__).with_name("reuse-ci.py")), run_name="__main__")
+            self.assertEqual(out.getvalue(), "")
 
     def test_outer_digest_required(self):
         with tempfile.TemporaryDirectory() as directory:

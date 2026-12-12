@@ -77,7 +77,7 @@ enum ManagedStateFile {
     }
 
     /// Identity of a private staging file before its atomic publication.
-    fileprivate struct StagedIdentity: Equatable, Sendable {
+    fileprivate struct StagedIdentity: Codable, Equatable, Sendable {
         let device: Int64
         let inode: UInt64
         let size: Int64
@@ -166,7 +166,7 @@ enum ManagedStateFile {
         }
     }
 
-    struct OwnedFileVersion: Equatable, Sendable {
+    struct OwnedFileVersion: Codable, Equatable, Sendable {
         fileprivate let identity: StagedIdentity
     }
 
@@ -447,9 +447,11 @@ enum RoutineBackupStore {
     }
 
     static func archive(_ source: URL, expected: Data, prefix: String,
+                        validateSource: () throws -> Void = {},
                         validate: (Data) throws -> Void) throws {
         guard let sourceIdentity = try identity(at: source) else { throw CocoaError(.fileReadUnknown) }
         let active = Slot(url: source, expected: expected, identity: sourceIdentity)
+        try validateSource()
         try validate(expected)
         try requireCurrent(active)
         let directory = source.deletingLastPathComponent()
@@ -470,6 +472,7 @@ enum RoutineBackupStore {
         do {
             try requireCurrent(active)
             try ManagedStateFile.archive(source, to: slot.url, expected: expected) {
+                try validateSource()
                 try requireCurrent(active)
             }
             _ = try requireMoved(active, to: slot.url)

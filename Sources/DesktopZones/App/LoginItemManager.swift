@@ -163,18 +163,22 @@ final class LoginItemManager {
         // A failed bootstrap may have partially registered the job. Keep the
         // exact plist for diagnosis rather than deleting uncertain state.
         try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: data)
-        let exitCode = try await Self.runLaunchctl(["bootstrap", domain, launchAgentURL.path])
-        do { try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: data) }
-        catch {
+        do {
+            let exitCode = try await Self.runLaunchctl(["bootstrap", domain, launchAgentURL.path])
+            try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: data)
+            guard exitCode == 0 else { throw LoginItemError.launchctlFailed(exitCode) }
+        } catch {
             // launchd may already have consumed the original file. Do not
             // register or remove a replacement in this process.
             legacyOutcomeUncertain = true
             throw error
         }
-        guard exitCode == 0 else { throw LoginItemError.launchctlFailed(exitCode) }
     }
 
-    private func removeLegacyLaunchAgent() async throws {
+    // Inject only the process transport for deterministic service-race tests.
+    func removeLegacyLaunchAgent(run injected: (@MainActor ([String]) async throws -> Int32)? = nil) async throws {
+        guard !legacyOutcomeUncertain else { throw LoginItemError.unavailable }
+        let run: @MainActor ([String]) async throws -> Int32 = injected ?? { try await Self.runLaunchctl($0) }
         let version = try ManagedStateFile.ownedVersion(at: launchAgentURL)
         guard let original = try ManagedStateFile.read(launchAgentURL), Self.isOwnedLegacyPlist(original) else {
             throw LoginItemError.unavailable
@@ -182,26 +186,33 @@ final class LoginItemManager {
         let domain = "gui/\(getuid())"
         let target = "\(domain)/\(Self.legacyLabel)"
         try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: original)
-        let status = try await Self.runLaunchctl(["bootout", target])
-        try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: original)
-        if status != 0 {
-            // A failed bootstrap or an interruption after bootout can leave
-            // our plist behind with no registered job. Never treat a generic
-            // bootout failure as successful removal. Corroborate the missing
-            // service in the actual GUI domain using read-only queries.
-            guard Self.isMissingLegacyServiceStatus(status) else {
-                throw LoginItemError.launchctlFailed(status)
-            }
-            let domainStatus = try await Self.runLaunchctl(["print", domain])
+        do {
+            let status = try await run(["bootout", target])
             try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: original)
-            guard domainStatus == 0 else { throw LoginItemError.launchctlFailed(domainStatus) }
-            let serviceStatus = try await Self.runLaunchctl(["print", target])
-            guard Self.permitsLegacyPlistRemoval(bootoutStatus: status,
-                domainStatus: domainStatus, serviceStatus: serviceStatus) else {
-                throw LoginItemError.launchctlFailed(status)
+            if status != 0 {
+                // A failed bootstrap or an interruption after bootout can leave
+                // our plist behind with no registered job. Never treat a generic
+                // bootout failure as successful removal. Corroborate the missing
+                // service in the actual GUI domain using read-only queries.
+                guard Self.isMissingLegacyServiceStatus(status) else {
+                    throw LoginItemError.launchctlFailed(status)
+                }
+                let domainStatus = try await run(["print", domain])
+                try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: original)
+                guard domainStatus == 0 else { throw LoginItemError.launchctlFailed(domainStatus) }
+                let serviceStatus = try await run(["print", target])
+                guard Self.permitsLegacyPlistRemoval(bootoutStatus: status,
+                    domainStatus: domainStatus, serviceStatus: serviceStatus) else {
+                    throw LoginItemError.launchctlFailed(status)
+                }
             }
+            try ManagedStateFile.unlinkOwned(version, at: launchAgentURL, bytes: original)
+        } catch {
+            // Once bootout is dispatched, any failed verification or cleanup
+            // leaves service ownership uncertain until the next process.
+            legacyOutcomeUncertain = true
+            throw error
         }
-        try ManagedStateFile.unlinkOwned(version, at: launchAgentURL, bytes: original)
     }
 
     // launchctl's numeric missing-service statuses are empirical, not a

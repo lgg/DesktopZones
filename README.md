@@ -55,7 +55,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 28 consolidates the nine remaining findings from the build 27 control audits and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 29 addresses the four remaining findings from the build 28 control audit (A02, A14, A16, A17) and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
 ### Hosted CI
 
@@ -128,7 +128,9 @@ DesktopZones is a development fork of [Desktop Zones Native](https://github.com/
 - [Upstream release notes](RELEASE_NOTES.md) — historical releases, not fork releases.
 - [Development documentation](docs/current-status.md) — implementation status and validation evidence.
 
-## Build 28 reliability and resource limits
+## Build 29 reliability and resource limits
+
+See the [build 29 follow-up ledger](docs/audit-ledger-build29.md) for exact journal-version continuity, uncertain login state, CI reuse fallback and expanded failure fixtures.
 
 See [the control-audit ledger](docs/audit-ledger-build28.md) and [the previous ledger](docs/audit-ledger-build27.md). Admission checks editor surfaces before creation and locked surfaces before rendering, with 128 million backing pixels and 256 owned windows, including padding and reserved drop strips. Old topology and obsolete zone/strip surfaces are retired before replacement. If locked presentation exceeds the estimate, the saved layout remains editable provided the editors themselves fit. No actual WindowServer/RSS limit is asserted.
 

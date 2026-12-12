@@ -38,3 +38,9 @@ The main `push` trigger is removed, eliminating automatic duplicate builds after
 ## Build 28 exact-SHA reuse
 
 The Ubuntu admission job consults the existing promotion verifier for each completed successful main run on the exact SHA and accepts only two verified architecture jobs and available artifacts with origin/digest metadata. It excludes the current run, skipped-matrix reuse runs, expired artifacts, PRs and other SHAs. If accepted, the existing run ID is in the step summary and the macOS matrix is skipped; use that original run ID for promotion. If no eligible result exists, run the usual matrix. API failures fail the admission job rather than automatically consuming macOS runner capacity. Offline test covers mixed candidate evidence; live GitHub dispatch remains untested. No new CI was triggered.
+
+## Build 29 optional reuse failure handling
+
+A candidate whose job/artifact evidence cannot be retrieved is skipped; a failed global reuse lookup emits no reuse ID and logs the reason. The ordinary full architecture matrix remains the safe fallback. No admission rule was relaxed; live workflow behavior awaits explicit final CI.
+
+Eight offline promotion/reuse Python tests passed on Linux (`python3 scripts/test-promotion.py -v`). Exact Git blob IDs verified: reuse-ci.py `751dc86feb2e2ec6d6d82bc360e6eb6ca6a49765`, test-promotion.py `0631113f2eb2c410d2b759762f448282e7a8a763`, verify-promotion.py `748ba1f325bb3895c3c26aee5879a7959cca76ca`. Installer tests unchanged and not rerun in this pass.
