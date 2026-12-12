@@ -185,6 +185,23 @@ enum ManagedStateFile {
               try ownedVersion(at: url) == version else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    /// A missing endpoint is an explicit version, not a wildcard.
+    static func requireEndpointVersion(_ version: OwnedFileVersion?, at url: URL, bytes: Data?) throws {
+        if let version, let bytes {
+            try requireOwnedVersion(version, at: url, bytes: bytes)
+        } else {
+            guard version == nil, bytes == nil, !existsOrUncertain(url) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+    }
+
+    static func captureEndpointVersion(at url: URL, expected: Data?) throws -> OwnedFileVersion? {
+        let version = existsOrUncertain(url) ? try ownedVersion(at: url) : nil
+        try requireEndpointVersion(version, at: url, bytes: expected)
+        return version
+    }
+
     static func unlinkOwned(_ version: OwnedFileVersion, at url: URL, bytes: Data) throws {
         try requireOwnedVersion(version, at: url, bytes: bytes)
         guard Darwin.unlink(url.path) == 0 else {

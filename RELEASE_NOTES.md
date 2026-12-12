@@ -2,6 +2,10 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 33) — transaction endpoint identity
+
+- Retain prepared group and active Undo identity, check committed endpoints through journal retirement. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build33.md).
+
 ## 0.7.3 (build 32) — layout identity and command admission
 
 - Retain the main layout's exact file version across reads and writes; reject stale export prompts and consolidate profile errors. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build32.md).

@@ -465,6 +465,7 @@ final class PersistentMembershipStore {
         let transition: PersistentGroupTransition
         let destination: URL
         let source: Data?
+        let sourceVersion: ManagedStateFile.OwnedFileVersion?
         let replacement: ManagedStateFile.PreparedExclusive?
 
         func discard() {
@@ -480,8 +481,10 @@ final class PersistentMembershipStore {
         if let before = transition.before { _ = try Self.decodeDocument(before) }
         if let after = transition.after { _ = try Self.decodeDocument(after) }
         let current = try stateBytes()
+        let version = try ManagedStateFile.captureEndpointVersion(at: url, expected: current)
         if allowAlreadyApplied, current == transition.after {
-            return PreparedTransition(transition: transition, destination: url.standardizedFileURL, source: current, replacement: nil)
+            return PreparedTransition(transition: transition, destination: url.standardizedFileURL,
+                source: current, sourceVersion: version, replacement: nil)
         }
         guard current == transition.before else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
@@ -490,16 +493,30 @@ final class PersistentMembershipStore {
         if let after = transition.after {
             replacement = try await ManagedStateFile.prepareReplacementAsync(after, at: url, expected: current)
         } else { replacement = nil }
-        return PreparedTransition(transition: transition, destination: url.standardizedFileURL, source: current, replacement: replacement)
+        let prepared = PreparedTransition(transition: transition, destination: url.standardizedFileURL,
+            source: current, sourceVersion: version, replacement: replacement)
+        do {
+            try requirePreparedSource(prepared)
+            return prepared
+        } catch {
+            prepared.discard()
+            throw error
+        }
     }
 
     func requirePreparedSource(_ prepared: PreparedTransition) throws {
-        guard prepared.destination == url.standardizedFileURL, try stateBytes() == prepared.source else {
+        guard prepared.destination == url.standardizedFileURL else {
+            throw PersistentMembershipError.invalidDocument
+        }
+        do {
+            try ManagedStateFile.requireEndpointVersion(prepared.sourceVersion, at: url, bytes: prepared.source)
+        } catch {
             throw PersistentMembershipError.conflict(["Saved groups changed after transaction preparation."])
         }
     }
 
-    func commitTransition(_ prepared: PreparedTransition) throws {
+    @discardableResult
+    func commitTransition(_ prepared: PreparedTransition) throws -> ManagedStateFile.OwnedFileVersion? {
         let transition = prepared.transition
         guard prepared.destination == url.standardizedFileURL else {
             throw PersistentMembershipError.invalidDocument
@@ -507,23 +524,28 @@ final class PersistentMembershipStore {
         let current = prepared.source
         if current == transition.after {
             try requirePreparedSource(prepared)
-            return
+            return prepared.sourceVersion
         }
+        try requirePreparedSource(prepared)
         guard current == transition.before else {
             throw PersistentMembershipError.conflict(["Saved groups changed during the coordinate transaction."])
         }
         if transition.after != nil {
             guard let replacement = prepared.replacement else { throw PersistentMembershipError.invalidDocument }
-            try ManagedStateFile.publishReplacement(replacement, expected: current)
-            try ManagedStateFile.verifyExclusive(replacement)
+            try ManagedStateFile.publishReplacement(replacement, expected: current) {
+                try self.requirePreparedSource(prepared)
+            }
+            return try ManagedStateFile.verifyExclusive(replacement)
         } else {
             guard let current else { throw PersistentMembershipError.invalidDocument }
-            try RoutineBackupStore.archive(url, expected: current, prefix: "persistent-membership.restored-absence-") {
-                _ = try Self.decodeDocument($0)
-            }
+            try RoutineBackupStore.archive(url, expected: current, prefix: "persistent-membership.restored-absence-",
+                validateSource: { try self.requirePreparedSource(prepared) }) {
+                    _ = try Self.decodeDocument($0)
+                }
             guard !ManagedStateFile.existsOrUncertain(url) else {
                 throw PersistentMembershipError.conflict(["Saved group absence could not be verified."])
             }
+            return nil
         }
     }
 

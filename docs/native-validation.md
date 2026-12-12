@@ -246,3 +246,7 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 ## Build 32 — layout identity acceptance (pending)
 
 - Run the same-byte layout replacement fixtures for flush, background publication, reset and read-only Finder admission. Verify stale queued export cannot show overwrite consent after lifecycle invalidation. Re-run prior gates at the exact Build 32 SHA.
+
+## Build 33 — transaction identity acceptance (pending)
+
+- Run same-byte group replacement/removal, Undo substitution and committed group substitution during synchronization fixtures. Confirm active journal is retained on mismatch. Re-run prior gates at the exact Build 33 SHA.

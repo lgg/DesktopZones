@@ -918,6 +918,29 @@ enum DesktopZonesSelfTest {
             catch {}
             let actualConflict = try Data(contentsOf: url)
             require(actualConflict == conflicting, "external group update not overwritten")
+            for transition in [groupChange, groupChange.reversed] {
+                guard let source = transition.before else { throw PersistentMembershipError.invalidDocument }
+                try source.write(to: url)
+                let prepared = try await groups.prepareTransition(transition)
+                defer { prepared.discard() }
+                let independent = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                try ManagedStateFile.createExclusive(source, at: independent)
+                try FileManager.default.removeItem(at: url)
+                try FileManager.default.moveItem(at: independent, to: url)
+                let independentVersion = try ManagedStateFile.ownedVersion(at: url)
+                do {
+                    try groups.requirePreparedSource(prepared)
+                    require(false, "same-byte group replacement must revoke preparation")
+                } catch {}
+                do {
+                    try groups.commitTransition(prepared)
+                    require(false, "same-byte group replacement must not be overwritten")
+                } catch {}
+                let preserved = try ManagedStateFile.read(url)
+                let version = try ManagedStateFile.ownedVersion(at: url)
+                require(preserved == source && version == independentVersion,
+                    "independent group file survives stale publication")
+            }
         }
         try await withTemporaryLayoutAsync { url in
             let groups = PersistentMembershipStore(url: url, desktop: nil)
@@ -927,6 +950,21 @@ enum DesktopZonesSelfTest {
             let prepared = try await groups.prepareTransition(create)
             defer { prepared.discard() }
             try groups.commitTransition(prepared)
+            let staleRemoval = try await groups.prepareTransition(create.reversed)
+            defer { staleRemoval.discard() }
+            guard let source = create.after else { throw PersistentMembershipError.invalidDocument }
+            let independent = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+            try ManagedStateFile.createExclusive(source, at: independent)
+            try FileManager.default.removeItem(at: url)
+            try FileManager.default.moveItem(at: independent, to: url)
+            let independentVersion = try ManagedStateFile.ownedVersion(at: url)
+            do {
+                try groups.commitTransition(staleRemoval)
+                require(false, "same-byte group replacement must not be archived")
+            } catch {}
+            let preserved = try ManagedStateFile.read(url)
+            let version = try ManagedStateFile.ownedVersion(at: url)
+            require(preserved == source && version == independentVersion, "independent group survives stale removal")
             let reverse = try await groups.prepareTransition(create.reversed)
             defer { reverse.discard() }
             try groups.commitTransition(reverse)
@@ -1671,6 +1709,79 @@ enum DesktopZonesSelfTest {
             let equalGroups = try ManagedStateFile.read(groupsURL)
             require(equalRestored == priorExact && equalGroups == nil && !executor.hasPendingRecovery,
                 "recovery restores exact predecessor even when committed document is semantically equal")
+
+            var swapped = false
+            var checks = 0
+            let originalVersion = try ManagedStateFile.ownedVersion(at: undoURL)
+            do {
+                _ = try await executor.apply(preview, expectedIdentities: ids, groupChange: transition) {
+                    checks += 1
+                    if checks == 2 {
+                        let independent = undoURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                        try ManagedStateFile.createExclusive(priorExact, at: independent)
+                        try FileManager.default.removeItem(at: undoURL)
+                        try FileManager.default.moveItem(at: independent, to: undoURL)
+                        swapped = true
+                    }
+                }
+                require(false, "same-byte Undo replacement must revoke transaction")
+            } catch {}
+            let preservedUndo = try ManagedStateFile.read(undoURL)
+            let swappedVersion = try ManagedStateFile.ownedVersion(at: undoURL)
+            require(swapped && checks >= 2 && swappedVersion != originalVersion && preservedUndo == priorExact &&
+                !executor.hasPendingRecovery, "pre-journal Undo substitution is preserved and refused")
+
+            // A successful group publication can still be substituted during
+            // endpoint synchronization. The journal must remain recoverable.
+            let flushWitness = undoURL.deletingLastPathComponent().appendingPathComponent("group-flush-witness")
+            let lateAccess = FinderTransactionAccess(read: { snapshot }, identify: { _ in identity },
+                runningPID: { 1234 }, synchronizeJournal: { endpoint, expected in
+                    try ManagedStateFile.synchronizeEndpoint(endpoint, expected: expected)
+                    if endpoint == groupsURL, let expected {
+                        let replacement = endpoint.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                        try ManagedStateFile.createExclusive(expected, at: replacement)
+                        try FileManager.default.removeItem(at: endpoint)
+                        try FileManager.default.moveItem(at: replacement, to: endpoint)
+                        let version = try ManagedStateFile.ownedVersion(at: endpoint)
+                        try ManagedStateFile.createExclusive(JSONEncoder().encode(version), at: flushWitness)
+                    }
+                })
+            let lateExecutor = FileArrangementExecutor(undoURL: undoURL, access: lateAccess)
+            do {
+                _ = try await lateExecutor.apply(preview, expectedIdentities: ids, groupChange: transition)
+                require(false, "same-byte group substitution during flush must block retirement")
+            } catch FileOrganizationError.recoveryRequired {}
+            let lateGroups = try ManagedStateFile.read(groupsURL)
+            guard let witness = try ManagedStateFile.read(flushWitness) else {
+                throw PersistentMembershipError.invalidDocument
+            }
+            let witnessedVersion = try JSONDecoder().decode(ManagedStateFile.OwnedFileVersion.self, from: witness)
+            let liveGroupVersion = try ManagedStateFile.ownedVersion(at: groupsURL)
+            require(lateExecutor.hasPendingRecovery && lateGroups == bytes && !lateExecutor.canUndo &&
+                witnessedVersion == liveGroupVersion,
+                "post-publication group replacement leaves active journal and exact independent endpoint")
+            let journalBeforeSwap = try lateExecutor.pendingBaseline()
+            let committedBeforeSwap = try lateExecutor.undoStateForArchive()
+            var swappedJournalVersion: ManagedStateFile.OwnedFileVersion?
+            do {
+                _ = try await lateExecutor.recoverPending(expected: journalBeforeSwap, expectedUndo: committedBeforeSwap) {
+                    if swappedJournalVersion == nil {
+                        let replacement = pendingURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                        try ManagedStateFile.createExclusive(journalBeforeSwap, at: replacement)
+                        try FileManager.default.removeItem(at: pendingURL)
+                        try FileManager.default.moveItem(at: replacement, to: pendingURL)
+                        swappedJournalVersion = try ManagedStateFile.ownedVersion(at: pendingURL)
+                    }
+                }
+                require(false, "same-byte journal substitution after recovery admission must be refused")
+            } catch {}
+            let preservedJournal = try lateExecutor.pendingBaseline()
+            let preservedJournalVersion = try ManagedStateFile.ownedVersion(at: pendingURL)
+            let preservedGroups = try ManagedStateFile.read(groupsURL)
+            let preservedCommittedUndo = try lateExecutor.undoStateForArchive()
+            require(swappedJournalVersion == preservedJournalVersion && preservedJournal == journalBeforeSwap &&
+                preservedGroups == bytes && preservedCommittedUndo == committedBeforeSwap && lateExecutor.hasPendingRecovery,
+                "recovery refuses a substituted journal before altering committed endpoints")
         }
     }
 
