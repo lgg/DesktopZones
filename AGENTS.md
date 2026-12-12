@@ -55,3 +55,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 39 supersedes Build 38 for exact-SHA verification; bind bundle identifier/signature verification to the admitted directory identity before publication. No CI or publication requested.
 
 - Build 40 supersedes Build 39 for exact-SHA verification. Protect application/worker lease files and legacy login registration from layout export; revalidate asynchronous watcher observations before adoption. No intermediate CI or release.
+
+- Build 41 supersedes Build 40. Identity batches must retain the admitted Desktop root and revision; membership publication must revalidate fresh Finder geometry after staging. No intermediate CI or release.

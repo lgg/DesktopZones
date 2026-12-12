@@ -218,7 +218,8 @@ final class FileOrganizationController {
         guard try FinderMembershipService.runningFinderPID() == baseline.finderPID,
               AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == baseline.finderPID else { return }
-        try await persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot) {
+        try await persistentGroups.synchronizeDrag(baseline, evidence: evidence, after: snapshot,
+            readCurrent: { try await self.requireEnabledScanAsync(zones: zones, nativeDragCompletion: true) }) {
             try self.ensureCurrent(zones)
             guard try FinderMembershipService.runningFinderPID() == baseline.finderPID,
                   AXIsProcessTrusted(), NSEvent.pressedMouseButtons == 0,
@@ -255,7 +256,8 @@ final class FileOrganizationController {
             guard FinderDesktopPreferenceEvidence.read() == .compatible else {
                 throw PersistentMembershipError.conflict([L10n.text("Cannot capture groups from unverified Finder geometry. Confirm Sort By None and Stacks off.")])
             }
-            let saved = try await persistentGroups.capture(latest, expectedBaseline: baseline, expectedIdentities: expected) {
+            let saved = try await persistentGroups.capture(latest, expectedBaseline: baseline, expectedIdentities: expected,
+                readCurrent: { try await self.requireEnabledScanAsync(zones: zones) }) {
                 try self.ensureCurrent(zones)
                 guard FinderDesktopPreferenceEvidence.read() == .compatible else { throw CancellationError() }
             }

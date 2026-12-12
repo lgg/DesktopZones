@@ -39,6 +39,7 @@ enum DesktopZonesSelfTest {
         try testNativeHideEvidenceAndJournal()
         try testNativeHideTransitionSession()
         try await testGroupPublicationContext()
+        try testIdentityBatchRootContinuity()
         try await testDirectoryEntrySignatures()
         try await testDirectoryEntryBudget()
         try await testDropOriginVerification()
@@ -1020,7 +1021,8 @@ enum DesktopZonesSelfTest {
             let current = try await groups.captureBaselineAsync()
             require(current.bytes == existing, "background membership read captures exact existing bytes")
             do {
-                _ = try await groups.capture(FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: []), expectedBaseline: baseline)
+                _ = try await groups.capture(FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: []), expectedBaseline: baseline,
+                    readCurrent: { FileMembershipSnapshot(finderItemCount: 0, memberships: [], outsideItems: [], failures: []) })
                 require(false, "stale capture baseline rejected")
             } catch {}
             let preserved = try Data(contentsOf: url)
@@ -3256,7 +3258,7 @@ enum DesktopZonesSelfTest {
             let emptyBaseline = try store.captureBaseline()
             var validationCalls = 0
             do {
-                _ = try await store.capture(snapshot, expectedBaseline: emptyBaseline) {
+                _ = try await store.capture(snapshot, expectedBaseline: emptyBaseline, readCurrent: { snapshot }) {
                     validationCalls += 1
                     if validationCalls == 2 { throw CancellationError() }
                 }
@@ -3264,16 +3266,70 @@ enum DesktopZonesSelfTest {
             } catch is CancellationError {}
             let absent = try ManagedStateFile.read(url)
             require(validationCalls == 2 && absent == nil, "final guard cancels staged publication without a new group file")
-            let count = try await store.capture(snapshot, expectedBaseline: emptyBaseline)
+            let count = try await store.capture(snapshot, expectedBaseline: emptyBaseline, readCurrent: { snapshot })
             require(count == 1, "same group capture succeeds without cancellation")
             let baseline = try store.captureBaseline()
             let moved = FileMembershipSnapshot(finderItemCount: 1,
                 memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: zone), items: [])],
                 outsideItems: [FinderDesktopEntry(name: entry.name, position: [100, 100], finderURL: file.absoluteString)],
                 failures: [], iconMetrics: .baseline)
+            // A fresh identity check alone cannot establish that the same
+            // icons still occupy the confirmed positions after staging.
+            var geometryReads = 0
+            do {
+                _ = try await store.capture(moved, expectedBaseline: baseline, readCurrent: {
+                    geometryReads += 1
+                    return snapshot
+                })
+                require(false, "stale geometry cannot authorize a new group document")
+            } catch PersistentMembershipError.conflict {}
+            let afterGeometryRefusal = try store.captureBaseline()
+            require(geometryReads == 1 && afterGeometryRefusal == baseline,
+                "geometry drift preserves exact active group endpoint")
+            do {
+                _ = try await store.capture(snapshot, expectedBaseline: baseline, readCurrent: { moved })
+                require(false, "no-op capture still requires fresh geometry")
+            } catch PersistentMembershipError.conflict {}
+            let afterNoopRefusal = try store.captureBaseline()
+            require(afterNoopRefusal == baseline, "stale no-op capture preserves exact endpoint")
+            let dragURL = url.deletingLastPathComponent().appendingPathComponent("drag-groups.json")
+            let dragStore = PersistentMembershipStore(url: dragURL, desktop: desktop)
+            let outsidePosition = [Int(zone.x) - 100, Int(zone.y) - 100]
+            let beforeDrag = FileMembershipSnapshot(finderItemCount: 1,
+                memberships: [ZoneFileMembership(zone: FileZoneGeometry(zone: zone), items: [])],
+                outsideItems: [FinderDesktopEntry(name: entry.name, position: outsidePosition, finderURL: file.absoluteString)],
+                failures: [], iconMetrics: .baseline)
+            let dragTopology = LayoutTopology(primaryID: "main", screens: [
+                .init(id: "main", x: 0, y: 0, width: 1200, height: 800, scale: 1)
+            ])
+            let dragIDs = try await dragStore.captureIdentities(beforeDrag)
+            let dragBaseline = NativeDragBaseline(finderPID: 123, zones: [zone], topology: dragTopology,
+                snapshot: beforeDrag, identities: dragIDs, selectedNames: [entry.name],
+                state: try dragStore.captureBaseline())
+            let evidence = NativeDragEvidence(sourceName: entry.name,
+                start: CGPoint(x: outsidePosition[0], y: outsidePosition[1]),
+                end: CGPoint(x: point[0], y: point[1]))
+            require(evidence.matches(before: beforeDrag, after: snapshot, selectedNames: [entry.name]),
+                "native drag fixture is an otherwise admitted gesture")
+            var dragReads = 0
+            do {
+                try await dragStore.synchronizeDrag(dragBaseline, evidence: evidence, after: snapshot, readCurrent: {
+                    dragReads += 1
+                    return moved
+                })
+                require(false, "native drag cannot publish stale geometry")
+            } catch PersistentMembershipError.conflict {}
+            let refusedDrag = try dragStore.captureBaseline()
+            require(dragReads == 1 && refusedDrag == dragBaseline.state,
+                "late drag scan preserves absent group state")
+            try await dragStore.synchronizeDrag(dragBaseline, evidence: evidence, after: snapshot,
+                readCurrent: { snapshot })
+            let acceptedDrag = try dragStore.load()
+            require(acceptedDrag.members.count == 1 && acceptedDrag.members[0].zoneID == zone.id,
+                "fresh native drag geometry commits the intended assignment")
             var replacementChecks = 0
             do {
-                _ = try await store.capture(moved, expectedBaseline: baseline) {
+                _ = try await store.capture(moved, expectedBaseline: baseline, readCurrent: { moved }) {
                     replacementChecks += 1
                     if replacementChecks == 2 { throw CancellationError() }
                 }
@@ -3293,14 +3349,14 @@ enum DesktopZonesSelfTest {
             let independentVersion = try substitute()
             require(independentVersion != originalVersion, "independent membership identity differs")
             do {
-                _ = try await store.capture(snapshot, expectedBaseline: baseline)
+                _ = try await store.capture(snapshot, expectedBaseline: baseline, readCurrent: { snapshot })
                 require(false, "stale no-op group confirmation must be refused")
             } catch {}
             let fresh = try await store.captureBaselineAsync()
             var lateVersion: ManagedStateFile.OwnedFileVersion?
             var checks = 0
             do {
-                _ = try await store.capture(moved, expectedBaseline: fresh) {
+                _ = try await store.capture(moved, expectedBaseline: fresh, readCurrent: { moved }) {
                     checks += 1
                     if checks == 2 { lateVersion = try substitute() }
                 }
@@ -3315,6 +3371,48 @@ enum DesktopZonesSelfTest {
                 try other.requireBaseline(emptyBaseline)
                 require(false, "absent membership confirmation is bound to the original path")
             } catch {}
+        }
+    }
+
+    private static func testIdentityBatchRootContinuity() throws {
+        try withTemporaryLayout { url in
+            let root = url.deletingLastPathComponent()
+            let first = root.appendingPathComponent("first", isDirectory: true)
+            let second = root.appendingPathComponent("second", isDirectory: true)
+            try FileManager.default.createDirectory(at: first, withIntermediateDirectories: false)
+            try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
+            let alias = root.appendingPathComponent("DesktopLink")
+            let names = ["a.txt", "b.txt"]
+            for strict in [true, false] {
+                for retarget in [true, false] {
+                    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: first)
+                    var calls = 0
+                    do {
+                        _ = try PersistentMembershipStore.readIdentityBatch(names: names, desktop: alias, strict: strict) { name, resolved in
+                            calls += 1
+                            require(resolved == first.resolvingSymlinksInPath().standardizedFileURL, "identity batch uses the admitted resolved root")
+                            if retarget {
+                                try FileManager.default.removeItem(at: alias)
+                                try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: second)
+                            } else {
+                                try Data([1]).write(to: first.appendingPathComponent(UUID().uuidString))
+                            }
+                            if !strict { throw PersistentMembershipError.unavailable(name) }
+                            return DesktopFileIdentity(volume: "fixture", inode: 1, created: Date(timeIntervalSince1970: 1))
+                        }
+                        require(false, "changed directory cannot produce a partial identity batch")
+                    } catch PersistentMembershipError.conflict {}
+                    require(calls == 1, "batch stops before reading any identity from a new root or revision")
+                    try FileManager.default.removeItem(at: alias)
+                }
+            }
+            try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: first)
+            let expected = DesktopFileIdentity(volume: "fixture", inode: 2, created: Date(timeIntervalSince1970: 1))
+            let result = try PersistentMembershipStore.readIdentityBatch(names: names, desktop: alias, strict: false) { name, _ in
+                if name == names[1] { throw PersistentMembershipError.unavailable(name) }
+                return expected
+            }
+            require(result == [names[0]: expected], "stable root still allows best-effort omission of an unavailable item")
         }
     }
 

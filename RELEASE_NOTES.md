@@ -2,6 +2,12 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 41) — Membership evidence continuity
+
+- Bind every identity batch to a single Desktop root and revision, including best-effort reads.
+- Require fresh Finder geometry after membership staging for explicit capture, native drag and visible synchronization; no-op capture also revalidates.
+- Add source regressions; hosted verification and native acceptance remain pending.
+
 ## 0.7.3 (build 40) — Export and directory observation safety
 
 - Refuse layout export to the app/worker lock files or legacy login-agent endpoint, including directory aliases.

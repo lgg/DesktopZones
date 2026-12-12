@@ -284,25 +284,46 @@ final class PersistentMembershipStore {
             identityQueue.async {
                 continuation.resume(with: Result {
                     let manager = FileManager()
-                    if strict {
-                        return try Self.identities(names: names) {
-                            try Self.readIdentity(for: $0, desktop: desktop, fileManager: manager)
-                        }
+                    return try Self.readIdentityBatch(names: names, desktop: desktop, strict: strict) { name, root in
+                        try Self.readIdentity(for: name, desktop: root, fileManager: manager)
                     }
-                    var result: [String: DesktopFileIdentity] = [:]
-                    for name in names {
-                        do { result[name] = try Self.readIdentity(for: name, desktop: desktop, fileManager: manager) }
-                        catch PersistentMembershipError.unavailable { continue }
-                    }
-                    guard Set(result.values).count == result.count else {
-                        throw PersistentMembershipError.invalidDocument
-                    }
-                    return result
                 })
             }
         }
         try Task.checkCancellation()
         return identities
+    }
+
+    /// Bind an entire batch to a single resolved Desktop and directory
+    /// revision. A best-effort item lookup may omit an unavailable file,
+    /// but must never omit a root change or return mixed-root identities.
+    nonisolated static func readIdentityBatch(names: [String], desktop: URL?, strict: Bool,
+        identify: (String, URL) throws -> DesktopFileIdentity) throws -> [String: DesktopFileIdentity] {
+        guard names.count <= 4096, FileMembershipSnapshot.unambiguousNames(names),
+              !strict || names.allSatisfy(Self.isSafeName) else { throw PersistentMembershipError.invalidDocument }
+        guard !names.isEmpty else { return [:] }
+        guard let desktop else {
+            if strict { throw PersistentMembershipError.unavailable(names[0]) }
+            return [:]
+        }
+        let origin = try DesktopDropOrigin.capture(desktop)
+        var result: [String: DesktopFileIdentity] = [:]
+        var seen = Set<DesktopFileIdentity>()
+        for name in names {
+            try origin.verify()
+            do {
+                guard Self.isSafeName(name) else { throw PersistentMembershipError.unavailable(name) }
+                let identity = try identify(name, origin.resolved)
+                guard identity.isValid, seen.insert(identity).inserted else {
+                    throw PersistentMembershipError.invalidDocument
+                }
+                result[name] = identity
+            } catch PersistentMembershipError.unavailable where !strict {
+                // A missing item is distinct from a changed directory.
+            }
+            try origin.verify()
+        }
+        return result
     }
 
     nonisolated static func identities(names: [String], identify: (String) throws -> DesktopFileIdentity) throws -> [String: DesktopFileIdentity] {
@@ -402,6 +423,7 @@ final class PersistentMembershipStore {
 
     func capture(_ snapshot: FileMembershipSnapshot, expectedBaseline: Baseline,
                  expectedIdentities: [String: DesktopFileIdentity]? = nil,
+                 readCurrent: @MainActor () async throws -> FileMembershipSnapshot,
                  validateContext: () throws -> Void = {}) async throws -> Int {
         try requireBaseline(expectedBaseline)
         let previous = try expectedBaseline.bytes.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
@@ -417,6 +439,7 @@ final class PersistentMembershipStore {
             guard try await self.captureIdentities(snapshot) == captured else {
                 throw PersistentMembershipError.conflict(["Desktop identities changed during group capture."])
             }
+            try Self.requireCurrentGeometry(snapshot, observed: try await readCurrent())
         }
         if expectedBaseline.bytes != nil, Set(previous.members) == Set(document.members) {
             try await revalidate()
@@ -562,7 +585,9 @@ final class PersistentMembershipStore {
     }
 
     func synchronizeDrag(_ baseline: NativeDragBaseline, evidence: NativeDragEvidence,
-                         after: FileMembershipSnapshot, validateContext: () throws -> Void = {}) async throws {
+                         after: FileMembershipSnapshot,
+                         readCurrent: @MainActor () async throws -> FileMembershipSnapshot,
+                         validateContext: () throws -> Void = {}) async throws {
         guard evidence.matches(before: baseline.snapshot, after: after, selectedNames: baseline.selectedNames) else { return }
         try requireBaseline(baseline.state)
         let previous = try baseline.state.bytes.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
@@ -584,6 +609,7 @@ final class PersistentMembershipStore {
             guard verified == baseline.identities else {
                 throw PersistentMembershipError.conflict(["Desktop identity changed before group publication."])
             }
+            try Self.requireCurrentGeometry(after, observed: try await readCurrent())
         }, validateContext: validateContext)
     }
 
@@ -643,7 +669,14 @@ final class PersistentMembershipStore {
         return document
     }
 
-    func synchronizeVisible(_ snapshot: FileMembershipSnapshot) async throws {
+    static func requireCurrentGeometry(_ expected: FileMembershipSnapshot, observed: FileMembershipSnapshot) throws {
+        guard expected.supportsGeometryCapture, observed.supportsGeometryCapture, expected == observed else {
+            throw PersistentMembershipError.conflict(["Desktop contents or Finder geometry changed before group publication."])
+        }
+    }
+
+    func synchronizeVisible(_ snapshot: FileMembershipSnapshot,
+                            readCurrent: @MainActor () async throws -> FileMembershipSnapshot) async throws {
         let baseline = try await captureBaselineAsync()
         let previous = try baseline.bytes.map(Self.decodeDocument) ?? PersistentZoneDocument(version: 1, members: [])
         let captured = try await captureIdentities(snapshot)
@@ -652,6 +685,7 @@ final class PersistentMembershipStore {
             return identity
         }
         guard Set(document.members) != Set(previous.members) else {
+            try Self.requireCurrentGeometry(snapshot, observed: try await readCurrent())
             try requireBaseline(baseline)
             return
         }
@@ -659,6 +693,7 @@ final class PersistentMembershipStore {
             guard try await self.captureIdentities(snapshot) == captured else {
                 throw PersistentMembershipError.conflict(["Desktop identities changed during group synchronization."])
             }
+            try Self.requireCurrentGeometry(snapshot, observed: try await readCurrent())
         }, validateContext: {})
     }
 
