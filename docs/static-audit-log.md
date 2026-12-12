@@ -260,3 +260,7 @@ Build 30 addresses code-quality finding Q01: bind named layout profile catalog c
 ## Build 31 targeted code-quality follow-up
 
 Build 31 corrects Q02 (watcher restart revalidates the live alias/root/version after asynchronous observation; same-root drift schedules a fresh observation, not stale success; no stamps during active observations), Q03 (Quick Hide independently bounds full-resolution native cover surfaces before wallpaper decoding), and Q04 (permanently discarded overlay/cover windows close through one shared retirement path, including rejected cover preparation). New Swift regression sources cover restart-time mutation/alias retargeting and native cover budget boundaries. WindowServer memory reclamation and runtime lifecycle checks remain native acceptance tasks. No CI, build or release was started.
+
+## Build 32 targeted code-quality follow-up
+
+Build 32 corrects Q05: the main layout baseline retains the exact owned file version and bytes from initial read through synchronous save, background save, layout replacement, corrupt backup and read-only Finder admission. Same-byte independent replacements fail closed; verified publication supplies the new identity. Q06 checks the original manual-consent generation before a queued export task may open an overwrite confirmation, and consolidates profile save/removal error handling into the existing layout error reporter. New regression sources exercise four layout identity paths. Native execution and final CI remain pending; no OS-level compare-and-swap is claimed.

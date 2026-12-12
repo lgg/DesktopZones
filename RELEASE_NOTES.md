@@ -2,6 +2,10 @@
 
 > Fork candidate notes followed by historical upstream release notes. The upstream rollback/permission claims do not describe the current journal-based implementation. See [current fork status](docs/current-status.md) and [audit ledger](docs/static-audit-log.md).
 
+## 0.7.3 (build 32) — layout identity and command admission
+
+- Retain the main layout's exact file version across reads and writes; reject stale export prompts and consolidate profile errors. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build32.md).
+
 ## 0.7.3 (build 31) — watcher and presentation lifecycle
 
 - Revalidate Desktop watcher restart after asynchronous reads; bound native Quick Hide cover surfaces independently of wallpaper resolution; close permanently retired windows. Regression sources added; hosted/native verification pending. [Audit](docs/code-quality-audit-build31.md).

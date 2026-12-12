@@ -37,3 +37,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 - Build 30 supersedes Build 29 for the final hosted gate. Q01 profile catalog identity is fixed at source level; the new Swift regression must execute in the explicitly authorized final CI.
 
 - Build 31 supersedes Build 30 for exact-SHA final verification. Q02–Q04 source corrections are integrated; run new watcher/budget regressions only with explicitly authorized verification.
+
+- Build 32 supersedes Build 31 for exact-SHA final verification. Q05–Q06 source corrections are integrated; run new layout identity regression sources with explicitly authorized verification.

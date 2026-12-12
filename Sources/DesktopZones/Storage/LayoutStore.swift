@@ -544,6 +544,7 @@ final class LayoutStore {
     private(set) var lastPersistenceError: String?
     private(set) var loadedValidDocument = false
     private var lastSavedData: Data?
+    private var lastSavedVersion: ManagedStateFile.OwnedFileVersion?
 
     init(storageURL: URL = LayoutStore.defaultStorageURL, viewport: CGSize, readOnly: Bool = false) {
         self.storageURL = storageURL
@@ -858,6 +859,7 @@ final class LayoutStore {
         let previousDisplays = displayViewports
         let previousPrimary = primaryDisplayID
         let expected = lastSavedData
+        let expectedVersion = lastSavedVersion
         let destination = storageURL
         isReplacing = true
         var committed = false
@@ -870,7 +872,7 @@ final class LayoutStore {
             let prepared: ManagedStateFile.PreparedExclusive = try await withCheckedThrowingContinuation { continuation in
                 Self.saveQueue.async {
                     continuation.resume(with: Result {
-                        guard try ManagedStateFile.read(destination) == expected else { throw LayoutError.externalChange }
+                        try Self.requireDiskVersion(at: destination, bytes: expected, version: expectedVersion)
                         let directory = destination.deletingLastPathComponent()
                         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                         let replacement = try Self.encode(candidate)
@@ -884,15 +886,18 @@ final class LayoutStore {
             try Task.checkCancellation()
             guard saveGeneration == generation, zones == previous, viewport == previousViewport,
                   displayViewports == previousDisplays, primaryDisplayID == previousPrimary,
-                  lastSavedData == expected, !writesBlocked else { throw CancellationError() }
+                  lastSavedData == expected, lastSavedVersion == expectedVersion, !writesBlocked else { throw CancellationError() }
             try validateContext()
             guard saveGeneration == generation, zones == previous, viewport == previousViewport,
                   displayViewports == previousDisplays, primaryDisplayID == previousPrimary,
-                  lastSavedData == expected, !writesBlocked else { throw CancellationError() }
+                  lastSavedData == expected, lastSavedVersion == expectedVersion, !writesBlocked else { throw CancellationError() }
             try verifyDiskBaseline()
-            try ManagedStateFile.publishReplacement(prepared, expected: expected)
-            try ManagedStateFile.verifyExclusive(prepared)
+            try ManagedStateFile.publishReplacement(prepared, expected: expected) {
+                try self.verifyDiskBaseline()
+            }
+            let publishedVersion = try ManagedStateFile.verifyExclusive(prepared)
             lastSavedData = prepared.bytes
+            lastSavedVersion = publishedVersion
             zones = candidate
             nextOffset = 0
             lastPersistenceError = nil
@@ -977,12 +982,13 @@ final class LayoutStore {
         let prepared: ManagedStateFile.PreparedExclusive?
     }
 
-    private nonisolated static func prepareSave(zones: [Zone], url: URL, expected: Data?) async throws -> BackgroundSave {
+    private nonisolated static func prepareSave(zones: [Zone], url: URL, expected: Data?,
+                                               expectedVersion: ManagedStateFile.OwnedFileVersion?) async throws -> BackgroundSave {
         try await withCheckedThrowingContinuation { continuation in
             saveQueue.async {
                 continuation.resume(with: Result {
                     let bytes = try Self.encode(zones)
-                    guard try ManagedStateFile.read(url) == expected else { throw LayoutError.externalChange }
+                    try Self.requireDiskVersion(at: url, bytes: expected, version: expectedVersion)
                     guard bytes != expected else { return BackgroundSave(bytes: bytes, prepared: nil) }
                     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     let prepared = try ManagedStateFile.prepareExclusive(bytes, at: url)
@@ -1007,19 +1013,24 @@ final class LayoutStore {
         }
         let snapshot = zones
         let expected = lastSavedData
+        let expectedVersion = lastSavedVersion
         do {
-            let result = try await Self.prepareSave(zones: snapshot, url: storageURL, expected: expected)
+            let result = try await Self.prepareSave(zones: snapshot, url: storageURL,
+                expected: expected, expectedVersion: expectedVersion)
             defer { if let prepared = result.prepared { ManagedStateFile.discardPrepared(prepared) } }
             onPrepared()
             // Staging has no effect on the active layout. A newer edit,
             // explicit flush, reset, import or quit invalidates this generation.
             guard generation == saveGeneration, !writesBlocked, !isReplacing, !Task.isCancelled,
-                  zones == snapshot, lastSavedData == expected else { return }
+                  zones == snapshot, lastSavedData == expected, lastSavedVersion == expectedVersion else { return }
             try verifyDiskBaseline()
             if let prepared = result.prepared {
-                try ManagedStateFile.publishReplacement(prepared, expected: expected)
-                try ManagedStateFile.verifyExclusive(prepared)
+                try ManagedStateFile.publishReplacement(prepared, expected: expected) {
+                    try self.verifyDiskBaseline()
+                }
+                let publishedVersion = try ManagedStateFile.verifyExclusive(prepared)
                 lastSavedData = result.bytes
+                lastSavedVersion = publishedVersion
             }
             lastPersistenceError = nil
         } catch {
@@ -1041,8 +1052,13 @@ final class LayoutStore {
 
     private func load() {
         do {
-            guard let data = try ManagedStateFile.read(storageURL) else { save(); return }
+            let version = ManagedStateFile.existsOrUncertain(storageURL)
+                ? try ManagedStateFile.ownedVersion(at: storageURL) : nil
+            let bytes = try ManagedStateFile.read(storageURL)
+            try Self.requireDiskVersion(at: storageURL, bytes: bytes, version: version)
+            guard let data = bytes else { save(); return }
             lastSavedData = data
+            lastSavedVersion = version
             struct Header: Decodable { let version: Int }
             let header = try JSONDecoder().decode(Header.self, from: data)
             guard header.version == LayoutDocument.currentVersion else {
@@ -1073,11 +1089,20 @@ final class LayoutStore {
             if data != lastSavedData {
                 try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(),
                     withIntermediateDirectories: true)
-                try ManagedStateFile.replace(data, at: storageURL, expected: lastSavedData)
+                let prepared = try ManagedStateFile.prepareExclusive(data, at: storageURL)
+                defer { ManagedStateFile.discardPrepared(prepared) }
+                try ManagedStateFile.publishReplacement(prepared, expected: lastSavedData) {
+                    try self.verifyDiskBaseline()
+                }
+                let publishedVersion = try ManagedStateFile.verifyExclusive(prepared)
                 lastSavedData = data
+                lastSavedVersion = publishedVersion
             }
             lastPersistenceError = nil
         } catch {
+            // Publication may have reached disk before verification failed.
+            // Revalidate the retained baseline before allowing another write.
+            do { try verifyDiskBaseline() } catch { return }
             lastPersistenceError = error.localizedDescription
             NSLog("Desktop Zones could not save layout: \(error.localizedDescription)")
         }
@@ -1141,8 +1166,10 @@ final class LayoutStore {
               LayoutValidation.valid(document.zones),
               document.zones.allSatisfy({ $0.displayID != nil }),
               document.zones == zones else { return false }
-        do { return try ManagedStateFile.read(storageURL) == lastSavedData }
-        catch { return false }
+        do {
+            try Self.requireDiskVersion(at: storageURL, bytes: lastSavedData, version: lastSavedVersion)
+            return true
+        } catch { return false }
     }
 
     var hasUnsavedChanges: Bool {
@@ -1157,20 +1184,27 @@ final class LayoutStore {
         catch { return false }
     }
 
+    private nonisolated static func requireDiskVersion(at url: URL, bytes: Data?,
+                                                       version: ManagedStateFile.OwnedFileVersion?) throws {
+        if let bytes, let version {
+            do { try ManagedStateFile.requireOwnedVersion(version, at: url, bytes: bytes) }
+            catch { throw LayoutError.externalChange }
+        } else {
+            guard bytes == nil, version == nil, !ManagedStateFile.existsOrUncertain(url) else {
+                throw LayoutError.externalChange
+            }
+        }
+    }
+
     private func verifyDiskBaseline() throws {
-        // Atomic replacement protects against torn writes, but does not detect
-        // another process editing our file between operations.
-        let current: Data?
-        do { current = try ManagedStateFile.read(storageURL) }
-        catch {
+        // Identity plus bytes detects independently replaced files, not just
+        // different JSON. The final rename is not an OS-level compare-and-swap.
+        do {
+            try Self.requireDiskVersion(at: storageURL, bytes: lastSavedData, version: lastSavedVersion)
+        } catch {
             writesBlocked = true
             lastPersistenceError = error.localizedDescription
             throw error
-        }
-        guard current == lastSavedData else {
-            writesBlocked = true
-            lastPersistenceError = "Layout changed on disk; automatic writes disabled. Restart to reload."
-            throw LayoutError.externalChange
         }
     }
 
@@ -1183,7 +1217,8 @@ final class LayoutStore {
         let backupURL = storageURL.deletingLastPathComponent()
             .appendingPathComponent(filename)
         do {
-            guard let baseline = lastSavedData, try ManagedStateFile.read(storageURL) == baseline else { return false }
+            guard let baseline = lastSavedData else { return false }
+            try Self.requireDiskVersion(at: storageURL, bytes: baseline, version: lastSavedVersion)
             try ManagedStateFile.createExclusive(baseline, at: backupURL)
             NSLog("Desktop Zones backed up invalid layout to \(backupURL.path)")
             return true

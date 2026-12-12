@@ -4,7 +4,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 
 ## Execution policy
 - On 2026-12-08 the owner authorized integrating the current development source into `main` as an unreleased preview. This is not a native acceptance sign-off or approval to run CI or publish binaries. See [current status](docs/current-status.md).
-- Build 24 passed both hosted architectures in [run 48856306867](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 28 consolidates the nine remaining control-audit findings; the owner requested code-only consolidation without intermediate CI. Build 29 addresses four additional control-audit findings; build 30 adds Q01 profile-catalog identity validation; build 31 addresses Q02–Q04 watcher and window lifecycle/resource findings; final hosted verification of build 31 requires a separate explicit dispatch; if exact-SHA verified packages exist, reuse their original run. Keep native acceptance and preview promotion separate.
+- Build 24 passed both hosted architectures in [run 48856306867](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 28 consolidates the nine remaining control-audit findings; the owner requested code-only consolidation without intermediate CI. Build 29 addresses four additional control-audit findings; build 30 adds Q01 profile-catalog identity validation; build 31 addresses Q02–Q04 watcher and window lifecycle/resource findings; build 32 addresses Q05–Q06 layout identity and deferred export admission; final hosted verification of build 32 requires a separate explicit dispatch; if exact-SHA verified packages exist, reuse their original run. Keep native acceptance and preview promotion separate.
 - Hosted CI compiles and runs self-tests and verifies packaged bundles; real Finder/AX behavior still requires separate native acceptance.
 - Preserve upstream attribution.
 - Prefer public macOS APIs; no file deletion/moving by default, no unnecessary permissions, no polling where events suffice. Preserve existing layout and Finder settings; fail safely.
@@ -30,7 +30,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
 - [x] Conclude the static audit cycle at owner direction after the Build 29 targeted follow-up. Historical review counters remain in the [static audit ledger](docs/static-audit-log.md); native verification and future defect-triggered reviews remain separate.
 
-## Final gate (build 31 CI deferred; native acceptance pending)
+## Final gate (build 32 CI deferred; native acceptance pending)
 - [x] Build 24: successful hosted CI, both architectures, ZIP/DMG artifacts and checksums; historical verified revision only.
 - [x] Implement separate promotion workflow and offline regression fixtures (six local Python tests passed).
 - [x] Implement A01–A11 and regression fixtures; thirteen offline Python tests passed. See [ledger](docs/audit-ledger-build27.md).
@@ -39,7 +39,8 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [x] Close the remaining A17 regression-source finding: prove post-archive fault injection and exact recovery endpoints; [closure ledger](docs/audit-ledger-build29.md). No new runtime results.
 - [x] Correct Q01 profile catalog identity and add negative regression sources. [Build 30 ledger](docs/code-quality-audit-build30.md).
 - [x] Correct Q02–Q04 and add regression sources. [Build 31 ledger](docs/code-quality-audit-build31.md).
-- [ ] Verify build 31 on both hosted architectures, including Swift regressions, journal flush and partial-coordinate fixtures, native exclusive rename and shell syntax.
+- [x] Correct Q05–Q06 and add layout identity regression sources. [Build 32 ledger](docs/code-quality-audit-build32.md).
+- [ ] Verify build 32 on both hosted architectures, including Swift regressions, journal flush and partial-coordinate fixtures, native exclusive rename and shell syntax.
 - [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.
 - [ ] Fix all failures; verify actual Quick Hide behavior and Finder recovery on real Mac.

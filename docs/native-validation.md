@@ -242,3 +242,7 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 ## Build 31 — watcher and presentation acceptance (pending)
 
 - Run watcher restart mutation/alias-retargeting and cover-surface budget fixtures. Repeatedly hide/restore and change display topology and zone/drop configuration; confirm retired windows close, rejected preparation leaves no cover and measure WindowServer/RSS. Re-run prior gates at the exact Build 31 SHA.
+
+## Build 32 — layout identity acceptance (pending)
+
+- Run the same-byte layout replacement fixtures for flush, background publication, reset and read-only Finder admission. Verify stale queued export cannot show overwrite consent after lifecycle invalidation. Re-run prior gates at the exact Build 32 SHA.

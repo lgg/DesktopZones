@@ -480,12 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                       self.fileOrganizationController?.isBusy != true, store.zones == layoutBaseline,
                       store.confirmDiskBaseline() else { throw CancellationError() }
             }
-        } catch is CancellationError {
-            NSLog("Desktop Zones canceled profile save because the confirmed context changed.")
-        } catch {
-            if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
-            else { NSLog("Desktop Zones profile save failed: %@", error.localizedDescription) }
-        }
+        } catch { reportLayoutOperationFailure(error) }
     }
 
     private func confirmProfileRestoreOrRemoval(store: LayoutStore, topology: LayoutTopology, generation: UInt64,
@@ -540,12 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         guard self.manualConsentIsCurrent(generation), DisplayIdentity.topology == topology,
                               self.fileOrganizationController?.isBusy != true else { throw CancellationError() }
                     }
-                } catch is CancellationError {
-                    NSLog("Desktop Zones canceled profile removal because the confirmed context changed.")
-                } catch {
-                    if self.visibility.visible, NSApp.modalWindow == nil { NSAlert(error: error).runModal() }
-                    else { NSLog("Desktop Zones profile removal failed: %@", error.localizedDescription) }
-                }
+                } catch { reportLayoutOperationFailure(error) }
             }
         }
     }
@@ -660,6 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             defer { self.reconsiderAutomaticProfile(); self.refreshMenuState() }
             do {
+                guard self.manualConsentIsCurrent(generation), !store.isExporting else { return }
                 let baseline = try store.captureExportBaseline(to: url)
                 if baseline.replacesExisting {
                     let confirmation = NSAlert()

@@ -1232,6 +1232,7 @@ enum DesktopZonesSelfTest {
         try await testFutureLayoutPreserved()
         try testReadOnlyLayout()
         try await testExternalLayoutChange()
+        try await testLayoutIdentityReplacement()
         try await testLayoutBackupRestore()
         try testFinderDescriptorDecoding()
         try await testChangedRecoveryConfirmation()
@@ -2205,6 +2206,68 @@ enum DesktopZonesSelfTest {
                 try await store.exportLayout(to: pending)
                 require(false, "managed state path cannot be exported over")
             } catch {}
+        }
+    }
+
+    @MainActor
+    private static func testLayoutIdentityReplacement() async throws {
+        for mode in ["flush", "background", "reset", "inspection"] {
+            try await withTemporaryLayoutAsync { url in
+                let viewport = CGSize(width: 1200, height: 800)
+                let store = LayoutStore(storageURL: url, viewport: viewport)
+                store.updateDisplays(["main": viewport], primary: "main")
+                store.flushSave()
+                require(store.confirmPersistedLayout(), "identity fixture has a persisted baseline")
+                guard let originalBytes = try ManagedStateFile.read(url) else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                let originalVersion = try ManagedStateFile.ownedVersion(at: url)
+                let inspection = LayoutStore(storageURL: url, viewport: viewport, readOnly: true)
+                require(inspection.confirmInspectionBaseline(), "read-only fixture starts authorized")
+                var replacedVersion: ManagedStateFile.OwnedFileVersion?
+                var injected = false
+                var fixtureError: Error?
+                func inject() throws {
+                    let replacement = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+                    try ManagedStateFile.createExclusive(originalBytes, at: replacement)
+                    try FileManager.default.removeItem(at: url)
+                    try FileManager.default.moveItem(at: replacement, to: url)
+                    replacedVersion = try ManagedStateFile.ownedVersion(at: url)
+                    injected = true
+                }
+                switch mode {
+                case "flush":
+                    store.addZone()
+                    try inject()
+                    store.flushSave()
+                case "background":
+                    store.addZone()
+                    await store.savePendingInBackground {
+                        do { try inject() } catch { fixtureError = error }
+                    }
+                    if let fixtureError { throw fixtureError }
+                case "reset":
+                    let prior = store.zones
+                    var checks = 0
+                    do {
+                        try await store.reset {
+                            checks += 1
+                            if checks == 2 { try inject() }
+                        }
+                        require(false, "same-byte layout replacement must refuse reset")
+                    } catch {}
+                    require(checks == 2 && store.zones == prior, "late reset refusal preserves in-memory layout")
+                default:
+                    try inject()
+                    require(!inspection.confirmInspectionBaseline(), "same-byte replacement revokes CLI Finder admission")
+                    require(!store.confirmPersistedLayout(), "same-byte replacement revokes live Finder admission")
+                }
+                let bytes = try ManagedStateFile.read(url)
+                let version = try ManagedStateFile.ownedVersion(at: url)
+                require(injected && replacedVersion != originalVersion && replacedVersion == version &&
+                    bytes == originalBytes && store.writesBlocked,
+                    "independent layout survives " + mode + " without stale publication")
+            }
         }
     }
 
