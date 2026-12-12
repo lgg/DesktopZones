@@ -217,6 +217,12 @@ enum ManagedStateFile {
     // Before sending an external mutation, flush the file and its directory.
     // Unsupported filesystems fail closed; this is not a hardware guarantee.
     static func synchronizeEndpoint(_ url: URL, expected: Data?) throws {
+        try StateIOObservation.measure("transaction durability") {
+            try flushEndpoint(url, expected: expected)
+        }
+    }
+
+    private static func flushEndpoint(_ url: URL, expected: Data?) throws {
         let directory = url.deletingLastPathComponent()
         let fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

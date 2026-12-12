@@ -241,10 +241,11 @@ final class FileArrangementExecutor {
                 try ManagedStateFile.synchronizeEndpoint(groups, expected: groupChange.after)
             }
             try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: expected)
-            try RoutineBackupStore.archive(pendingURL, expected: expected,
-                prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
-            do { try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: nil) }
-            catch {
+            do {
+                try RoutineBackupStore.archive(pendingURL, expected: expected,
+                    prefix: "file-organization-pending.resolved-", validate: RoutineBackupStore.validateJournal)
+                try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: nil)
+            } catch {
                 // Keep the archived evidence. Re-establish the active journal
                 // only at an absent endpoint; do not overwrite an external file.
                 if !ManagedStateFile.existsOrUncertain(pendingURL) {
@@ -342,7 +343,14 @@ final class FileArrangementExecutor {
             includeRestored: true)
         // Recovery can follow a failed journal flush. Do not send a new
         // external mutation until the existing record has been flushed.
-        try ManagedStateFile.synchronizeEndpoint(pendingURL, expected: expected)
+        let recoveryURL = pendingURL
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            Self.journalQueue.async {
+                continuation.resume(with: Result {
+                    try ManagedStateFile.synchronizeEndpoint(recoveryURL, expected: expected)
+                })
+            }
+        }
         try validateContext()
         try checkFinder(finderPID)
         try requireUndoBytes(expectedUndo)

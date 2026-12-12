@@ -1640,7 +1640,7 @@ enum DesktopZonesSelfTest {
             var writes = 0
             let access = FinderTransactionAccess(read: {
                 FileMembershipSnapshot(finderItemCount: 2, memberships: [],
-                    outsideItems: names.map(entry), failures: [], iconMetrics: .baseline)
+                    outsideItems: names.map { entry($0) }, failures: [], iconMetrics: .baseline)
             }, identify: { name in
                 guard let id = liveIDs[name] else { throw PersistentMembershipError.unavailable(name) }
                 return id

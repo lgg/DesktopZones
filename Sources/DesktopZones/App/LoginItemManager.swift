@@ -164,8 +164,14 @@ final class LoginItemManager {
         // exact plist for diagnosis rather than deleting uncertain state.
         try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: data)
         let exitCode = try await Self.runLaunchctl(["bootstrap", domain, launchAgentURL.path])
+        do { try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: data) }
+        catch {
+            // launchd may already have consumed the original file. Do not
+            // register or remove a replacement in this process.
+            legacyOutcomeUncertain = true
+            throw error
+        }
         guard exitCode == 0 else { throw LoginItemError.launchctlFailed(exitCode) }
-        try ManagedStateFile.requireOwnedVersion(version, at: launchAgentURL, bytes: data)
     }
 
     private func removeLegacyLaunchAgent() async throws {
