@@ -2,7 +2,12 @@
 
 Branch: develop/macos-fences. Starting revision: fa8868622add5d5820c1a7a44856050fd99a5909. Historical source checkpoint for passes 11–12: 2930c3522ae16b17a4b2448ae6a52cba66d356da. Current source includes the SDK compatibility correction below.
 
-## Acceptance counters
+## Current Build 29 disposition
+
+The Build 29 targeted control audit confirmed A02, A14, A16 and A17 production corrections by source inspection. Its sole remaining low-severity finding was a false-positive risk in the retirement fixture. The fixture now requires a unique injected error at the absent post-archive endpoint, both coordinate writes at target positions, the exact published Undo digest/document, preserved archive bytes, and exact recovery of original coordinates and prior Undo/journal state. No production source changed. Static audit cycle closed at owner direction; this is not a new clean repository-wide audit or proof of native behavior. Swift fixture execution and final exact-SHA hosted verification remain pending.
+See [Build 29 ledger](audit-ledger-build29.md). The older acceptance counters below are historical and are not represented as a new pair of clean audits. Final hosted and native gates remain open.
+
+## Historical acceptance counters
 
 - Completed repository-wide static component reviews: 12 (9 non-clean, 3 clean at their respective source revisions). Passes 11 and 12 are consecutive clean reviews of the same production/test/script revision.
 - Consecutive clean audits at the current source revision: **0 of 2**. Passes 11 and 12 remain historical clean component reviews; the subsequent real SDK compiler diagnostic reopened the gate. Local self-tests and full application compilation passed at 12595a8; native behavior remains unverified.

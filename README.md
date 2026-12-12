@@ -55,7 +55,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 29 addresses the four remaining findings from the build 28 control audit (A02, A14, A16, A17) and awaits final CI; native acceptance remains pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
+> **Development preview:** 0.7.3 build 24 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48856306867) at `15ef84e`. Build 29 addresses the four remaining findings from the build 28 control audit (A02, A14, A16, A17) and includes the final A17 test-hardening. Static audit cycle closed; final CI and native acceptance remain pending. See [GitHub Releases](https://github.com/lgg/DesktopZones/releases) for available downloadable preview builds. Do not treat the original upstream 0.7.0 release as a build of this fork.
 
 ### Hosted CI
 

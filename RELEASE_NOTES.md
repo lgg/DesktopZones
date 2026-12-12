@@ -4,7 +4,7 @@
 
 ## 0.7.3 (build 29) — control-audit follow-up candidate
 
-- Fix optional CI reuse fallback, uncertain legacy login mutation handling, durable journal identity continuity and simulated post-write/retirement fault coverage. See [build 29 ledger](docs/audit-ledger-build29.md). Eight offline promotion/reuse tests passed against exact Git blobs. No hosted CI or release; Swift and native verification pending.
+- Fix optional CI reuse fallback, uncertain legacy login mutation handling, durable journal identity continuity and simulated post-write/retirement fault coverage. See [build 29 ledger](docs/audit-ledger-build29.md). Eight offline promotion/reuse tests passed against exact Git blobs. Final A17 test-only hardening closes the static audit cycle at owner direction. The fixture requires the exact retirement failure and complete committed/recovered endpoints. Build number retained; no hosted CI or release; Swift and native verification pending.
 
 ## 0.7.3 (build 28) — historical control-audit candidate
 

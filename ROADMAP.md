@@ -28,7 +28,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [ ] Permission denial/revocation, Finder Stacks and Sort By conflicts, inaccessible files, coordinate failures, recovery journal.
 - [ ] Event-driven performance, cache limits, no unnecessary background work.
 - [ ] Accessibility, keyboard navigation, localization, documentation and test sources.
-- [ ] Static audit of every changed path, migration, error handling, memory/lifecycle and race conditions.
+- [x] Conclude the static audit cycle at owner direction after the Build 29 targeted follow-up. Historical review counters remain in the [static audit ledger](docs/static-audit-log.md); native verification and future defect-triggered reviews remain separate.
 
 ## Final gate (build 29 CI deferred; native acceptance pending)
 - [x] Build 24: successful hosted CI, both architectures, ZIP/DMG artifacts and checksums; historical verified revision only.
@@ -36,6 +36,7 @@ Goal: a lightweight native macOS desktop organizer with real Finder icons, relia
 - [x] Implement A01–A11 and regression fixtures; thirteen offline Python tests passed. See [ledger](docs/audit-ledger-build27.md).
 - [x] Implement the nine follow-ups A02, A11–A18, including negative regression sources. Fourteen applicable offline Python tests passed on exact blobs. See [build 28 ledger](docs/audit-ledger-build28.md).
 - [x] Implement the four build 28 control-audit follow-ups A02, A14, A16 and A17 at source level; eight offline promotion/reuse Python tests passed. See [build 29 ledger](docs/audit-ledger-build29.md).
+- [x] Close the remaining A17 regression-source finding: prove post-archive fault injection and exact recovery endpoints; [closure ledger](docs/audit-ledger-build29.md). No new runtime results.
 - [ ] Verify build 29 on both hosted architectures, including Swift regressions, journal flush and partial-coordinate fixtures, native exclusive rename and shell syntax.
 - [ ] Confirm upstream distribution permission and owner approval before promoting any existing verified artifacts; never rebuild solely for publication.
 - [ ] Configure macOS CI and runner only after code complete; run local/native tests, build, smoke and manual multi-monitor tests.

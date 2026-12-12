@@ -1754,11 +1754,22 @@ enum DesktopZonesSelfTest {
             require(writes == 0 && swappedExecutor.hasPendingRecovery && afterRecovery != beforeRecovery,
                 "recovery flush refusal preserves replaced journal evidence")
             _ = try await executor.recoverPending(expected: swappedJournal)
+            let priorUndo = try executor.undoStateForArchive()
+            require(points == original && priorUndo == nil && !executor.hasPendingRecovery,
+                "retirement fixture begins with original coordinates and absent Undo/journal")
+            writes = 0
+            let expectedTargets = Dictionary(uniqueKeysWithValues: moves.map { ($0.name, $0.targetPosition) })
+            let retirementFault = "Injected journal retirement synchronization failure " + UUID().uuidString
             let retirementFailure = FinderTransactionAccess(read: access.read, identify: access.identify,
                 runningPID: access.runningPID, simulatedWrite: access.simulatedWrite,
                 synchronizeJournal: { endpoint, bytes in
                     if endpoint.lastPathComponent == "file-organization-pending.json", bytes == nil {
-                        throw CocoaError(.fileWriteUnknown)
+                        guard !ManagedStateFile.existsOrUncertain(endpoint) else {
+                            throw CocoaError(.fileWriteUnknown)
+                        }
+                        // A unique error proves this exact post-archive fault was reached.
+                        throw NSError(domain: "DesktopZonesSelfTest.retirement", code: 1,
+                            userInfo: [NSLocalizedDescriptionKey: retirementFault])
                     }
                     try ManagedStateFile.synchronizeEndpoint(endpoint, expected: bytes)
                 })
@@ -1766,12 +1777,32 @@ enum DesktopZonesSelfTest {
             do {
                 _ = try await retirementExecutor.apply(preview, expectedIdentities: ids)
                 require(false, "failed retirement must not report commit success")
-            } catch FileOrganizationError.recoveryRequired {}
+            } catch FileOrganizationError.recoveryRequired(let message) {
+                require(message == retirementFault, "must reach the injected post-archive retirement fault")
+            }
+            require(writes == moves.count && points == expectedTargets,
+                "both coordinate writes must complete before retirement fails")
             require(retirementExecutor.hasPendingRecovery, "retirement failure re-establishes active journal")
             let retirementJournal = try retirementExecutor.pendingBaseline()
-            let committed = try retirementExecutor.undoStateForArchive()
+            let transaction = try JSONDecoder().decode(PendingFinderTransaction.self, from: retirementJournal)
+            guard let committed = try retirementExecutor.undoStateForArchive() else {
+                throw FileOrganizationError.invalidUndoSnapshot
+            }
+            let committedDocument = try JSONDecoder().decode(FileArrangementUndoDocument.self, from: committed)
+            require(transaction.isValid && transaction.action == "ARRANGE" &&
+                transaction.previousUndo == nil && transaction.document == committedDocument &&
+                transaction.committedUndoDigest == PendingFinderTransaction.digest(committed),
+                "published Undo must match the exact committed journal endpoint")
+            let archiveDirectory = pendingPath.deletingLastPathComponent()
+            let archives = try FileManager.default.contentsOfDirectory(at: archiveDirectory, includingPropertiesForKeys: nil)
+                .filter { $0.lastPathComponent.hasPrefix("file-organization-pending.resolved-slot-") }
+            let archivedBytes = try archives.compactMap { try ManagedStateFile.read($0) }
+            require(archivedBytes.contains(retirementJournal), "resolved archive retains exact restored journal bytes")
             _ = try await executor.recoverPending(expected: retirementJournal, expectedUndo: committed)
-            require(points == original && !executor.hasPendingRecovery, "retirement failure recovers exact endpoints")
+            let restoredUndo = try executor.undoStateForArchive()
+            require(writes == moves.count * 2 && points == original && restoredUndo == priorUndo &&
+                !executor.hasPendingRecovery && !executor.canUndo,
+                "retirement recovery restores both original coordinates and exact prior Undo/journal state")
         }
     }
 

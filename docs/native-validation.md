@@ -232,5 +232,5 @@ Record OS version, display geometry (no UUID), expected/observed behavior, pass/
 
 - Run the new same-byte journal replacement and Codable transport fixtures, including recovery flush replacement, before trusting Finder write authorization. On real macOS, observe refusal, active journal retention and unchanged coordinates when feasible in an isolated test account.
 - Verify bootout failure/identity change blocks subsequent legacy mutations until restart and preserves the independently replaced plist. Use a disposable account, not the owner's login settings.
-- Verify post-item identity replacement stops the remaining batch, and journal retirement failure restores recoverable evidence. Exercise actual APFS and directory flush faults separately from the injected fixtures.
+- Verify post-item identity replacement stops the remaining batch. The strengthened retirement self-test must reach the unique injected post-archive failure, prove both writes and the exact committed Undo digest, preserve exact archive bytes, and recover the original coordinates and prior Undo/journal state. Exercise actual APFS and directory flush faults separately from the injected fixtures.
 - Re-run all Build 28 gates against the exact Build 29 revision; historical success does not count.

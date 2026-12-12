@@ -31,3 +31,5 @@ Read [ROADMAP.md](ROADMAP.md) and [Issue #1](https://github.com/lgg/DesktopZones
 
 - Main push CI is disabled to avoid an automatic repeat after integration. Keep PR checks; explicitly dispatch final main verification only when authorized. On main dispatch the admission job checks for a successful exact-SHA main run with complete verified unexpired artifacts; if found the macOS matrix is skipped and the original run ID is recorded. Do not retry a successful reuse-only run as a build failure. Never treat a different SHA or a PR artifact as verified main provenance. Promotion consumes exact-main artifacts without rebuilding.
 - Locked-window admission accounts for native scale, retained editor surfaces, shadow padding and potential drop strips. Refusal preserves the editable layout and blocks organization against omitted locked panels.
+
+- Build 29 static audit cycle is closed at owner direction after the final A17 test-only hardening. Do not restart broad audit loops absent a concrete defect; the next gate is explicitly authorized exact-SHA hosted verification, followed by separate native acceptance. No CI or release was started by the closure.
