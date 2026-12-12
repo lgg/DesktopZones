@@ -5,7 +5,7 @@
 ## 0.7.3 (build 44) — CI compilation correction
 
 - Correct the capture callback lifetime reported by Swift 6.1.2 on both macOS architectures in CI 48925431474. Geometry, identity and cancellation checks and test assertions are unchanged.
-- Verify the corrected revision with the authorized CI; no release publication.
+- Corrected Build 44 passed CI 48926171265 on both architectures. Later Node.js 24 workflow maintenance is not covered by that run; no release publication.
 
 ## 0.7.3 (build 43) — Acceptance report regression
 

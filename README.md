@@ -55,7 +55,7 @@ Finder Automation is required for icon organization. Accessibility is needed for
 
 ## Getting started
 
-> **Development preview:** 0.7.3 Build 37 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48917735493). Build 43 failed compilation on both architectures in [CI 48925431474](https://github.com/lgg/DesktopZones/actions/runs/48925431474). Current Build 44 corrects the closure lifetime diagnostic; verification of the corrected revision is pending. Native acceptance and distribution authorization remain pending. See [current status](docs/current-status.md), [release notes](RELEASE_NOTES.md) and [available fork releases](https://github.com/lgg/DesktopZones/releases). The upstream 0.7.0 release is not a build of this fork.
+> **Development preview:** 0.7.3 Build 37 passed [hosted CI on Apple Silicon and Intel](https://github.com/lgg/DesktopZones/actions/runs/48917735493). Build 43 failed compilation on both architectures in [CI 48925431474](https://github.com/lgg/DesktopZones/actions/runs/48925431474). Build 44 passed [hosted CI on both architectures](https://github.com/lgg/DesktopZones/actions/runs/48926171265) at `8949843`; the later Node.js 24 workflow update remains unverified. Native acceptance and distribution authorization remain pending. See [current status](docs/current-status.md), [release notes](RELEASE_NOTES.md) and [available fork releases](https://github.com/lgg/DesktopZones/releases). The upstream 0.7.0 release is not a build of this fork.
 
 ### Hosted CI
 
@@ -67,7 +67,7 @@ To distribute a verified preview, use the separate [Publish verified macOS previ
 
 - macOS 13 or later (declared deployment target; not a verified compatibility matrix).
 - Swift 6.1 or later and Apple Command Line Tools or Xcode for a local build.
-- Hosted builds passed on macOS 15 for both architectures at Build 37 (current Build 44 is not yet verified). Physical-Mac acceptance and compatibility across other macOS versions remain incomplete.
+- Hosted builds passed on macOS 15 for both architectures at Build 44; the later workflow maintenance is not covered by that run. Physical-Mac acceptance and compatibility across other macOS versions remain incomplete.
 
 ### Build from source
 

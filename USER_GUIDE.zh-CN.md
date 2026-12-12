@@ -1,6 +1,6 @@
 # Desktop Zones 用户手册
 
-> 本文主要记录上游 0.7.0 的历史用法。分支 0.7.3 Build 37 已通过 [ARM64 和 Intel 托管 CI](https://github.com/lgg/DesktopZones/actions/runs/48917735493)；Build 44 修复 CI 48925431474 在两种架构上确认的 Swift 编译错误，保留此前的安全检查，尚待验证修正后的版本。真实 macOS 环境的验收和发布授权仍未完成。当前状态见 [开发状态](docs/current-status.md)、[俄语分支指南](USER_GUIDE.ru.md) 和 [验证清单](docs/native-validation.md)。分支下载见 [fork releases](https://github.com/lgg/DesktopZones/releases)。
+> 本文主要记录上游 0.7.0 的历史用法。分支 0.7.3 Build 37 已通过 [ARM64 和 Intel 托管 CI](https://github.com/lgg/DesktopZones/actions/runs/48917735493)；Build 44 修复 CI 48925431474 在两种架构上确认的 Swift 编译错误，保留此前的安全检查，修正后的版本已通过 [双架构 CI](https://github.com/lgg/DesktopZones/actions/runs/48926171265)，后续 Node.js 24 工作流更新尚未验证。真实 macOS 环境的验收和发布授权仍未完成。当前状态见 [开发状态](docs/current-status.md)、[俄语分支指南](USER_GUIDE.ru.md) 和 [验证清单](docs/native-validation.md)。分支下载见 [fork releases](https://github.com/lgg/DesktopZones/releases)。
 
 ## 1. 下载、安装与首次运行
 
